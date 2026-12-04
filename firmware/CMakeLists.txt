@@ -56,6 +56,7 @@ add_subdirectory(drivers/uart_dma)
 add_subdirectory(drivers/bmp581)
 add_subdirectory(drivers/tm210)
 add_subdirectory(drivers/um980)
+add_subdirectory(drivers/ublox_f9p)
 add_subdirectory(drivers/inslib)
 add_subdirectory(drivers/pulse_in)
 add_subdirectory(drivers/flow_io)
@@ -65,6 +66,7 @@ add_executable(app
     app/main.c
     app/die_temp.c
     app/nav_core1.c
+    app/gnss_rx.c
     app/settings.c
     app/flash_rec.c
     app/imu_calib.c
@@ -293,6 +295,7 @@ target_link_libraries(app PRIVATE
     bmp581
     tm210
     um980
+    ublox_f9p
     inslib
     pulse_in
     flow_io

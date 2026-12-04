@@ -46,6 +46,7 @@
 #include "settings.h"
 #include "tm210.h"
 #include "uart_dma.h"
+#include "gnss_rx.h"
 #include "um980.h"
 #include "usb_log.h"
 #if APP_BT_BUILT
@@ -81,7 +82,6 @@ static uint8_t s_gnss_tx[1u << GNSS_TX_BITS];
 
 static uart_dma_t s_imu_port, s_gnss_port;
 static tm210_t s_imu;
-static um980_t s_gnss;
 static bmp581_t s_baro;
 static bool s_baro_ok;
 
@@ -579,12 +579,7 @@ static const char *fix_name(uint32_t pos_type)
 
 static const char *model_name(void)
 {
-    switch (um980_model(&s_gnss)) {
-    case 0:                    return NULL;
-    case UM980_PRODUCT_UM980:  return "UM980";
-    case UM980_PRODUCT_UM982:  return "UM982";
-    default:                   return "other";
-    }
+    return gnss_rx_model();
 }
 
 static const char *calib_id_name(imu_calib_id_t s)
@@ -866,7 +861,7 @@ static eth_rtcm_result_t rtcm_offer(unsigned src, const uint8_t *frame, size_t l
     if (!rtcm_src_accept(&s_rtcm_src, src, time_us_64())) {
         return ETH_RTCM_NOT_SELECTED;
     }
-    return um980_send_rtcm(&s_gnss, frame, len) ? ETH_RTCM_FORWARDED : ETH_RTCM_REFUSED;
+    return gnss_rx_send_rtcm(frame, len) ? ETH_RTCM_FORWARDED : ETH_RTCM_REFUSED;
 }
 
 static eth_rtcm_result_t rtcm_from_eth(const uint8_t *frame, size_t len)
@@ -916,6 +911,31 @@ static void nmea_send(const char *line, size_t n, bool bt, bool usb)
     if (usb) usb_log_nmea(line, n);
 }
 
+#if APP_BT_BUILT
+/* The receiver's GSA / GSV to Bluetooth at low priority (bt_nus.h): dropped
+ * first when the link falls behind, and a GSV group whole or not at all
+ * from its first part on (a skyplot from half a group is wrong). */
+static void bt_pass_line(const char *b, size_t n)
+{
+    static bool s_gsv_skip;
+    static char s_gsv_talker[2];
+    bool gsv = n > 12 && memcmp(&b[3], "GSV,", 4) == 0;
+    if (!gsv) {
+        bt_send_low(b, n, false);
+        return;
+    }
+    /* $ttGSV,<total>,<num>,... */
+    const char *num = memchr(&b[7], ',', n - 7);
+    bool first = num != NULL && num[1] == '1' && num[2] == ',';
+    if (first || memcmp(s_gsv_talker, &b[1], 2) != 0) {
+        memcpy(s_gsv_talker, &b[1], 2);
+        s_gsv_skip = !bt_send_low(b, n, false);
+    } else if (!bt_send_low(b, n, s_gsv_skip)) {
+        s_gsv_skip = true;
+    }
+}
+#endif
+
 /* The receiver's own GSA / GSV (1 Hz, um980.h), for SW Maps' skyplot. */
 static void gnss_nmea_line(const char *line, size_t len)
 {
@@ -926,7 +946,10 @@ static void gnss_nmea_line(const char *line, size_t len)
     memcpy(b, line, len);
     b[len] = '\r';
     b[len + 1] = '\n';
-    nmea_send(b, len + 2, bt, usb);
+#if APP_BT_BUILT
+    if (bt) bt_pass_line(b, len + 2);
+#endif
+    if (usb) usb_log_nmea(b, len + 2);
 }
 
 #if APP_BT_BUILT
@@ -1016,7 +1039,9 @@ static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth, 
         in.diff_age_s = s_last_nav.diff_age_s;
     }
     in.gnss_fresh = s_have_nav && s_last_nav.pos_usable && age_us(now, s_last_nav.t_valid_us) < PAOGI_DR_AFTER_US;
-    const um980_stats_t *gs = um980_stats(&s_gnss);
+    gnss_rx_stats_t gs_s;
+    gnss_rx_stats(&gs_s);
+    const gnss_rx_stats_t *gs = &gs_s;
     in.hdop_valid = gs->dop_valid;
     in.hdop = gs->hdop;
 
@@ -1181,8 +1206,9 @@ static void print_bt(uint64_t now)
     bt_get_status(&b, now);
     printf("BT    %-15s %s", b.subscribed ? "NMEA on" : b.connected ? "connected" : "advertising", b.name);
     if (b.connected) printf("  MTU %u", (unsigned)b.mtu);
-    printf("  nmea %lu (dropped %lu)  rtcm %lu frames", (unsigned long)b.tx_lines, (unsigned long)b.tx_dropped,
-           (unsigned long)b.rtcm_frames);
+    printf("  nmea %lu (dropped %lu)  gsa/gsv %lu (dropped %lu)  late dropped %lu  rtcm %lu frames",
+           (unsigned long)b.tx_lines, (unsigned long)b.tx_dropped, (unsigned long)b.tx_low_lines,
+           (unsigned long)b.tx_low_dropped, (unsigned long)b.tx_trimmed, (unsigned long)b.rtcm_frames);
     if (b.rtcm_frames || b.rtcm_crc_errors || b.rx_overflow) {
         printf(" (crc %lu, other source %lu, refused %lu, overflow %lu B, last %u, %ld ms ago)",
                (unsigned long)b.rtcm_crc_errors, (unsigned long)b.rtcm_dropped, (unsigned long)b.rtcm_refused,
@@ -1246,7 +1272,9 @@ static void print_rtcm(uint64_t now)
     const rtcm_src_t *r = &s_rtcm_src;
     if (r->s[RTCM_SRC_ETH].t_last == 0 && r->s[RTCM_SRC_BT].t_last == 0) return;
     int a = rtcm_src_active(r, now);
-    const um980_stats_t *gs = um980_stats(&s_gnss);
+    gnss_rx_stats_t gs_s;
+    gnss_rx_stats(&gs_s);
+    const gnss_rx_stats_t *gs = &gs_s;
     printf("RTCM  %-15s mode %s", a < 0 ? "none" : rtcm_src_name(a), rtcm_src_mode_name(r->mode));
     for (int k = 0; k < RTCM_SRC_N; k++) {
         if (r->s[k].t_last == 0) continue;
@@ -1259,7 +1287,9 @@ static void print_rtcm(uint64_t now)
 static void print_status(uint64_t now, uint32_t baro_hz)
 {
     const tm210_stats_t *is = tm210_stats(&s_imu);
-    const um980_stats_t *gs = um980_stats(&s_gnss);
+    gnss_rx_stats_t gs_s;
+    gnss_rx_stats(&gs_s);
+    const gnss_rx_stats_t *gs = &gs_s;
     const bmp581_stats_t *bs = bmp581_stats(&s_baro);
     nav_output_t o;
 
@@ -1343,21 +1373,23 @@ static void print_status(uint64_t now, uint32_t baro_hz)
     }
     print_calib();
 
-    printf("GNSS  %-15s %4lu Hz  crc %lu  pps %lu", um980_state_name(um980_state(&s_gnss)),
+    printf("GNSS  %-15s %4lu Hz  crc %lu  pps %lu", gnss_rx_state_name(),
            (unsigned long)gs->nav_rate_hz, (unsigned long)gs->crc_errors,
            (unsigned long)gs->pps_edges);
     if (model_name() != NULL) {
-        printf("  %s build %lu", model_name(), (unsigned long)s_gnss.build);
-        printf("  %s antenna", um980_dual(&s_gnss) ? "dual" : "single");
+        char fw[32];
+        const char *fws = gnss_rx_firmware(fw, sizeof fw);
+        printf("  %s %s", model_name(), fws ? fws : "");
+        printf("  %s antenna", gnss_rx_dual() ? "dual" : "single");
     }
-    if (um980_last_error(&s_gnss) != UM980_OK) {
-        printf("  [%s]", um980_strerror(um980_last_error(&s_gnss)));
+    if (gnss_rx_error() != NULL) {
+        printf("  [%s]", gnss_rx_error());
     }
     printf("\n");
-    if (um980_dual_refused(&s_gnss)) {
-        printf("      warning: dual antenna is set, but a UM980 is fitted: running single\n");
+    if (gnss_rx_dual_refused()) {
+        printf("      warning: dual antenna is set, but a %s is fitted: running single\n", model_name());
     }
-    if (um980_dual(&s_gnss) && s_have_hdg) {
+    if (gnss_rx_dual() && s_have_hdg) {
         printf("      heading %.2f deg  sd %.2f  pitch %.2f  %s  baseline %.3f m (median %.3f)"
                "  used %lu  gated %lu\n",
                (double)s_last_hdg.heading_deg, (double)s_last_hdg.sd_heading_deg,
@@ -1570,7 +1602,9 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
 {
     static char buf[WEB_DOC_MAX];
     const tm210_stats_t *is = tm210_stats(&s_imu);
-    const um980_stats_t *gs = um980_stats(&s_gnss);
+    gnss_rx_stats_t gs_s;
+    gnss_rx_stats(&gs_s);
+    const gnss_rx_stats_t *gs = &gs_s;
     const bmp581_stats_t *bs = bmp581_stats(&s_baro);
     nav_output_t o;
     web_info_t wi;
@@ -1683,6 +1717,9 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
             jw_int(&w, "connections", b.connections);
             jw_int(&w, "nmea_sent", b.tx_lines);
             jw_int(&w, "nmea_dropped", b.tx_dropped);
+            jw_int(&w, "pass_sent", b.tx_low_lines);      /* the receiver's GSA / GSV */
+            jw_int(&w, "pass_dropped", b.tx_low_dropped);
+            jw_int(&w, "late_dropped", b.tx_trimmed);     /* queued, dropped unsent */
             jw_int(&w, "tx_bytes", b.tx_bytes);
             jw_int(&w, "rx_bytes", b.rx_bytes);
             jw_int(&w, "rx_overflow", b.rx_overflow);
@@ -1745,7 +1782,9 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
 
     {
         const rtcm_src_t *r = &s_rtcm_src;
-        const um980_stats_t *gs2 = um980_stats(&s_gnss);
+        gnss_rx_stats_t gs2_s;
+        gnss_rx_stats(&gs2_s);
+        const gnss_rx_stats_t *gs2 = &gs2_s;
         int a = rtcm_src_active(r, now);
         jw_obj(&w, "corrections");
         jw_str(&w, "mode", rtcm_src_mode_name(r->mode));
@@ -1811,9 +1850,8 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_end(&w, '}');
 
     jw_obj(&w, "gnss");
-    jw_str(&w, "state", um980_state_name(um980_state(&s_gnss)));
-    jw_str(&w, "error", um980_last_error(&s_gnss) == UM980_OK ? "ok" :
-                        um980_strerror(um980_last_error(&s_gnss)));
+    jw_str(&w, "state", gnss_rx_state_name());
+    jw_str(&w, "error", gnss_rx_error() == NULL ? "ok" : gnss_rx_error());
     jw_int(&w, "rate_hz", gs->nav_rate_hz);
     jw_int(&w, "crc_errors", gs->crc_errors);
     jw_int(&w, "pps_edges", gs->pps_edges);
@@ -1821,12 +1859,16 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_int(&w, "nmea_bad", gs->nmea_bad);
     if (model_name() != NULL) {
         jw_str(&w, "model", model_name());
-        jw_int(&w, "build", (long long)s_gnss.build);
-        jw_str(&w, "antenna", um980_dual(&s_gnss) ? "dual" : "single");
+        char fw[32];
+        const char *fws = gnss_rx_firmware(fw, sizeof fw);
+        if (gnss_rx_kind() == GNSS_RX_UM98X) jw_int(&w, "build", (long long)gnss_rx_um()->build);
+        if (fws) jw_str(&w, "firmware", fws);
+        else jw_null(&w, "firmware");
+        jw_str(&w, "antenna", gnss_rx_dual() ? "dual" : "single");
     } else {
         jw_null(&w, "model");
     }
-    jw_bool(&w, "dual_refused", um980_dual_refused(&s_gnss));
+    jw_bool(&w, "dual_refused", gnss_rx_dual_refused());
     if (s_have_nav) {
         jw_str(&w, "fix", fix_name(s_last_nav.pos_type));
         jw_int(&w, "sv_used", s_last_nav.n_used);
@@ -1852,7 +1894,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     }
     jw_end(&w, '}');
 
-    if (um980_dual(&s_gnss) && s_have_hdg) {
+    if (gnss_rx_dual() && s_have_hdg) {
         jw_obj(&w, "heading");
         jw_num(&w, "heading_deg", (double)s_last_hdg.heading_deg, 2);
         jw_num(&w, "sd_deg", (double)s_last_hdg.sd_heading_deg, 2);
@@ -2409,7 +2451,7 @@ static void handle_config_cmd(uint64_t now)
         snprintf(res, sizeof res, "rebooting");
         break;
     case CFG_CMD_RECONFIGURE_GNSS:
-        um980_reconfigure(&s_gnss);
+        gnss_rx_reconfigure();
         snprintf(res, sizeof res, "GNSS receiver: full re-provision started");
         break;
     case CFG_CMD_RECONFIGURE_IMU:
@@ -2454,7 +2496,7 @@ int main(void)
     while (!stdio_usb_connected() && !time_reached(usb_until)) {
         sleep_ms(10);
     }
-    printf("\nOpenGINS demo: TM210 + UM980 + BMP581 -> INSLIB nav_suite\n");
+    printf("\nOpenGINS demo: TM210 + UM98x or ZED-F9P + BMP581 -> INSLIB nav_suite\n");
     printf("firmware %s (%s) for %s, reset: %s (CHIP_RESET 0x%08lx)\n", app_fw_version, app_fw_date,
            APP_BOARD_NAME, reset_reason(), (unsigned long)reset_reason_raw());
 
@@ -2614,12 +2656,21 @@ int main(void)
     printf("[eth] W5500 Ethernet setting: %s\n",
            s_settings.eth_fitted ? "fitted ($PAOGI to the subnet broadcast, RTCM in)" : "not fitted");
 
-    const um980_config_t gnss_cfg = {
-        .pps_pin = PIN_UM980_PPS, .dual_antenna = dual_set, .verbose = true,
+    /* The F9P's dynamic model by the platform in effect since boot
+     * (plans/gnss-ublox-f9p.md). */
+    uint8_t dyn;
+    switch (settings_platform(&s_boot_settings)) {
+    case APP_PLATFORM_TRACTOR:    dyn = UBX_DYN_AUTOMOTIVE;  break;
+    case APP_PLATFORM_MULTIROTOR: dyn = UBX_DYN_AIRBORNE_2G; break;
+    case APP_PLATFORM_FIXED_WING: dyn = UBX_DYN_AIRBORNE_4G; break;
+    default:                      dyn = UBX_DYN_PEDESTRIAN;  break;
+    }
+    const gnss_rx_config_t gnss_cfg = {
+        .pps_pin = PIN_UM980_PPS, .dual_antenna = dual_set, .f9p_dyn_model = dyn,
         .nmea_line = gnss_nmea_line,
     };
     tm210_init(&s_imu, &s_imu_port, &imu_cfg);
-    um980_init(&s_gnss, &s_gnss_port, &gnss_cfg);
+    gnss_rx_init(&s_gnss_port, &gnss_cfg);
     /* Off in the settings: not started; switching it on later starts it
      * through the retry below. */
     s_baro_ok = s_settings.sensor_baro ? baro_start() : false;
@@ -2694,8 +2745,8 @@ int main(void)
         um980_nav_t gn;
         um980_heading_t gh;
         for (;;) {
-            bool have_nav = um980_poll(&s_gnss, &gn);
-            if (um980_take_heading(&s_gnss, &gh)) {
+            bool have_nav = gnss_rx_poll(&gn);
+            if (gnss_rx_take_heading(&gh)) {
                 forward_heading(&gh);
                 usb_log_heading(&gh);
                 s_last_hdg = gh;
@@ -2719,8 +2770,8 @@ int main(void)
         /* Once the receiver is identified, the filter follows the effective
          * mode. That differs from the setting only when dual is set and a
          * UM980 is fitted. */
-        if (um980_model(&s_gnss) != 0) {
-            nav_antenna_t ant = um980_dual(&s_gnss) ? NAV_ANT_DUAL : NAV_ANT_SINGLE;
+        if (gnss_rx_kind() != GNSS_RX_SEARCH) {
+            nav_antenna_t ant = gnss_rx_dual() ? NAV_ANT_DUAL : NAV_ANT_SINGLE;
             if (ant != ant_sent) {
                 ant_sent = ant;
                 nav_set_antenna_mode(ant);

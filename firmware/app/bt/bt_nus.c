@@ -45,6 +45,7 @@ static volatile uint64_t s_rx_last_us;
 static uint8_t  s_tx[TX_RING];
 static uint32_t s_tx_head, s_tx_tail; /* under the async-context lock */
 static bool     s_tx_pending;         /* a can-send-now request is out */
+static bool     s_tx_mid;             /* the tail is inside a partly sent line */
 
 static volatile hci_con_handle_t s_con = HCI_CON_HANDLE_INVALID;
 static bt_status_t s_st; /* counters; the bools and mtu change in the interrupt */
@@ -73,6 +74,7 @@ static void tx_reset(void)
 {
     s_tx_head = s_tx_tail = 0;
     s_tx_pending = false;
+    s_tx_mid = false;
 }
 
 static void can_send_now(void *ctx)
@@ -95,6 +97,7 @@ static void can_send_now(void *ctx)
     if (att_server_notify(con, NUS_TX_HANDLE, &s_tx[off], (uint16_t)n) == ERROR_CODE_SUCCESS) {
         s_tx_tail += n;
         s_st.tx_bytes += n;
+        s_tx_mid = s_tx[(s_tx_tail - 1u) % TX_RING] != '\n';
     }
     if (s_tx_head != s_tx_tail) {
         s_tx_pending = true;
@@ -297,28 +300,110 @@ bool bt_subscribed(void)
     return s_st.running && s_st.subscribed;
 }
 
-bool bt_send(const char *line, size_t len)
+/* The lines tx_trim() looks at, oldest first: static, not on core 0's small
+ * stack; used only under the lock. Lines past these are kept. */
+#define TRIM_LINES 128u
+static uint32_t s_trim_at[TRIM_LINES];
+static uint16_t s_trim_len[TRIM_LINES];
+static bool     s_trim_drop[TRIM_LINES];
+
+static bool tx_is_gga(uint32_t at)
+{
+    return s_tx[(at + 3u) % TX_RING] == 'G' && s_tx[(at + 4u) % TX_RING] == 'G' && s_tx[(at + 5u) % TX_RING] == 'A';
+}
+
+/* Moves n bytes from src up to dst (dst >= src, ring positions). */
+static void tx_move_up(uint32_t dst, uint32_t src, uint32_t n)
+{
+    if (dst == src) return;
+    for (uint32_t i = n; i-- > 0;) s_tx[(dst + i) % TX_RING] = s_tx[(src + i) % TX_RING];
+}
+
+/* Drops unsent lines until at most keep bytes wait, under the lock: the
+ * oldest other lines first, a GGA (the position SW Maps shows) only when no
+ * other is left, and the kept ones moved up together toward the head. A line
+ * already partly sent stays whole. Lines end in '\n' (NMEA). */
+static void tx_trim(uint32_t keep)
+{
+    uint32_t used = s_tx_head - s_tx_tail;
+    if (used <= keep) return;
+    uint32_t first = s_tx_tail; /* the first whole line */
+    if (s_tx_mid) {
+        while (first != s_tx_head && s_tx[first % TX_RING] != '\n') first++;
+        if (first == s_tx_head) return;
+        first++;
+    }
+    uint32_t n = 0, p = first;
+    while (p != s_tx_head && n < TRIM_LINES) {
+        uint32_t q = p;
+        while (q != s_tx_head && s_tx[q % TX_RING] != '\n') q++;
+        if (q == s_tx_head) break;
+        s_trim_at[n] = p;
+        s_trim_len[n] = (uint16_t)(q + 1u - p);
+        s_trim_drop[n] = false;
+        n++;
+        p = q + 1u;
+    }
+    int32_t excess = (int32_t)(used - keep);
+    for (int pass = 0; pass < 2 && excess > 0; pass++) {
+        for (uint32_t i = 0; i < n && excess > 0; i++) {
+            if (s_trim_drop[i] || (pass == 0 && tx_is_gga(s_trim_at[i]))) continue;
+            s_trim_drop[i] = true;
+            excess -= s_trim_len[i];
+            s_st.tx_trimmed++;
+        }
+    }
+    /* Everything from p on stays where it is; the kept lines go below it. */
+    uint32_t w = p;
+    for (uint32_t i = n; i-- > 0;) {
+        if (s_trim_drop[i]) continue;
+        w -= s_trim_len[i];
+        tx_move_up(w, s_trim_at[i], s_trim_len[i]);
+    }
+    w -= first - s_tx_tail;
+    tx_move_up(w, s_tx_tail, first - s_tx_tail);
+    s_tx_tail = w;
+}
+
+/* Queues a line if the backlog stays at most limit bytes with it; trim first
+ * drops the oldest lines to make room. */
+static bool tx_put(const char *line, size_t len, uint32_t limit, bool low, bool skip, bool trim)
 {
     if (!bt_subscribed()) return false;
     bool ok = false;
     lock();
     hci_con_handle_t con = s_con;
     if (s_st.subscribed && con != HCI_CON_HANDLE_INVALID) {
-        if (len <= TX_RING - (s_tx_head - s_tx_tail)) {
+        if (trim && !skip && len <= limit) tx_trim(limit - (uint32_t)len);
+        uint32_t used = s_tx_head - s_tx_tail;
+        if (!skip && used <= limit && len <= limit - used) {
             for (size_t i = 0; i < len; i++) s_tx[(s_tx_head + i) % TX_RING] = (uint8_t)line[i];
             s_tx_head += (uint32_t)len;
-            s_st.tx_lines++;
+            if (low) s_st.tx_low_lines++;
+            else s_st.tx_lines++;
             ok = true;
             if (!s_tx_pending) {
                 s_tx_pending = true;
                 att_server_request_to_send_notification(&s_send_req, con);
             }
+        } else if (low) {
+            s_st.tx_low_dropped++;
         } else {
             s_st.tx_dropped++;
         }
     }
     unlock();
     return ok;
+}
+
+bool bt_send(const char *line, size_t len)
+{
+    return tx_put(line, len, BT_MAX_BACKLOG, false, false, true);
+}
+
+bool bt_send_low(const char *line, size_t len, bool skip)
+{
+    return tx_put(line, len, BT_LOW_MAX_BACKLOG, true, skip, false);
 }
 
 void bt_get_status(bt_status_t *st, uint64_t now)

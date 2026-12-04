@@ -113,6 +113,8 @@ jobs:
           $CC -I common firmware/tools/test_flow_link.c -o temp/test_flow_link && temp/test_flow_link
           $CC -I firmware/app -I common firmware/tools/test_front_link.c firmware/app/front_link.c firmware/app/clock_sync.c -lm -o temp/test_front_link && temp/test_front_link
           $CC -I firmware/app firmware/tools/test_rtcm_frame.c firmware/app/rtcm_frame.c -o temp/test_rtcm_frame && temp/test_rtcm_frame
+          $CC -I firmware/drivers/ublox_f9p firmware/tools/test_ubx.c firmware/drivers/ublox_f9p/ubx.c -lm -o temp/test_ubx && temp/test_ubx
+          $CC -I firmware/app -I firmware/drivers/ublox_f9p firmware/tools/test_rtcm_msm.c firmware/drivers/ublox_f9p/rtcm_msm.c firmware/app/rtcm_frame.c -o temp/test_rtcm_msm && temp/test_rtcm_msm
           $CC -I firmware/app firmware/tools/test_aog_pgn.c firmware/app/aog_pgn.c firmware/app/rtcm_src.c -o temp/test_aog_pgn && temp/test_aog_pgn
           $CC -I firmware/app firmware/tools/test_clock_sync.c firmware/app/clock_sync.c -lm -o temp/test_clock_sync && temp/test_clock_sync
           $CC -I firmware/app -I firmware/drivers/flow_io -I common firmware/app/front_imu.c firmware/tools/test_front_imu.c -lm -o temp/test_front_imu && temp/test_front_imu

@@ -480,6 +480,11 @@ bool um980_poll(um980_t *g, um980_nav_t *out)
     return false;
 }
 
+uint32_t um980_pps_read(uint64_t *t_us)
+{
+    return pps_read(t_us);
+}
+
 const char *um980_state_name(um980_state_t s)
 {
     switch (s) {

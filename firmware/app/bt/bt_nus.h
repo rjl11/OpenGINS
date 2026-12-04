@@ -4,8 +4,11 @@
  * the survey pole. One phone at a time.
  *
  *  - TX (notify): NMEA out, $GNGGA, $GNRMC and $GNGST at 10 Hz from main.c
- *    (nmea_out.h) and the receiver's GSA and GSV at 1 Hz, queued whole
- *    lines with bt_send().
+ *    (nmea_out.h) with bt_send(), and the receiver's GSA and GSV at 1 Hz with
+ *    bt_send_low(), queued whole lines. The pass-through lines only go in
+ *    while the backlog is short, so a slow link drops them first and the
+ *    10 Hz sentences keep their rate (an F9P's GSA / GSV are about 40 % of
+ *    the bytes; bench 2026-12-04, plans/rtcm-over-bluetooth.md).
  *  - RX (write): RTCM in from SW Maps' NTRIP client, in arbitrary chunks.
  *    The BTstack callback (the cyw43_arch background interrupt on core 0)
  *    only copies them into a ring; bt_poll() puts them back into
@@ -35,6 +38,10 @@ typedef struct {
     char     name[16];         /* advertised name                              */
     uint32_t tx_lines;         /* NMEA sentences queued                        */
     uint32_t tx_dropped;       /* sentences dropped: the TX ring was full      */
+    uint32_t tx_low_lines;     /* pass-through lines queued (bt_send_low)      */
+    uint32_t tx_low_dropped;   /* pass-through lines dropped: backlog too long */
+    uint32_t tx_trimmed;       /* queued lines dropped unsent, oldest first, to
+                                  keep the backlog under BT_MAX_BACKLOG        */
     uint32_t tx_bytes;         /* bytes sent in notifications                  */
     uint32_t rx_bytes;         /* bytes written to RX                          */
     uint32_t rx_overflow;      /* RX bytes lost: the ring was full             */
@@ -59,9 +66,26 @@ bool bt_poll(uint64_t now);
 /* A phone is connected with TX notifications on. */
 bool bt_subscribed(void);
 
-/* Queues one whole NMEA sentence for TX. False (and counted) if it does
- * not fit, or nobody is subscribed (not counted). */
+/* The most bt_send() lets wait: about 1.2 s at the 2.1 kB/s miniPi's
+ * adapter carried at MTU 23. Past it whole lines are dropped unsent
+ * (tx_trimmed), the oldest other lines before any GGA, so on a link slower than the NMEA the phone gets
+ * positions at most this late instead of ever later. */
+#define BT_MAX_BACKLOG 2560u
+
+/* Queues one whole NMEA sentence for TX, first dropping unsent lines if the backlog would pass BT_MAX_BACKLOG. False (and counted) if it
+ * still does not fit, or nobody is subscribed (not counted). */
 bool bt_send(const char *line, size_t len);
+
+/* Backlog above which bt_send_low() drops: about 0.7 s at the 2.9 kB/s seen
+ * on the bench, and room for one second's GSA / GSV burst of an F9P. Below
+ * BT_MAX_BACKLOG, so the pass-through goes before our own sentences. */
+#define BT_LOW_MAX_BACKLOG 2048u
+
+/* Queues one pass-through line (the receiver's GSA / GSV) only while the
+ * backlog stays at most BT_LOW_MAX_BACKLOG bytes with it; skip = true drops
+ * it unasked (the rest of a GSV group whose first part was dropped). False
+ * (and counted) if dropped, or nobody is subscribed (not counted). */
+bool bt_send_low(const char *line, size_t len, bool skip);
 
 void bt_get_status(bt_status_t *st, uint64_t now);
 

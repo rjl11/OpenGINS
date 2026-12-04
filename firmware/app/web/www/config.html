@@ -153,7 +153,7 @@ background:var(--bg);border-top:1px solid var(--line)}
 "use strict";
 const f=document.getElementById("f"),msg=document.getElementById("msg");
 let cur=null,pwTouched=false,platformNow=null,imuFront=false,onAp=false,wifiBoard=true;
-const CONFIRM={defaults:"Erase the saved settings and go back to the build defaults?",reboot:"Reboot the unit now?",reconfigure_gnss:"Re-provision the GNSS receiver (FRESET and the full sequence)?",reconfigure_imu:"Run the IMU provisioning sequence again?",calib_reset:"Reset the whole IMU calibration to factory (all learned data and sets erased, no correction)? It applies at once and restarts the filter; the unit must be still."};
+const CONFIRM={defaults:"Erase the saved settings and go back to the build defaults?",reboot:"Reboot the unit now?",reconfigure_gnss:"Re-provision the GNSS receiver (UM98x: FRESET and the full sequence; ZED-F9P: check its settings and write them again where they differ)?",reconfigure_imu:"Run the IMU provisioning sequence again?",calib_reset:"Reset the whole IMU calibration to factory (all learned data and sets erased, no correction)? It applies at once and restarts the filter; the unit must be still."};
 function say(t,c){msg.textContent=t;msg.className=c||"";}
 const MAINT_NOTE=document.getElementById("maintnote").textContent;
 const val=n=>f.elements[n].value;

@@ -259,6 +259,11 @@ static inline bool um980_dual(const um980_t *g) { return g->dual; }
 /* Dual antenna was asked for, but the receiver is a UM980. */
 static inline bool um980_dual_refused(const um980_t *g) { return g->dual_refused; }
 
+/* The last PPS edge (time_us_64()) and the edge count, from the interrupt
+ * um980_init() attached. Shared with the ublox_f9p driver, which runs on the
+ * same pin when the receiver is an F9P (one handler per pin). */
+uint32_t um980_pps_read(uint64_t *t_us);
+
 const char *um980_state_name(um980_state_t s);
 const char *um980_strerror(int err);
 

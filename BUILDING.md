@@ -8,7 +8,7 @@ This covers the Pico firmware, the host-side tests, the Raspberry Pi optical-flo
 - **Arm GCC** (`arm-none-eabi-gcc`), tested with 14.2.
 - **CMake** 3.13 or newer and **Ninja**.
 - **picotool** 2.3.1 (the SDK builds it itself if it can't find one, which is slow).
-- **Python 3** for `check_ram_path.py` and the tools in `firmware/tools/`. `field_log.py` and the TM210 tools use `pyserial`.
+- **Python 3** for `check_ram_path.py` and the tools in `firmware/tools/`. `field_log.py` and the TM210 tools use `pyserial`; `ubx_valget_decode.py` calls `pdftotext` (poppler, in Git for Windows' `/mingw64/bin`).
 - A host C compiler (`gcc`) for the host tests.
 
 On Linux (Debian 13 and similar):
@@ -169,6 +169,8 @@ gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_paogi.c firmware/app/p
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_nmea_out.c firmware/app/nmea_out.c firmware/app/paogi.c -lm -o temp/test_nmea_out && temp/test_nmea_out
 gcc -O2 -Wall -Wextra -I firmware/app/web firmware/tools/test_jsonw.c firmware/app/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_rtcm_frame.c firmware/app/rtcm_frame.c -o temp/test_rtcm_frame && temp/test_rtcm_frame
+gcc -O2 -Wall -Wextra -I firmware/drivers/ublox_f9p firmware/tools/test_ubx.c firmware/drivers/ublox_f9p/ubx.c -lm -o temp/test_ubx && temp/test_ubx
+gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/ublox_f9p firmware/tools/test_rtcm_msm.c firmware/drivers/ublox_f9p/rtcm_msm.c firmware/app/rtcm_frame.c -o temp/test_rtcm_msm && temp/test_rtcm_msm
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_aog_pgn.c firmware/app/aog_pgn.c firmware/app/rtcm_src.c -o temp/test_aog_pgn && temp/test_aog_pgn
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_clock_sync.c firmware/app/clock_sync.c -lm -o temp/test_clock_sync && temp/test_clock_sync
 gcc -O2 -Wall -Wextra -I firmware/app -I common firmware/tools/test_front_link.c firmware/app/front_link.c firmware/app/clock_sync.c -lm -o temp/test_front_link && temp/test_front_link
@@ -193,6 +195,24 @@ pi/flow/build/test_flow
 ```
 
 The Pi needs no submodules, so a plain `git clone` is enough there. See [pi/flow/README.md](pi/flow/README.md) for the camera, the trigger wiring and running it.
+
+## u-blox configuration dumps
+
+`firmware/tools/ubx_valget_decode.py` decodes a u-blox F9 configuration saved from u-center ("Receiver Configuration" `.txt`, a `MON-VER` line and `CFG-VALGET` replies in hex, the format of the AgOpenGPS F9P files) into key names and values. The key table comes from the interface description for the dump's firmware (its `MON-VER` line shows `FWVER`), in `docs/ublox/`. Several files print side by side; `--diff` keeps only the keys that differ, `--grep` filters by name, `--all` adds the keys the interface description doesn't list and the all-zero `CFG-MSGOUT` keys.
+
+```bash
+python firmware/tools/ubx_valget_decode.py --keys docs/ublox/u-blox-F9-HPG-1.13_InterfaceDescription_UBX-21023318.pdf "1.13 SingleAntennaRover.txt" --grep 'UART1|RATE'
+```
+
+`firmware/tools/ubx_cfg.py` talks to an F9P on a Linux serial port (its USB, or UART1 through an adapter with `--baud`), with no pyserial, so it runs on the small build hosts. It identifies the receiver (`info`), saves a layer in the same u-center format (`dump --layer ram|bbr|flash|default -o file`), writes the target configuration of [plans/gnss-ublox-f9p.md](plans/gnss-ublox-f9p.md) (`apply`, RAM + BBR + flash by default, `--dynmodel` for the platform), compares a layer with it (`check`), resets it (`reset`), and logs `NAV-PVT` / `NAV-HPPOSLLH` to a CSV with RTCM from a raw TCP stream (`log`). `--msm-fix` drops the NavIC MSMs and ends each epoch on the last MSM kept, which an F9P needs when the base ends its epochs with 1137 (see the plan, "Bench results"). Leave the 0.3 s pause before each BBR / flash read in place: back-to-back flash reads reset an HPG 1.13 receiver.
+
+`firmware/tools/serial_bridge.py` joins two serial ports on a Linux host, for testing the firmware with an F9P that is on the host's USB: one end the F9P, the other the Debug Probe's UART wired to the Pico's UART1 (GP4 / GP5); the Pico then finds the receiver at 460800 as if it were on its UART1, without the time pulse.
+
+```bash
+python3 ubx_cfg.py /dev/ttyACM0 dump --layer flash -o f9p_flash.txt
+python3 ubx_cfg.py /dev/ttyACM0 apply
+python3 ubx_cfg.py /dev/ttyACM0 log -t 600 --rtcm <caster>:<port> --msm-fix --csv run.csv
+```
 
 ## Geoid table for another area
 
