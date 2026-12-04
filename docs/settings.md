@@ -1,0 +1,147 @@
+# Settings
+
+What each setting on the web config page (`/config.html`, the **Config** tab) does. The unit keeps them in flash; a fresh unit starts from the build defaults. Each row's **i** on the page shows the setting's default and allowed range, read from the unit itself, so the page is the place to check them for a given build.
+
+## How a change applies
+
+Next to **Save** the page says, before you save, what each change does:
+
+- **applies live:** used at once, the filter keeps running.
+- **restarts the filter:** used at once, but the navigation filter starts again and has to converge again (a few seconds without a filtered position; the outputs fall back to the receiver's position meanwhile).
+- **waits for a reboot:** saved now, used after the next reboot (the **Reboot** button at the bottom). The page header says which changes are still waiting.
+
+A save sends only the fields changed on the page, so two open tabs don't overwrite each other's changes. A value outside its range is marked red and blocks the save.
+
+Some sections and rows show only where they apply: the survey pole has no optical flow, wheel pulses or cab roll centre; the dual-antenna rows show only in dual mode; the camera rows only with optical flow on; the Ethernet address rows only with Ethernet on; the Wi-Fi section and Bluetooth only on a Pico 2 W.
+
+The defaults below are those of a default build (`-DPLATFORM=pole`, single antenna). Other build options change some of them; the page shows the defaults of the build that runs.
+
+## GNSS antenna position
+
+Where the GNSS antenna (its phase centre) sits relative to the IMU, in metres, in the body frame: **x** forward, **y** right, **z** down. The filter uses this lever arm to turn the antenna's position into the IMU's and back. Measure it on the vehicle; an error here shows up as a position error that changes with heading and tilt. On the survey pole the antenna is usually straight above the IMU, so only z is non-zero (negative, the antenna is above).
+
+| Setting | Default | Range | Applies |
+|---|---|---|---|
+| x forward, y right, z down | 0 m | −10 to 10 m | restarts the filter |
+
+## GNSS antenna mode
+
+| Setting | Default | Applies | What it does |
+|---|---|---|---|
+| mode | single | reboot | **single:** one antenna; the heading comes from the course over ground (needs motion) or the magnetometer. **dual (UM982):** two antennas; the receiver measures the heading between them, also standing still. The receiver is reconfigured at the reboot. Dual with a UM980 fitted falls back to single. |
+| baseline direction | 90° | live | Dual only. Direction of the line from ANT1 to ANT2, in degrees clockwise from forward. 90 = across the vehicle, left to right. Measure it on the vehicle. |
+| baseline gate | 0.05 m | live | Dual only. A heading measurement is dropped when its baseline length differs from the running median by more than this, which rejects wrong fixes of the heading. |
+
+## Platform
+
+| Setting | Default | Range | Applies | What it does |
+|---|---|---|---|---|
+| platform | survey pole | | reboot | **tractor**, **survey pole**, **multirotor UAV** or **fixed-wing UAV**. Decides when the GNSS course counts as a heading (for the magnetometer calibration: tractor driving forward and fixed-wing in straight flight yes, pole and multirotor never), which outputs run (`$PAOGI` on USB on the tractor; Bluetooth to SW Maps on the pole), and which settings below apply. |
+| antenna height | 2 m | 0 to 10 m | live | Tractor and survey pole only. Height of the antenna above the ground along the body's down axis. Above 0 the output position is the point on the ground below the antenna (the pole tip, or the ground under the tractor's antenna), following the tilt while the filter's attitude is good enough, else straight down. 0 = the antenna itself. With this set, set the antenna height to 0 in AgOpenGPS / AgOpenWeb and SW Maps, or it is subtracted twice. |
+| cab roll centre | 0 m | 0 to 10 m | live | Tractor only. Height above the ground of the axis the cab rolls about on its suspension. Above 0, the ground point follows the chassis tilt (from the front camera unit's IMU) below that height, not the cab's. 0 = off. |
+
+## Sensors fitted
+
+Turn off what this unit doesn't have: it isn't started or read, and none of its data reaches the filter. A sensor switched on but missing is simply reported as missing on the status page.
+
+| Setting | Default | Applies | What it does |
+|---|---|---|---|
+| barometer | on | restarts the filter | The BMP581 barometer. Used for the height, see the next row and "Barometer height offset". |
+| INS height from | auto | restarts the filter | Where the filter takes its height from. **GNSS (RTK):** the receiver's height, centimetre-level with RTK. **barometer:** a steady relative height (decimetres) whose absolute level follows GNSS through the offset filter below; it carries on smoothly through GNSS outages. **auto:** GNSS on the survey pole, barometer on the other platforms. With the barometer off, GNSS is used anyway. |
+| magnetometer | on | restarts the filter | The TM210's magnetometer into the filter, for heading at standstill and before the course over ground is known. Turn it off where the field is badly disturbed. |
+| optical flow | on | live | Not on the survey pole. The camera trigger and the optical-flow speed from the Raspberry Pi, fused as a body velocity. |
+| wheel pulses | on | live | Not on the survey pole. The two speed pulse inputs (wheel or radar). Measured and shown, not fused yet. |
+
+## Optical-flow camera
+
+Shown with optical flow on. The camera looks straight down.
+
+| Setting | Default | Range | Applies | What it does |
+|---|---|---|---|---|
+| height | 1 m | 0.1 to 10 m | live | Height of the lens above level ground; scales the flow into a speed. |
+| image top | 0° | −180 to 360° | live | Which way the top of the image points, in degrees clockwise from forward. |
+| x forward, y right, z down | 0 m | −10 to 10 m | live | Camera position from the IMU in the body frame, for the lever-arm correction of the speed while turning. |
+
+## Front camera unit
+
+Shown with Ethernet on, or with optical flow on (the unit may also talk over USB). These values are sent to the unit once a second, with the camera height and image direction above.
+
+| Setting | Default | Range | Applies | What it does |
+|---|---|---|---|---|
+| TM171 roll, pitch, yaw | 0° | −180 to 360° | live | How the front unit's TM171 IMU is mounted against the vehicle body. 0 0 0 = level, x forward. |
+| TM171 x forward, y right, z down | 0 m | −20 to 20 m | live, but restarts the filter while the TM171 is the IMU in use | TM171 position from the roof IMU (the TM210). |
+| TM171 as backup IMU | on | | live | When the roof TM210 is lost, the filter switches to the TM171 instead of stopping. |
+
+## Filter tuning
+
+The IMU noise figures for the INSLIB filter. Leave them at the defaults unless you are tuning the filter on logged data (`firmware/tools/inslib_replay.*`).
+
+| Setting | Default | Range | Applies | What it does |
+|---|---|---|---|---|
+| acc PSD | 2.1e-6 (m/s²)²/Hz | 1e-9 to 0.1 | restarts the filter | Accelerometer white noise. Higher trusts the accelerometers less. |
+| gyro PSD | 1e-7 (rad/s)²/Hz | 1e-12 to 1e-3 | restarts the filter | Gyro white noise. |
+| gyro bias RW | 7e-7 rad/s/√s | 1e-9 to 0.01 | restarts the filter | How fast the gyro bias may wander. Higher follows bias changes faster but makes the attitude noisier. |
+| acc bias RW | 3e-5 m/s²/√s | 1e-7 to 0.1 | restarts the filter | The same for the accelerometer bias. |
+| course min speed | 0 (INSLIB: 2 m/s) | 0 to 20 m/s | restarts the filter | Below this speed the GNSS course over ground is not used for the heading. 0 = INSLIB's default. |
+| dead reckoning | 60 s | 0 to 3600 s | live | How long the filter keeps giving a position on the IMU alone after the last GNSS fix (coasting). After that it gives only the attitude until the next fix. Speed aiding slows the drift but doesn't extend this. 0 = INSLIB's default, 10 s. |
+| GNSS position decimation | 1 | 0 to 100, whole | live | The GNSS position is fused on 1 of every N epochs (10 Hz), the GNSS velocity on all of them. A slowly drifting position error (multipath, single-point fixes) is then followed less. 1 = every epoch; 0 = INSLIB's default (1). 50 helped on a static single-point log; not yet tested with RTK or in motion. |
+
+### Barometer height offset
+
+Shown with the barometer on. The filter learns the offset between the barometer's height and the GNSS height, which gives an absolute height during a GNSS outage. With the barometric INS height it also takes the barometer's weather drift off the absolute height. 0 in any row = INSLIB's default. All restart the filter.
+
+| Setting | Default | Range | What it does |
+|---|---|---|---|
+| offset fusion interval | 1 s (INSLIB: 10 s) | 0 to 600 s | Shortest time between two barometer / GNSS pairs fused into the offset. Shorter follows the drift faster and makes a smaller height step when GNSS drops out; longer averages more noise. |
+| offset sigma inflation | 1.5 (INSLIB: 3) | 0 to 10 | Factor on the barometer and GNSS sigmas before a pair is fused. Lower trusts each pair more and converges faster; higher keeps a single pair from moving the offset far. |
+| offset random walk | 0 (INSLIB: 0.3 m/√s) | 0 to 10 m/√s | How fast the offset may drift between pairs (weather, the barometric model's error during climbs). Too low and real drift is rejected as outliers; too high and the offset gets noisy. |
+| offset barometer sigma | 0.1 m (INSLIB: 2 m) | 0 to 10 m | Only with the barometric INS height. The barometer's 1-sigma per pair. Too large leaves part of the weather drift in the height as a bias (2 m: 1.4 m on a static overnight log; 0.1 m: 0.17 m rms); too small rejects real height changes in motion. |
+
+## Ethernet (W5500)
+
+Wired output to AgOpenWeb / AgOpenGPS: `$PAOGI` at 10 Hz to the subnet broadcast on UDP 9999, and RTCM from their NTRIP client on UDP 2233 to the receiver. The front camera unit's flow arrives on UDP 5800, and AgOpenGPS module scans on UDP 8888 are answered. All apply live.
+
+| Setting | Default | What it does |
+|---|---|---|
+| Ethernet fitted | off | A W5500 module on SPI0 (GP16–21). Off = no module; its pins are left alone. On a plain Pico 2 (no Wi-Fi) the W5500 is always on and serves these pages, and this row is hidden. |
+| IP address | 192.168.5.124 | Static address. 192.168.5.124 is the address AgOpenGPS expects for its GPS module. |
+| subnet mask | 255.255.255.0 | |
+| gateway | 192.168.5.1 | 0.0.0.0 = none. |
+
+## Corrections (RTCM)
+
+| Setting | Default | Applies | What it does |
+|---|---|---|---|
+| source | auto | live | Where the receiver's RTK corrections come from: **Ethernet** (AgOpenWeb's NTRIP client), **Bluetooth** (the phone, SW Maps), **USB** (a phone on the USB cable) or **auto**, the first source to deliver, until it has been silent for 5 s. Only one source feeds the receiver; the others' frames are dropped. |
+
+## SW Maps (phone)
+
+Survey pole only. The unit sends NMEA for SW Maps: GGA, RMC and GST at 10 Hz (the pole tip, so set SW Maps' antenna height to 0) and the receiver's GSA and GSV at 1 Hz for the sky plot. RTCM from SW Maps' NTRIP client comes back the same way. On a Pico 2 W, Bluetooth LE runs from boot; in SW Maps choose the "Generic NMEA" instrument over Bluetooth LE and the device `OpenGINS-xxxx`.
+
+| Setting | Default | Applies | What it does |
+|---|---|---|---|
+| NMEA on USB | off | live | The USB port carries only that NMEA, for a phone on a cable, with no status text. RTCM from the phone on USB is then a correction source. The USB command `nmea off` brings the text back until the next save or reboot. |
+
+## Wi-Fi
+
+Pico 2 W only. All apply after a reboot.
+
+| Setting | Default | What it does |
+|---|---|---|
+| mode | auto | **auto:** join the network; if that fails within 30 s, open the access point `OpenGINS` (192.168.4.1, open) until the next reboot. **network only:** never open the access point. **access point only:** always the access point. |
+| network | set at build time (`-DWIFI_STA_SSID`) | Name (SSID) of the network to join. |
+| password | as built (`-DWIFI_STA_PASSWORD`) | Leave empty for an open network. The page never shows the saved password; the field stays empty unless you type a new one. |
+
+Over the open access point the unit accepts only **Save**, not the maintenance buttons below.
+
+## Maintenance
+
+Each button asks first.
+
+| Button | What it does |
+|---|---|
+| Reboot | Restarts the unit; changes waiting for a reboot take effect. The page waits and reloads when the unit is back. |
+| Reconfigure GNSS | Resets the receiver (FRESET) and sends the full configuration again. Output stops for a few seconds. |
+| Reconfigure IMU | Sends the TM210's configuration sequence again. |
+| Revert to defaults | Erases the saved settings; the unit goes back to the build defaults. |
+| IMU calibration to factory | Erases all learned IMU calibration (gyro bias, accelerometer, magnetometer, gyro matrix; not the survey pole's learned pole axis, which has its own reset on the Calibration tab); applies at once and restarts the filter. Keep the unit still. The calibration itself is on the **Calibration** tab, explained in [calibration.md](calibration.md). |

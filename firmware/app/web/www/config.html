@@ -11,6 +11,10 @@
 header .note{margin:0}
 label{display:grid;grid-template-columns:1fr 130px;gap:8px;align-items:center;padding:3px 0;border-top:1px solid var(--line)}
 label:first-of-type{border-top:0}
+/* A note between rows belongs with the rows after it: the line goes above
+ * the note, not between it and its row. */
+label+.note{border-top:1px solid var(--line);padding-top:6px}
+.note+label{border-top:0}
 label small{display:block;color:var(--dim);font-size:11px}
 /* A subgroup inside a card, such as the barometer fields under Filter tuning. */
 h3{font-size:12px;color:var(--dim);font-weight:600;margin:10px 0 4px;padding-top:8px;border-top:2px solid var(--line)}

@@ -81,7 +81,8 @@ typedef enum {
  * cut-off text froze the pages). Each step costs six buffers: one per doc
  * and one per transfer slot. 3.4 KB on 2026-11-25 with the UM980 running;
  * raised to 5 KB for the "front" object (front unit on Wi-Fi or Ethernet,
- * up to about 0.5 KB), 2026-11-27. */
+ * up to about 0.5 KB), 2026-11-27. www/status.html has a copy (DOC_MAX) for
+ * its size meter: change both. */
 #define WEB_DOC_MAX  5120
 
 /* The text served for doc until the next call. Copied. Main loop only. */

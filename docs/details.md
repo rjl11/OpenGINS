@@ -1,0 +1,284 @@
+# Details page
+
+Every value on the web page's **Details** tab (`/status.html`), which shows the unit's whole `/status.json`, one card per section, updated every second. The start page (Status tab) is explained in [status.md](status.md).
+
+## Reading the page
+
+- **Units** come from the key's ending, and the ending leaves the label: `_m` metres, `_mps` m/s, `_mps2` m/s², `_deg` degrees, `_rps` rad/s, `_hz` Hz, `_ms` / `_us` / `_ns` milli-, micro-, nanoseconds, `_s` seconds, `_c` °C, `_pa` pressure (shown in hPa), `_ut` µT, `_dbm` dBm, `_pct` %, `_b` bytes.
+- A **dash** is a value not known yet (no fix, no data, not running).
+- A **nested object** is a heading row with its values indented under it.
+- **Colours:** a `state` of run / up / held is green, an error state red; an `error` other than ok, `dual_refused` and `imu_lost` are red.
+- **Counters** count from the last boot. A count of errors, drops or overflows that keeps rising is the first thing to look at. Three axes are written x y z (body frame: forward, right, down) or north east down.
+- A card appears only when its part runs: the GNSS heading with a dual antenna, the survey pole card on the pole with an antenna height, Bluetooth on a Pico 2 W.
+
+**Top line:** firmware version (with `-dirty` when built from uncommitted changes) and date, the platform in effect since boot, the uptime and the reason for the last reset.
+
+**Buttons:** **Pause** freezes the page so values can be read and copied, **Resume** goes live again. **Download JSON** saves one file with the status (the one on screen while paused), the settings and the calibration, for bench and field reports. **status.json n of 5 KB** is the document's size: the unit sends at most 5 KB and replaces a longer one with an error, so it turns yellow from 80 % and red from 90 %.
+
+The top level also carries `board` (`pico2_w` or `pico2`).
+
+## GNSS
+
+The UM980 / UM982 receiver on COM1.
+
+| Field | Meaning |
+|---|---|
+| state | `detect` (looking for the receiver at each baud rate), `check`, `provision` (sending the configuration), `prove-rate` (checking the logs arrive at 20 Hz), `run`. |
+| error | `ok`, or the last error, such as no receiver answering. |
+| rate hz | Position logs per second (20 when running). |
+| crc errors | Binary logs with a bad checksum. A few is normal at start; a rising count points to the cable or baud rate. |
+| pps edges | PPS pulses seen. Stays 0 without the PPS wire. |
+| nmea lines, nmea bad | The receiver's GSA / GSV lines (passed on to SW Maps), and lines with a bad checksum. |
+| model, build, antenna | UM980 or UM982, its firmware build, and single or dual antenna as running. |
+| dual refused | Dual was set but the receiver can't do it (a UM980): it runs single. |
+| fix | `rtk-fixed`, `rtk-float`, `ppp`, `dgps`, `sbas`, `single` or `none`. |
+| sv used, sv tracked | Satellites in the solution / tracked. |
+| hdop | Horizontal dilution of precision: satellite geometry, lower is better. |
+| age | Age of the corrections in the solution, in seconds. |
+| time from | `pps` when the fix's time comes from the PPS edge (accurate), `arrival` when from the moment the log arrived. |
+| lat, lon | The receiver's own position. |
+| h ell | Ellipsoid height. |
+| h geoid, geoid model | Height above sea level from the geoid table, and which model was used (or the receiver's undulation outside the table). |
+| h msl receiver, undulation receiver | The receiver's own sea-level height and geoid undulation. |
+| sd | The receiver's 1-sigma, north east up. |
+
+## GNSS heading
+
+Dual antenna only.
+
+| Field | Meaning |
+|---|---|
+| heading, sd | Heading of the ANT1 → ANT2 line and its 1-sigma. |
+| pitch | Pitch of that line. |
+| fix | Fix type of the heading solution; `rtk-fixed` is the one to trust. |
+| baseline, median | Measured antenna distance now, and its running median. |
+| used, gated | Headings given to the filter, and dropped because the baseline was off the median by more than the baseline gate (Config tab). |
+
+## Filter (INSLIB)
+
+The navigation filter on core 1.
+
+| Field | Meaning |
+|---|---|
+| mode | `FULL` (GNSS and IMU fused), `COASTING` (no GNSS: position from the IMU alone, for the dead-reckoning time), `ATTITUDE_ONLY` (attitude, no position), `NONE`, or `starting`. |
+| attitude from | `INS` (the full filter), `AHRS (magnetometer)`, `ARS (gyro, relative yaw)`, `none`. |
+| antenna | single or dual as the filter uses it. |
+| update mean, update max | Time per filter update. Updates come every 1250 µs (800 Hz), so the max must stay well below that. |
+| stack used, stack size | Core 1's stack use. |
+| queue drops | Samples lost on the way to core 1, per kind (imu, gnss, baro, speed). Should stay 0. |
+| reinits, since reinit | Filter restarts (one at boot, then one per settings change that restarts it), and seconds since the last. |
+| imu age, imu lost, imu losses | Time since the last IMU sample; lost when it is too old (the filter then stops); how often that happened. |
+| epochs without imu | Filter epochs run without IMU data, so INSLIB sees the loss. |
+| rpy, rpy sd | Roll, pitch, yaw and their 1-sigma. |
+| standing still | The filter has detected a standstill and uses it as a zero-motion aid. |
+| lat, lon, h ell, h geoid, geoid model | The filter's position (of the IMU), with heights as in the GNSS card. |
+| vel ned | Velocity north, east, down. |
+| height above start | Height above the point where the filter started, positive up. |
+| gyr bias, acc bias | The biases the filter estimates now, on top of the calibration. |
+| epochs | Measurements fused: `imu`, `gnss`, `yaw` (dual heading), `baro`, `speed_flow`, `speed_wheel`, `speed_used`; and those that came too late for the filter (`gnss_late`, `baro_late`, `speed_late`) or were skipped (`speed_skipped`). |
+
+## Position (outputs)
+
+The position sent by the outputs (`$PAOGI`, NMEA to SW Maps): the filter's when it has one, else the receiver's.
+
+| Field | Meaning |
+|---|---|
+| source, fix | `ins` (the filter), `gnss` (the receiver's fix) or `none`; the receiver's fix type. |
+| lat, lon, h ell, h geoid, geoid model | The output position and heights. |
+| point | `antenna`, or `ground` when an antenna height is set (the pole tip, or the ground under the tractor's antenna). |
+| ant height | The antenna height used. |
+| tilted, tilt | Whether the ground point follows the tilt, and the tilt used. |
+| axis sd, axis sd max | 1-sigma of the down axis's direction from the filter's attitude, and the limit (2°) up to which the tilt is followed; above it the point is taken straight down. |
+| cab roll, chassis roll, chassis pitch | Tractor with a cab roll centre: the ground point follows the chassis tilt from the front unit's IMU. |
+| antenna | The antenna's own position, for comparison. |
+
+## IMU (TM210)
+
+| Field | Meaning |
+|---|---|
+| state | `detect`, `check`, `apply`, `readback`, `verify-output`, `commit`, `commit-readback` (setting up the TM210 at boot), `run`, `listen`, `power-cycle`, `error`. |
+| error | `ok`, or the last error. |
+| rate hz | Samples per second (about 800). |
+| crc errors, gaps | Frames with a bad checksum, and missing samples by their counter. |
+| temp | The TM210's temperature. |
+| qos | The TM210's own quality figure, 0 to 5. |
+| source, source switches | The IMU the filter uses, `roof` (the TM210) or `front` (the front unit's TM171 as backup), and how often it switched. |
+| front | The front unit's TM171 stream: `batches` and `samples` received, `lost` samples, `unit_gaps` (gaps in the unit's own numbering), `synced` (samples timed by the clock sync), `live`, and the chassis roll and pitch from it. |
+| acc, gyr | The latest raw sample. |
+| noise gyr dps, noise acc | Noise over 0.2 s windows at rest, per axis (gyro in °/s); `noise_still_windows` of `noise_windows` were still. |
+
+## Magnetometer (AHRS)
+
+| Field | Meaning |
+|---|---|
+| state | `run` (used for the attitude), `off`, `withheld` (survey pole: not trusted, see reason). |
+| samples hz | Magnetometer samples per second. |
+| field | Measured field strength, after the calibration. |
+| last fusion | Time since the filter last used it. |
+| north | `true` (declination from the field model applied), or magnetic and why. |
+| reason | Why it is withheld, such as no GNSS position yet for the field model. |
+
+## Barometer (BMP581)
+
+| Field | Meaning |
+|---|---|
+| enabled, found | Switched on (Config tab), and found on I2C. |
+| rate hz | Samples per second (100). |
+| i2c errors, reinits | Failed I2C transfers, and restarts of the sensor after errors. |
+| pressure, temp | The last reading. |
+
+## Corrections (RTCM)
+
+| Field | Meaning |
+|---|---|
+| mode | The source setting: `auto`, `ethernet`, `bluetooth` or `usb`. |
+| active | The source in use now (auto: the first to deliver until it is silent for 5 s). |
+| switches | Changes of source. |
+| ethernet, bluetooth, usb | Per source: complete RTCM `frames` received, `dropped` (not the source in use), and the `age` of the last. |
+| to com1 | Frames sent to the receiver. |
+| com1 refused | Frames not sent because the receiver wasn't running. |
+
+## Ethernet (W5500)
+
+| Field | Meaning |
+|---|---|
+| state | `off`, `not_found` (the W5500 doesn't answer on SPI), `no_link` (no cable), `up`. |
+| ip, mac | Its address. |
+| mbps, full duplex | Link speed. |
+| link ups | Times the link came up. |
+| paogi sent, paogi errors | `$PAOGI` datagrams sent to UDP 9999, and failed sends. |
+| rtcm datagrams, rtcm frames | Datagrams received on UDP 2233, and the RTCM frames in them. |
+| rtcm crc errors | Frames with a bad checksum. |
+| rtcm forwarded, rtcm dropped, rtcm refused | Frames sent on to the receiver, dropped (not the active source), refused (receiver not ready). |
+| rtcm age, rtcm from, rtcm last type | Time since the last frame, the sender's address, the last message type (for example 1006, 1077). |
+| front datagrams | Datagrams from the front camera unit on UDP 5800. |
+| aog scans, aog hellos | AgOpenGPS / AgIO scans and hellos answered on UDP 8888. |
+
+## usb
+
+The USB port's NMEA mode and RTCM input.
+
+| Field | Meaning |
+|---|---|
+| nmea on | The port carries NMEA for a phone instead of the status text. |
+| nmea sent, nmea dropped | NMEA sentences sent, and dropped because the port couldn't keep up. |
+| rtcm frames … rtcm last type | RTCM from USB, as in Ethernet. |
+
+## bt
+
+Bluetooth LE to SW Maps (survey pole, Pico 2 W).
+
+| Field | Meaning |
+|---|---|
+| on, name | Running, and the name it advertises (`OpenGINS-xxxx`). |
+| connected, subscribed | A phone is connected; it has asked for the NMEA notifications (SW Maps receives). |
+| mtu | The connection's packet size. |
+| connections | Connections since boot. |
+| nmea sent, nmea dropped, tx bytes | NMEA sentences sent, dropped (send buffer full: the phone doesn't keep up), bytes sent. |
+| rx bytes, rx overflow, rx long writes | Bytes from the phone (RTCM), bytes lost to a full receive buffer, long writes received. |
+| rtcm frames … rtcm last type | RTCM from Bluetooth, as in Ethernet. |
+
+## front
+
+The front camera unit's network link (Ethernet or Wi-Fi).
+
+| Field | Meaning |
+|---|---|
+| via | `none`, `eth` or `wifi`: where the unit talks. |
+| beacons | Broadcasts sent while no unit is linked, which the unit finds the Pico by. |
+| datagrams, rejected | Datagrams from the unit, and those that were not usable. |
+| other | Datagrams from a second unit, ignored. |
+| adoptions | Times a unit was taken on (first, restart, new address). |
+| unit cfg sent | Settings sent to the unit (once a second). |
+| age, from | Time since the unit's last datagram, and its address. |
+| sync valid, sync offset, sync drift, sync rtt min, sync rms | Clock sync with the unit: valid, the offset and drift of its clock, the shortest round trip, and the fit's residual. |
+| sync requests, sync replies, sync lost, sync send errors | Clock sync messages. |
+| wifi datagrams, wifi queue full, wifi send errors | The Wi-Fi side: datagrams received, dropped because the queue was full, failed sends. |
+
+## Optical flow
+
+| Field | Meaning |
+|---|---|
+| enabled, link | Switched on (Config tab), and the Pi is sending. |
+| trigger hz, strobe hz, frames hz | Camera trigger pulses, exposure strobes and flow frames per second. |
+| crc errors | Flow frames with a bad checksum. |
+| features, flags | Features tracked in the last frame, and its flags. |
+| cam vel msgs, cv features, cv flags, unit height, unit height ranged, ranged | The front unit's camera velocity messages: count, features, flags, the height it used and whether that came from its rangefinder, and how many used the rangefinder. |
+| camera height, camera yaw, camera lever | The camera settings in use (Config tab). |
+| anchored | The frame numbering is locked to the trigger pulses. |
+| speed, speed sd, speed hz | The last speed, its 1-sigma, and speeds given per second. |
+| msgs, used | Flow messages seen, and used in a speed. |
+| strobe timed, phase | Frames timed by the strobe (else the trigger), and frames from phase correlation. |
+| not anchored, untriggered, free resets, clock synced | Frames before the numbering was locked; frames from a free-running camera, timed by the Pi's clock; restarts of that timing; frames timed by the clock sync. |
+| usb frames, usb bad | Flow frames over USB, and bad ones. |
+| invalid, no exposure, no gyro | Frames dropped: the Pi marked them invalid or too few features; their exposure time wasn't found; the gyro didn't cover the interval. |
+| resyncs, breaks | Re-locks that disagreed with the running count, and frames the Pi reported as dropped. |
+| inslib given, inslib used, inslib skipped, inslib late | Speeds given to the filter, used, skipped and too late. |
+
+## Wheel speed
+
+| Field | Meaning |
+|---|---|
+| enabled | Switched on (Config tab). |
+| a hz, b hz | Pulse rates on the two inputs. |
+| quadrature, direction | Both inputs carry one quadrature encoder, and its direction. |
+| pulses per m, gnss mps, ppm span | Pulses per metre measured against the GNSS distance, the GNSS speed and the time span of that measurement. |
+| edges lost | Pulse edges lost because the buffer overflowed. |
+
+## Survey pole
+
+Survey pole with an antenna height set. Its keys are short to keep the document small.
+
+| Field | Meaning |
+|---|---|
+| state | `moving`, `planted` (the tip rests on the ground), `held` (the tip position is held in the filter). |
+| tip err | Mean deviation of the tip's measured acceleration from g over the last window, m/s²; small when the tip stands still. |
+| tip speed | The filter's highest tip speed in the last window, m/s (-1: no filter solution). |
+| plants | Planted episodes. |
+| tip fusions | Tip-stays-put constraints given to the filter. |
+| yaw fits, yaw rejects | Heading corrections from the pole's sway, accepted and rejected. |
+| fit | The last heading fit: `result` (used, rejected, skipped for too few fixes or too little sway), `n` fixes, `spread` of the antenna positions (m), `dpsi` the heading correction (°), `sd` its 1-sigma (°), `rms` the fit residual (m). |
+| mag | The magnetometer trust check: `trusted`, the worst field-strength error against the model (`norm_err_pct`), the worst dip-angle error (`dip_err`, °), the tilt range covered (`tilt_range`, °), and the heading difference from the filter (`res`, `res_sd`, °). |
+
+## IMU calibration
+
+A summary; the full view is the Calibration tab ([calibration.md](calibration.md)).
+
+| Field | Meaning |
+|---|---|
+| record | The calibration's flash record number. |
+| imu id | `ok` (the TM210 matches the stored calibration), `waiting for the TM210`, or `unknown (not learning)` when the TM210 gave no ID. |
+| still | The unit is still now. |
+| gyro bias, accelerometer, magnetometer, gyro matrix | Each group: `in use` or `none`, and `auto` or `hold`. |
+
+## Wi-Fi
+
+| Field | Meaning |
+|---|---|
+| state | `off`, `joining`, `up`, `retry` (failed, trying again later), `ap` (running the open access point). |
+| ssid, ip | The network (or the access point's name) and the address. |
+| rssi | Signal strength; below about -80 dBm the pages get slow. |
+| ap clients | Devices on the access point. |
+| joins, drops | Times the link came up, and went down or failed to join. |
+| http busy | Page requests refused because all transfer slots were busy. |
+
+## CPU load
+
+| Field | Meaning |
+|---|---|
+| core0, core1 | Per core: `load` (share of time doing work), `loop_max` (longest loop pass), `idle_pass` and `idle_min` (time of an idle pass, typical and shortest), `idle_passes_per_s`, `work_passes_per_s`. Core 1 runs only the filter, so its longest pass is the one to watch. |
+| die temp | The chip's own temperature (uncalibrated, a few degrees off). |
+
+## USB log
+
+| Field | Meaning |
+|---|---|
+| on | The field log runs (`log on` on the USB port). |
+| bytes per s | Log data rate. |
+| dropped bytes | Bytes lost because USB couldn't keep up. |
+
+## UART ring overflows
+
+| Field | Meaning |
+|---|---|
+| imu, gnss | Bytes lost because the IMU or GNSS receive ring overflowed. Should stay 0. |

@@ -24,7 +24,7 @@ The box has no vents; the fan stirs the air inside. The Pi stands on tall posts 
   - the wall at the glands is over 4 mm;
   - the camera's FPC would touch the Pi's underside, the fan would sit under the Pi, or the TM171 doesn't fit beyond it.
 - `check.sh`: every printed part against every bought part, and the bought parts against each other, for overlaps: 42 pairs, including a model of the camera FPC along its route and the TM171's Dupont housings with room for the wires to bend. The Dupont housings on the HAT's header pins aren't checked against the Pi, because there they belong.
-- `export.sh`: `stl/*.stl` (each checked to be a clean solid) and `img/*.png`.
+- `export.sh`: `stl/*.stl` (each checked to be a clean solid) and `img/*.png`. It also writes `step/*.step`: STEP copies of the same parts for CAD programs, through [../tools/stl2step.py](../tools/stl2step.py). It needs OCP (`pip install cadquery-ocp`; set `PYTHON` to the Python that has it) and skips them without it. Each STEP is checked to be one valid solid. Flat faces come out whole and round ones faceted, as in the STL; edit the `.scad`, not the STEP.
 
 OpenSCAD 2021.01. From Git Bash: `bash hardware/front_unit_pi5/check.sh`, then `bash hardware/front_unit_pi5/export.sh`.
 

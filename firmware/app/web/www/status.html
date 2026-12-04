@@ -36,7 +36,7 @@ const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM
 const UNITS=[["_mps2"," m/s²"],["_dbm"," dBm"],["_mps"," m/s"],["_rps"," rad/s"],["_deg","°"],["_pct"," %"],["_hz"," Hz"],["_ms"," ms"],["_us"," µs"],["_ns"," ns"],["_ut"," µT"],["_pa"," Pa"],["_m"," m"],["_s"," s"],["_c"," °C"],["_b"," B"]];
 /* The unit's limit for one JSON document (WEB_DOC_MAX in web.h): a longer
  * one is replaced by an error, so growth must be seen before it gets there. */
-const DOC_MAX=4096;
+const DOC_MAX=5120;
 let last=0,paused=false,shown=null;
 function unitOf(k){for(const [s,u] of UNITS)if(k.endsWith(s))return[k.slice(0,-s.length),u];return[k,""];}
 function num(v){return Number.isInteger(v)?String(v):String(+v.toPrecision(6));}

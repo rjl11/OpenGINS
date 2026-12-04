@@ -70,7 +70,8 @@ The output is `firmware/build/app.uf2`; copy it to the BOOTSEL drive. [BUILDING.
 ## Use
 
 - **Web page.** The Pico joins the network named by `WIFI_STA_SSID` and prints its IP address on USB. It is also reachable as `opengins.local`. If it cannot join within 30 s, it opens the access point `OpenGINS` at 192.168.4.1.
-- **Status.** `/status.json` gives the live state of the sensors, the filter and the receiver. The ellipsoid height comes with `h_geoid_m` (RH 2000 height) and `geoid_model` (which geoid was used).
+- **Settings.** The Config tab of the web page sets up the unit; [docs/settings.md](docs/settings.md) explains each setting. The IMU learns its calibration in the background; [docs/calibration.md](docs/calibration.md) explains the Calibration tab.
+- **Status.** The Status and Details tabs show the unit's state, explained in [docs/status.md](docs/status.md). `/status.json` gives the live state of the sensors, the filter and the receiver. The ellipsoid height comes with `h_geoid_m` (RH 2000 height) and `geoid_model` (which geoid was used).
 - **Field logs.** Send `log on` on the USB port to record every sensor, the filter output and the flow link as binary records. Decode them with `firmware/tools/field_log.py`.
 
 ### Web pages
@@ -130,6 +131,10 @@ Because INSLIB is AGPL-3.0, a firmware binary built from this repository is also
 ## Documentation
 
 - [plans/README.md](plans/README.md): design and hardware decisions, with an index.
+- [docs/status.md](docs/status.md): what the web status pages show.
+- [docs/details.md](docs/details.md): every field on the Details page (`/status.json`).
+- [docs/settings.md](docs/settings.md): what each setting on the web config page does.
+- [docs/calibration.md](docs/calibration.md): what each calibration on the web calibration page does.
 - [TODO.md](TODO.md): open work and what has been tested so far.
 - [BUILDING.md](BUILDING.md): building, flashing and debugging, host tests, and the rules for the code.
 - [CLAUDE.md](CLAUDE.md): guidance for Claude Code (and anyone else) on the architecture, the code layout and the conventions.

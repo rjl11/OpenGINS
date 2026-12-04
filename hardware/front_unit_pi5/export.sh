@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Export the printable parts (stl/) and the pictures (img/).
-#   ./export.sh            (OPENSCAD=/path/to/openscad to override)
+# Export the printable parts (stl/, and STEP copies in step/) and the pictures (img/).
+#   ./export.sh            (OPENSCAD=/path/to/openscad, PYTHON=/path/to/python to override)
 set -eu
 cd "$(dirname "$0")"
 OPENSCAD=${OPENSCAD:-openscad}
@@ -13,6 +13,19 @@ for p in base lid plunger insert_test; do
     if echo "$out" | grep -q "Simple: *yes"; then echo "stl/$p.stl ok"
     else echo "stl/$p.stl NOT a clean solid"; echo "$out" | grep -iE "warn|error"; exit 1; fi
 done
+
+# STEP copies of the STLs, for CAD programs (OpenSCAD can't write STEP):
+# ../tools/stl2step.py, which needs OCP (pip install cadquery-ocp).
+PYTHON=${PYTHON:-python}
+if "$PYTHON" -c "import OCP" 2>/dev/null; then
+    mkdir -p step
+    for p in base lid plunger insert_test; do
+        out=$("$PYTHON" ../tools/stl2step.py "stl/$p.stl" "step/$p.step")   # OCCT's transfer log is dropped
+        echo "$out" | grep "step:"
+    done
+else
+    echo "step/ skipped: no OCP in $PYTHON (pip install cadquery-ocp, or set PYTHON)"
+fi
 
 # --camera=eye x,y,z,centre x,y,z
 img() {

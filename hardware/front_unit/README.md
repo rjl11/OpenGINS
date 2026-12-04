@@ -16,8 +16,8 @@ Section through the camera axis (orange: the lens's 148° diagonal field of view
 - `dims.scad`: every dimension of the bought parts, with its source: datasheets, Radxa's drawing, SYD's STEP models, caliper readings (dated). The few figures read off a drawing's proportions are marked "estimate".
 - `front_unit.scad`: the layout, the printed parts (`base`, `lid`, `tap_test`) and dummy models of the bought parts. The `part` variable selects what to draw: `assembly`, `open`, `section`, or a printed part. Its echo shows the box size, the FPC length and the camera–TF-Luna offset. Asserts stop the render if the FPC is too short or the openings run into each other.
 - `check.sh`: checks every printed part against every bought part, and the bought parts against each other, for overlaps.
-- `export.sh`: writes `stl/*.stl` (each checked to be a clean solid) and `img/*.png`.
-- `stl/`: `base.stl`, `lid.stl`, `tap_test.stl`, ready to slice.
+- `export.sh`: writes `stl/*.stl` (each checked to be a clean solid) and `img/*.png`. It also writes `step/*.step`: STEP copies of the same parts for CAD programs, through [../tools/stl2step.py](../tools/stl2step.py). It needs OCP (`pip install cadquery-ocp`; set `PYTHON` to the Python that has it) and skips them without it. Each STEP is checked to be one valid solid. Flat faces come out whole and round ones faceted, as in the STL; edit the `.scad`, not the STEP.
+- `stl/`: `base.stl`, `lid.stl`, `tap_test.stl`, ready to slice; `step/` has the same parts as STEP.
 
 OpenSCAD 2021.01 (`winget install OpenSCAD.OpenSCAD`). Run the scripts from Git Bash: `bash hardware/front_unit/check.sh`, then `bash hardware/front_unit/export.sh`.
 
