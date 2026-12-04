@@ -170,7 +170,7 @@ Read-modify-write. Every field not listed is copied unchanged from the read-back
 
 This target was applied in RAM on the bench and acknowledged. Over USB the TM210 then sent only CMD 41, 1,250 µs apart, with no gaps.
 
-## Boot state machine (core 0, module `imu_tm210_cfg`)
+## Boot state machine (core 0, `firmware/drivers/tm210/tm210.c`)
 1. **Detect:**
    - Set UART0 to 921600, broadcast the Setting request, and wait up to 300 ms (the vendor's wait) for a CMD 21 reply with a valid CRC.
    - If none comes, scan 115200, 1M, 460800, 230400, 57600, 38400, 9600, 2400 and 1200 the same way. At 2400 and 1200 wait 1 s, because the 29-byte reply alone takes up to about 0.25 s.
@@ -202,7 +202,7 @@ This target was applied in RAM on the bench and acknowledged. Over USB the TM210
 4. **Run:** UART0 RX goes to the CMD 41 parser and Status output (CMD 22) updates temperature and QoS; nothing is sent to the TM210, see "Why the listen step" ([imu-tm210.md](imu-tm210.md), "Firmware: reading the TM210"). Samples flow to the core 1 queue. Before "Run", INSLIB gets no IMU data.
 
 **How it's built:**
-- Same pattern as `gnss_um98x_cfg`: send, wait for the reply, retry, and record each step's result for the diagnostics page. The page shows the state, last error and node ID.
+- Same pattern as `um980_cfg.c`: send, wait for the reply, retry, and record each step's result for the diagnostics page. The page shows the state, last error and node ID.
 - Each sensor has its own state machine and UART, and they run concurrently on core 0 ([rtos-decision.md](rtos-decision.md)).
 - **Packet code:** the encoder/decoder is a small C module written for the firmware, with packed structs and byte-wise CRC access, so it doesn't rely on alignment.
   - It follows the TM210 layout above, not the library's: bytes 16–17 and 18–19 are two uint16 fields, and bits 20 and 26–28 have the meanings found on the bench.

@@ -65,7 +65,7 @@
 #endif
 #endif
 
-#define IMU_RX_BITS         13 /* 8 KB, about 200 ms at 39 kB/s */
+#define IMU_RX_BITS         13 /* 8 KB, about 146 ms at 56 kB/s (raw + Status) */
 #define GNSS_RX_BITS        12 /* 4 KB */
 #define IMU_TX_BITS         9  /* 512 B: configuration commands only */
 #define GNSS_TX_BITS        11 /* 2 KB: a whole RTCM frame (<= 1029 B) and room for the next */

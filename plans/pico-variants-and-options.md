@@ -3,7 +3,7 @@
 > **Status: step 1 done** (2026-11-26): `-DPICO_BOARD=pico2` builds (no CYW43 code, `fw` banner and `board` in `/status.json` name the board, Ethernet forced on in `settings_load()`, `WEB_MODE` limited to `off` until step 3), in CI too; not yet run on a Pico 2. **Step 2 written** the same day (`-DETH_STACK=lwip`, the default on `pico2`: MACRAW in `firmware/drivers/w5500`, the netif in `firmware/app/eth_netif.c`, ARP and ping only), built, not yet run on a W5500. **Step 3 written** the same day for the plain Pico 2 (the pages over the W5500), built, not yet run; **Step 4 written** the same day (the four UDP channels on lwIP), built, not yet run. Both interfaces on a Pico 2 W and steps 5–7 to do; open items in `TODO.md`.
 
 ## Context
-The gnss_smart unit (the Pico) is the focus of this repo. It must work **standalone**: the front camera unit ([front-camera-unit.md](front-camera-unit.md)), the barometer and wheel odometry are options a unit may not have.
+The OpenGINS unit (the Pico) is the focus of this repo. It must work **standalone**: the front camera unit ([front-camera-unit.md](front-camera-unit.md)), the barometer and wheel odometry are options a unit may not have.
 
 The next tractor build prompted this plan. There the unit sits on the cab roof on an Ethernet LAN with AgOpenWeb (on a Raspberry Pi 5 that may also be the front camera unit), a 4G router with Wi-Fi for an Android tablet, and an autosteer board. On that LAN a **plain Pico 2** (RP2350 without the CYW43439, so no Wi-Fi and no Bluetooth) with a **W5500** is enough. The router, AgOpenWeb and the steering board are outside this repo; the unit's side of that LAN is only what [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md) already defines.
 
@@ -24,7 +24,7 @@ Related: [web-config-server.md](web-config-server.md) (the page and its lwIP sta
 | UM980 / UM982 | required | required | always; model detected at boot | no position |
 | W5500 Ethernet | option | **required** | Pico 2 W: "Ethernet fitted" (`APP_ETH_FITTED`, exists); Pico 2: always on | Pico 2 W: no UDP outputs, page on Wi-Fi only |
 | Wi-Fi (web page) | yes | — | build (`WEB_MODE`), page interfaces on the web page | — |
-| Bluetooth (SW Maps) | yes, once written | — | build, web page | RTCM from Ethernet only |
+| Bluetooth (SW Maps) | yes (survey pole, built 2026-12-04) | — | build (`-DBLUETOOTH`), platform | RTCM from Ethernet or USB |
 | BMP581 barometer | option | option | web setting `sensor_baro`, found on I2C (exists) | no barometric height aiding; the page shows "not fitted" or "not found" (exists) |
 | Front camera unit | option | option | automatic: used while its frames arrive on USB or UDP 5800 (exists) | no flow, no TM171 backup IMU, no cab-roll ground point |
 | Wheel / radar speed | option | option | web settings ([wheel-odometry-aiding.md](wheel-odometry-aiding.md)) | no speed input |
@@ -33,12 +33,12 @@ So the basic unit is TM210 + GNSS on a Pico 2 W, and TM210 + GNSS + W5500 on a P
 
 ## Board choice: Pico 2 or Pico 2 W
 - **Build option:** `-DPICO_BOARD=pico2_w` (default, today's build) or `-DPICO_BOARD=pico2` on the cmake line; `firmware/CMakeLists.txt` already takes `PICO_BOARD` as a cache variable.
-- **What the `pico2` build leaves out:** `pico_cyw43_arch_*`, the CYW43 firmware blob, the station / AP code and the AP's DHCP and DNS servers (`firmware/drivers/ap_servers/`), the GPIO22 web-mode switch, the `CYW43_PIO_CLOCK_DIV_INT=3` define (the 266 MHz overclock itself stays). CMake stops with an error on `pico2` with `WEB_MODE=switch`, or with a `WIFI_*` option set. `WEB_MODE=always` on a `pico2` means "the page on Ethernet", `off` builds no page (a test build only, since such a unit can't be configured).
+- **What the `pico2` build leaves out:** `pico_cyw43_arch_*`, the CYW43 firmware blob, the station / AP code and the AP's DHCP and DNS servers (`firmware/drivers/ap_servers/`), the GPIO22 web-mode switch, the `CYW43_PIO_CLOCK_DIV_INT=3` define (the 266 MHz overclock itself stays). CMake stops with an error on `pico2` with `WEB_MODE=switch`; the `WIFI_*` options are ignored there. `WEB_MODE=always` on a `pico2` means "the page on Ethernet", `off` builds no page (a test build only, since such a unit can't be configured).
 - **Pins:** only `firmware/app/board_pins.h` changes. On the plain Pico 2 GP23 (SMPS power-save), GP24 (VBUS sense), GP25 (LED) and GP29 (VSYS/3 on ADC3) are the board's own pins; on the Pico 2 W GP23, GP24, GP25 and GP29 are wired to the CYW43, and the LED, VBUS sense and power-save sit on the CYW43's GPIOs. A status LED, if the firmware uses one, goes through one `board_led_set()` with the two implementations. Nothing else moves: TM210 on UART0 (GP0/1), UM98x COM1 on UART1 (GP4/5) with PPS on GP6, BMP581 on I2C1 (GP2/3, INT GP7), W5500 on SPI0 (GP16–21).
 - **Status:** `/status.json` and the USB status say which board the image is for (`board`), and the page hides what that board can't do.
 - **Why not one image for both:** a `pico2_w` image on a plain Pico 2 drives the CYW43 bus on GP23–25/29, which are other things there, and the SDK has no board detection. A runtime probe that times out cleanly, so one image serves both, is possible but not planned; to look at if two images become a burden.
 - **Choosing on the web page** then means, within the board's limits:
-  - Pico 2 W: which interfaces serve the page (Wi-Fi, Ethernet, both), "Ethernet fitted", and Bluetooth on or off once it exists.
+  - Pico 2 W: which interfaces serve the page (Wi-Fi, Ethernet, both), "Ethernet fitted", and Bluetooth on or off (today Bluetooth is a build option started on the survey pole only, with no web setting).
   - Pico 2: nothing to choose about interfaces; Ethernet is always on.
   - Settings that don't apply to the board (Wi-Fi network, Bluetooth, correction source Bluetooth) are kept in the settings record, so a settings record moves between boards, but are not shown.
 
@@ -82,8 +82,8 @@ From `docs/datasheets/W5500_ds_v110e.pdf` (version 1.1.0; added 2026-11-26), §4
 - SPI: every frame is read whole over SPI, so a page load or a large RTCM burst costs more SPI time than the hardware sockets did. At 30 MHz a 1514-byte frame is about 0.4 ms; try 40 MHz, as WIZnet does.
 
 ## Corrections per board
-- **Pico 2 W:** Ethernet (AgOpenWeb's NTRIP on UDP 2233, exists) and, once written, Bluetooth from SW Maps ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)); `rtcm_src` picks (auto / ethernet / bluetooth, exists).
-- **Pico 2:** Ethernet only; the page offers no source choice and `rtcm_src` stays on ethernet.
+- **Pico 2 W:** Ethernet (AgOpenWeb's NTRIP on UDP 2233, exists) Bluetooth from SW Maps ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) and USB; `rtcm_src` picks (auto / ethernet / bluetooth / usb).
+- **Pico 2:** Ethernet or USB ("NMEA on USB" on the survey pole); no Bluetooth.
 
 ## Example: the tractor v2
 The unit on the cab roof: Pico 2 (or W5500-EVB-Pico2), TM210, UM980 / UM982 and W5500, optionally the BMP581, powered with 5 V from a buck converter on the tractor's 12 V. On the cab's Ethernet switch it meets AgOpenWeb (`$PAOGI` on 9999, RTCM back on 2233, AgIO on 8888), optionally the front camera unit (UDP 5800), and the tablet, which opens the unit's page on port 80 through the router's Wi-Fi. Set up as in [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md) (static 192.168.5.124, antenna height 0 in AgOpenWeb). The rest of that installation is not designed here.

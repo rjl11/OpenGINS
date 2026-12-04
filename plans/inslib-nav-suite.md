@@ -24,7 +24,7 @@ What that buys over bare `ins`:
 3. Loop: pop one IMU sample (plus any GNSS/baro that arrived) from the core 0 queue, build an `ins_measurements_t`, call `nav_suite_update()`. One call per TM210 sample, so 800 calls per second. The strapdown runs every call; the covariance prediction runs at `kalman_update_dt_sec` (20 Hz).
 4. After the first usable GNSS fix, and again after moving far (e.g. 50 km), call `nav_suite_set_magnetic_model_position(lat, lon, year)`.
 5. **IMU loss.** INSLIB stops all its filters (mode NONE) once the last IMU sample is 0.2 s old (REQ-NAV-089, REQ-SUITE-027), but it checks only on an epoch. So when no IMU sample has come for 50 ms, core 1 runs an epoch without IMU every 50 ms, with any queued GNSS, baro or speed sample attached; INSLIB then detects the loss and stops. When the IMU returns it re-initialises on its own (biases and origin carried). INSLIB has no GNSS-only mode, so while it is down the outputs take the receiver's own position (`best_position()` in `firmware/app/main.c`). Bench 2026-11-15: NONE within a second of the TM210's RX pin being disconnected, FULL again about 1.2 s after its data returned.
-6. Every 100 ms, copy the outputs into a struct that core 0 reads (BLE, web page, and `$PAOGI` once Ethernet is back from on hold).
+6. Every 100 ms, copy the outputs into a struct that core 0 reads (BLE, web page, and `$PAOGI` on USB and Ethernet).
 
 ## Options for a tractor (AgOpenWeb) setup
 | `ins_options_t` field | Value | Why |
@@ -71,7 +71,7 @@ User decision 2026-11-13: the TM210 magnetometer is used from boot, before any o
 - **Still to do:** the on-vehicle calibration with `inslib_mag_calib.py` for `mag_misalignment` / `mag_fixed_bias` ([imu-tm210.md](imu-tm210.md), step 4), and field logs of how often the gate rejects samples on a running tractor. The CPU cost of 18 instead of 15 states is not yet measured (the cycle-count bench in [rp2350-feasibility.md](rp2350-feasibility.md)).
 
 ## Outputs (10 Hz)
-`$PAOGI` is the AgOpenWeb / AgOpenGPS sentence ([ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)). Its Ethernet channel is on hold, but on the tractor platform the firmware already sends it on the USB port at 10 Hz (`firmware/app/paogi.c`), so a PC running AgIO can take it from the Pico's COM port. BLE NMEA to SW Maps is the other planned output.
+`$PAOGI` is the AgOpenWeb / AgOpenGPS sentence ([ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)). Its Ethernet channel (UDP 9999) is written but not yet run on a W5500; on the tractor platform the firmware also sends it on the USB port at 10 Hz (`firmware/app/paogi.c`), so a PC running AgIO can take it from the Pico's COM port. BLE NMEA to SW Maps (survey pole, built 2026-12-04) is the other output.
 
 | Output | INSLIB call | Used by |
 |---|---|---|

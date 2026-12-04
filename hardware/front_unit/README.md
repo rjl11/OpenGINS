@@ -13,11 +13,11 @@ Section through the camera axis (orange: the lens's 148° diagonal field of view
 ![section](img/section.png)
 
 ## Files
-- `dims.scad`: every dimension of the bought parts, with its source: datasheets, Radxa's drawing, SYD's STEP models, caliper readings (dated). The few figures read off a drawing's proportions are marked "estimate".
+- `dims.scad`: the box's dimensions and the ROCK 4SE's, each with its source; it includes `../parts/sensors.scad`, the camera, TM171 and TF-Luna dimensions shared with [../front_unit_pi5/](../front_unit_pi5/README.md). Sources: datasheets, Radxa's drawing, SYD's STEP models, caliper readings (dated). The few figures read off a drawing's proportions are marked "estimate".
 - `front_unit.scad`: the layout, the printed parts (`base`, `lid`, `tap_test`) and dummy models of the bought parts. The `part` variable selects what to draw: `assembly`, `open`, `section`, or a printed part. Its echo shows the box size, the FPC length and the camera–TF-Luna offset. Asserts stop the render if the FPC is too short or the openings run into each other.
 - `check.sh`: checks every printed part against every bought part, and the bought parts against each other, for overlaps.
 - `export.sh`: writes `stl/*.stl` (each checked to be a clean solid) and `img/*.png`. It also writes `step/*.step`: STEP copies of the same parts for CAD programs, through [../tools/stl2step.py](../tools/stl2step.py). It needs OCP (`pip install cadquery-ocp`; set `PYTHON` to the Python that has it) and skips them without it. Each STEP is checked to be one valid solid. Flat faces come out whole and round ones faceted, as in the STL; edit the `.scad`, not the STEP.
-- `stl/`: `base.stl`, `lid.stl`, `tap_test.stl`, ready to slice; `step/` has the same parts as STEP.
+- `stl/`: `base.stl`, `lid.stl`, `tap_test.stl`, ready to slice, and `base_and_lid.3mf`, a Bambu Studio project made by hand (not written by `export.sh`); `step/` has the same parts as STEP.
 
 OpenSCAD 2021.01 (`winget install OpenSCAD.OpenSCAD`). Run the scripts from Git Bash: `bash hardware/front_unit/check.sh`, then `bash hardware/front_unit/export.sh`.
 
@@ -30,7 +30,7 @@ Axes: z up, away from the ground. x runs along the box from the TM171 end to the
   - **TF-Luna** lens face down on a 3 mm pad, its lens rims in their own opening, so it looks out through no window, as its manual asks. Its ears are at its back (connector side), so two 10 mm standoffs come up from the pad to them. The ear holes are on the lens centreline (user, 2026-11-25), 9 mm from the camera-side edge. The standoffs are trimmed 0.3 mm clear of its body, which leaves about 0.85 mm of wall beside the screw hole on that side. Its cable leaves on the side towards the camera, so there is a 6.5 mm gap between the camera PCB and the TF-Luna body (`tfl_cable_gap`, 5 mm more than before, 2026-11-26). The lens edge faces the camera, so the beam is parallel to the optical axis and **31.5 mm from it in x** (± 5.25 mm in y for emitter / receiver).
 - **ROCK 4SE** above them on four posts, components up, with its underside 35 mm above the floor's underside. The RK3399, LPDDR4, eMMC socket and M.2 slot are on its underside; the RK3399 sits right above the camera. That leaves 5 mm between them and the camera's FPC connector. Its RJ45 / USB end has a window in the end wall. USB-C, HDMI and audio get cutouts in the long wall, sized for the plugs.
 - **Camera FPC (150 mm):** from the camera's connector, on its edge towards the TM171, over the TM171, up through the gap at the board's uSD end, then over the board to the CSI connector. The routed length is about 104 mm, leaving about 46 mm for folds. The model asserts 20 mm of slack.
-- **Wires:** the TM171 and TF-Luna go to UARTs on the 40-pin header, which sits along the long wall with a 6 mm gap for the jumpers.
+- **Wires:** the TM171 goes to UART4 and the TF-Luna to I2C7 (with its data-ready pin on a GPIO) on the 40-pin header, which sits along the long wall with a 6 mm gap for the jumpers.
 - **Lid:** all the vents, slots 3 mm wide running across the box (along y) over the whole board. The base walls have no vents (2026-11-26); the only other openings are the port cutouts and the RJ45 / USB window. No fan and no heatsink for now (2026-11-25, winter). The RK3399 is on the board's underside, so if it needs cooling later, the option is to turn the board over (SoC up under the lid). The camera connector would then face the camera and the header the TM171 / TF-Luna, and the RJ45 / USB stacks would hang down over the TF-Luna.
 - **Mounting:**
   - two ears at floor level with M6 slots, for an angle or bracket that comes down beside the box;
@@ -221,4 +221,4 @@ The whole header (BCM numbers; pin 1 at the corner end, odd pins on the inner ro
 - **Elsewhere on a Pi 5:** the camera uses Raspberry Pi OS's own `ov9281` driver (`dtoverlay=ov9281,cam0`) through libcamera, so no `--v4l2` and none of `pi/flow/rock4se/`; it needs a 15-to-22-pin camera cable. The box here is laid out for the ROCK 4SE: the Pi 5's ports, camera connectors, power button and cooler differ, so its cutouts and cable runs need checking in `dims.scad` and `check.sh`.
 
 ## Open points
-- The open aperture lets dust reach the lens, which is acceptable for dry tests. The sealed tractor unit (window, hood, PoE, M12 connectors) is a separate design.
+- The open aperture lets dust reach the lens, which is acceptable for dry tests. The sealed tractor unit (window, hood, sealed connectors) is a separate design.

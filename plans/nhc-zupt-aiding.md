@@ -13,7 +13,7 @@ Checked against the code on 2026-11-16, both already exist in INSLIB, so this pl
 |---|---|---|
 | NHC, lateral row | `ins_fuse_lateral_constraint()` in `external/INSLIB/src/ins.c`, option `automotive_lateral_constraint` (REQ-NAV-077) in `ins.h` | Not set in `firmware/app/nav_core1.c`, so it is **off**. It needs `automotive_mode`, which the firmware sets on a tractor (`course_yaw`, single antenna) |
 | NHC, vertical row | Deliberately not implemented (REQ-NAV-077) | n/a |
-| Auto ZUPT / ZARU (stillness detector) | `auto_zupt_disable` = false by default, `ins_auto_zupt_active()`, `nav_suite_get_zaru_active()` | On. Static thresholds from `APP_STILL_GYR_STDDEV_DPS` in `firmware/app/app_config.h` (`nav_core1.c:110`) |
+| Auto ZUPT / ZARU (stillness detector) | `auto_zupt_disable` = false by default, `ins_auto_zupt_active()`, `nav_suite_get_zaru_active()` | On. Static thresholds from `APP_STILL_GYR_STDDEV_DPS` in `firmware/app/app_config.h` (`nav_core1.c:120`) |
 | Explicit zero-velocity from a stopped wheel | Input exists as `zero_velocity_update` in `ins_measurements_t` | Not wired. Listed in [wheel-odometry-aiding.md](wheel-odometry-aiding.md) |
 
 INSLIB's own notes say the NHC "needs a mounting calibration first", and that a body-velocity measurement is the same as the NHC with all three axes measured ([optical-flow-aiding.md](optical-flow-aiding.md), step 2). The rotation calibration in [imu-auto-calibration.md](imu-auto-calibration.md) is meant to provide that mounting calibration, so the NHC depends on it being valid for the tractor.
@@ -28,7 +28,7 @@ During a 60 s GNSS dropout on a tractor, reduce the position and heading drift c
 
 1. **Check the prerequisite.** On the tractor build, confirm on `calib.html` that the rotation (mounting) calibration is valid and applied at boot. Without it, do not enable the NHC.
 2. **Make the NHC switchable.** Add a build default (`APP_NHC_ENABLE`, default off in the first commit) and a web setting appended to `settings.c`, applied live the same way as the other sensor switches. The setting is off until step 4 passes.
-3. **Replay with simulated dropouts.** Use `firmware/tools/field_log.py` on recorded tractor logs (they already hold GNSS and the INSLIB output). Mask GNSS for 60 s windows and run the filter with the NHC off, then on. Compare position error against the masked-away GNSS truth, and the heading error, over at least three drives, both directions. Include straight runs, headland turns and a circle.
+3. **Replay with simulated dropouts.** Decode recorded tractor logs with `firmware/tools/field_log.py` (they hold GNSS and the INSLIB output) and run them through `firmware/tools/inslib_replay.c` / `.sh`. Mask GNSS for 60 s windows and run the filter with the NHC off, then on. Compare position error against the masked-away GNSS truth, and the heading error, over at least three drives, both directions. Include straight runs, headland turns and a circle.
 4. **Tune the three INSLIB knobs** from the replay, not by guess: `automotive_lateral_stddev_mps` (set above the residual's scatter, per the INSLIB note), `automotive_lateral_max_yaw_rate` (side slip breaks the assumption in fast turns) and `automotive_lateral_after_sec` (it should stay off while GNSS is live). Record the chosen values in the table below.
 5. **Check ZUPT on standstill.** In the same logs, confirm the auto-ZUPT/ZARU flag arms during the standstills the driving program already includes, and does not arm while moving (the INSLIB notes warn about mid-flight arming, so check it on the log's speed). If it does not arm reliably, tune `APP_STILL_*` in `app_config.h`; do not add a new detector.
 6. **Wire the wheel stop as a zero-velocity input.** When the wheel has no pulses for a set time and the IMU is still, send a zero-velocity measurement. This is the input already listed in [wheel-odometry-aiding.md](wheel-odometry-aiding.md). It is a separate change and waits for that plan's pulse input.
@@ -53,7 +53,7 @@ These came up in the same review. Each needs its own plan before work starts.
 | Airspeed (pitot or differential pressure) | Fixed wing | Speed through the air, the main velocity aid without GNSS |
 | UWB ranging with fixed anchors | Any | Local position where GNSS is blocked; needs site setup |
 | Second, cheaper IMU | Any | Redundancy and a check on the TM210 |
-| Stereo or visual-inertial odometry | UAV, tractor | Metric scale and landmark tracking on the existing OV9281 pair; more Pi CPU and calibration |
+| Stereo or visual-inertial odometry | UAV, tractor | Metric scale and landmark tracking on a second OV9281 (one is bought so far); more Pi CPU and calibration |
 
 ## Open questions
 

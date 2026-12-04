@@ -27,7 +27,7 @@ cd OpenGINS
 git submodule update --init --recursive
 ```
 
-The submodules are INSLIB (the filter, compiled in), Bosch's BMP5 API (compiled in), and two reference repositories that are not compiled (Adafruit's BMP5xx library and INNO-MAKER's OV9281 camera repository).
+The submodules are INSLIB (the filter, compiled in), Bosch's BMP5 API (compiled in), and three reference repositories that are not compiled (Adafruit's BMP5xx library, WIZnet's ioLibrary for the W5500 and INNO-MAKER's OV9281 camera repository).
 
 ## Build the Pico firmware
 
@@ -47,7 +47,7 @@ Pass them on the `cmake -S` line with `-D<option>=<value>`. Change one by runnin
 | `PICO_BOARD` | `pico2_w`, `pico2` | The board: Pico 2 W, or a plain Pico 2 with no radio. On `pico2` the W5500 is required and always on, and the web pages are served over it (`WEB_MODE=always`, with `ETH_STACK=lwip`); `WEB_MODE=switch` is refused there, and `off` builds a unit that can't be configured (`plans/pico-variants-and-options.md`). Use a build folder per board, e.g. `-B firmware/build-pico2`: a folder keeps its cached options |
 | `ETH_STACK` | `sockets` on `pico2_w`, `lwip` on `pico2` | How the W5500 is driven: its own UDP sockets, or socket 0 in MACRAW as an lwIP interface (`app/eth_netif.c`). `lwip` carries the same UDP channels (`$PAOGI`, RTCM, front unit, AgIO) and also ARP, ping and, on a `pico2`, the web pages. On a `pico2_w` it needs `WEB_MODE=off` |
 | `GNSS_ANTENNA_MODE` | `single`, `dual` | One antenna, or two for a UM982 with GNSS heading. The web page can override it (applied at reboot) |
-| `PLATFORM` | `pole`, `tractor`, `multirotor`, `fixed_wing` | When the GNSS course counts as a heading for the magnetometer calibration. `pole` also sets an antenna height of 2 m. The web page can override it (applied at reboot) |
+| `PLATFORM` | `pole`, `tractor`, `multirotor`, `fixed_wing` | When the GNSS course counts as a heading for the magnetometer calibration. The antenna height (`APP_ANT_HEIGHT_M`, 2 m, set on the web page) is used on `pole` and `tractor` and ignored on the UAV platforms. The web page can override it (applied at reboot) |
 | `WEB_MODE` | `always`, `switch`, `off` | Wi-Fi and the web page always on; only when GPIO22 is pulled to GND at boot; or built without Wi-Fi |
 | `BLUETOOTH` | `on` on `pico2_w`, `off` on `pico2` | Bluetooth LE to SW Maps (the Nordic UART Service: `$GNGGA` / `$GNRMC` / `$GNGST` out at 10 Hz and the receiver's GSA / GSV at 1 Hz, RTCM in; `app/bt/bt_nus.c`, `plans/rtcm-over-bluetooth.md`). Built in, it starts at boot only when the survey pole is the platform, with or without Wi-Fi. Refused on `pico2` (no radio) |
 | `WIFI_MODE` | `auto`, `sta`, `ap` | Join a network and fall back to the open access point `OpenGINS` (192.168.4.1) if it hasn't joined within 30 s; station only; or the access point from boot |
@@ -100,7 +100,7 @@ picotool load -x firmware/build/app.uf2
 
 ### SWD with a Debug Probe
 
-With a Raspberry Pi Debug Probe (or another CMSIS-DAP probe) and Raspberry Pi's OpenOCD fork (the `sdk-2.0.0` branch; upstream OpenOCD 0.12.0 has no RP2350 target):
+With a Raspberry Pi Debug Probe (or another CMSIS-DAP probe) and Raspberry Pi's OpenOCD fork (the `rpi-common` branch; upstream OpenOCD 0.12.0 has no RP2350 target):
 
 ```bash
 openocd -f interface/cmsis-dap.cfg -f target/rp2350.cfg -c "adapter speed 5000" -c init -c "reset halt" -c "mww 0x40022000 0x0C000004" -c "flash write_image erase firmware/build/app.elf" -c "verify_image firmware/build/app.elf" -c "reset run" -c exit
@@ -154,7 +154,7 @@ python firmware/tools/inslib_replay_plot.py temp/replay.png temp/replay/log_gnss
 
 ## Host tests
 
-The calibration, pole, speed, ground-point, `$PAOGI`, RTCM framing and source choice, AgOpenGPS PGN, clock sync, geoid and flow-link code is plain C that also builds on a PC. Each test exits with 0 when all checks pass. From the repo root (`temp/` is git-ignored):
+The calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, AgOpenGPS PGN, clock sync, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code is plain C that also builds on a PC. Each test exits with 0 when all checks pass. From the repo root (`temp/` is git-ignored):
 
 ```bash
 mkdir -p temp
@@ -210,6 +210,6 @@ Then rebuild, and run `test_geoid` above to check the cut against the source gri
 - **Timestamps are taken where the data arrives** (`time_us_64()` in the ISR or DMA-complete handler), not where it is processed.
 - **The filter's hot path and the timestamping ISRs live in SRAM** (`__not_in_flash_func` or the linker override); check with `check_ram_path.py` after each build.
 - **Every pin, bus instance and baud rate is in `firmware/app/board_pins.h`.** No other file names a GPIO number; drivers get their pins through their config structs.
-- **GP16–21 (SPI0) are the W5500 Ethernet option**, driven only while "Ethernet fitted" is on in the web config. **ADC input 3 / GP29 must never be read**: the CYW43439 shares it.
+- **GP16–21 (SPI0) are the W5500 Ethernet option**, driven only while "Ethernet fitted" is on in the web config (always on a plain Pico 2, `PICO_BOARD=pico2`). **ADC input 3 / GP29 must never be read**: the CYW43439 shares it.
 - **Drivers** are Pico SDK static libraries in `firmware/drivers/<name>/`, each with its own `CMakeLists.txt`; `firmware/drivers/bmp581` is the pattern. Vendor code is a git submodule in `external/`.
 - **The UM980 / UM982 is configured by the firmware at boot.** Never lock one of its ports (`CONFIG RXTYPE` can brick the receiver). Its own firmware is updated with Unicore's UPrecise over the module's USB-C, never from the Pico.

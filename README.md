@@ -6,13 +6,13 @@
 
 OpenGINS is GNSS and IMU fusion firmware for a navigation unit meant to be universal: an agricultural unit for a tractor (AgOpenGPS / AgOpenWeb), a GNSS survey pole, and a UAV. The design is one board and one filter for all three; the platform setting picks how the sensors are used.
 
-The unit combines a Unicore UM980 / UM982 GNSS receiver, a TM210 IMU (a TM171 takes the same configuration; so far checked over USB on the bench only, see [plans/imu-tm210-config.md](plans/imu-tm210-config.md)), a BMP581 barometer and optional optical-flow speed in the [INSLIB](https://github.com/jnz/INSLIB) `nav_suite` filter. Wheel speed pulses are captured and logged but not fused yet (see [plans/wheel-odometry-aiding.md](plans/wheel-odometry-aiding.md)). It runs on a Raspberry Pi Pico 2 W (RP2350) in bare metal. The filter runs on core 1; core 0 handles the sensor UARTs, Bluetooth and the Wi-Fi configuration page.
+The unit combines a Unicore UM980 / UM982 GNSS receiver, a TM210 IMU (a TM171 takes the same configuration; so far checked over USB on the bench only, see [plans/imu-tm210-config.md](plans/imu-tm210-config.md)), a BMP581 barometer and optional optical-flow speed in the [INSLIB](https://github.com/jnz/INSLIB) `nav_suite` filter (the submodule is our fork, branch `body-vel`, which adds the body-frame velocity input the optical flow uses). Wheel speed pulses are captured and logged but not fused yet (see [plans/wheel-odometry-aiding.md](plans/wheel-odometry-aiding.md)). It runs on a Raspberry Pi Pico 2 W (RP2350) in bare metal. The filter runs on core 1; core 0 handles the sensor UARTs, Bluetooth and the Wi-Fi configuration page.
 
 The firmware also reports the height above sea level (RH 2000) next to the ellipsoid height, using Lantmäteriet's SWEN17_RH2000 geoid model cut to an area around the RTK base. See [Geoid heights](#geoid-heights).
 
 ## Status
 
-Work in progress. The firmware builds, and its parts have been tested on the bench: sensor bring-up, the filter's output, the web page, and the wheel-speed pulse capture. The optical-flow path is written and tested with synthetic frames but has not yet run with a camera. The whole system has not yet been tested end to end in a vehicle. GitHub Actions builds the firmware in five configurations, checks that the core 1 path and the ISRs run from SRAM, and runs the host-side C tests in `firmware/tools/`. They cover the IMU calibration, the survey-pole aiding and mount fit, the ground point, the optical-flow speed and flow link, `$PAOGI` and the geoid code; [BUILDING.md](BUILDING.md) lists the commands. Open items are listed in [TODO.md](TODO.md).
+Work in progress. The firmware builds, and its parts have been tested on the bench: sensor bring-up, the filter's output, the web page, and the wheel-speed pulse capture. The optical-flow path has run live with a camera on the bench (the front camera unit's velocity reaching the filter at 10 Hz, standing still), not yet in motion. The whole system has not yet been tested end to end in a vehicle. GitHub Actions builds the firmware in six configurations, checks that the core 1 path and the ISRs run from SRAM, and runs the host-side C tests in `firmware/tools/` (IMU calibration, survey-pole aiding and mount fit, ground point, wheel and optical-flow speed, the flow and front-unit links, clock sync, `$PAOGI`, GGA / RMC / GST, RTCM framing, AgOpenGPS PGNs, the front IMU, the JSON writer and the geoid code); [BUILDING.md](BUILDING.md) lists the commands. Open items are listed in [TODO.md](TODO.md).
 
 ## Hardware
 
@@ -22,12 +22,15 @@ Work in progress. The firmware builds, and its parts have been tested on the ben
 | Unicore UM980 or UM982 | GNSS receiver, 20 Hz logs, PPS | UART1 to COM1 (commands, logs and RTCM); USB-C is COM3 for a PC |
 | TM210 | IMU, 800 Hz raw data | UART0 at 921600 |
 | BMP581 | Barometer, 100 Hz | I2C1 |
-| Raspberry Pi with OV9281 camera | Optical flow (optional) | Link to the Pico on a PIO UART |
+| W5500 Ethernet module | `$PAOGI` and RTCM for AgOpenWeb (optional on a Pico 2 W, required on a plain Pico 2) | SPI0 |
+| Front camera unit: Raspberry Pi with OV9281 camera, TM171 IMU, TF-Luna | Optical flow and a second IMU (optional) | UDP over Ethernet or Wi-Fi, or USB (a PIO UART input is written but untested) |
 | Wheel or radar pulse input | Ground speed (optional) | Two speed inputs |
+
+A plain Pico 2 (no radio) is a build option: no Bluetooth, with the W5500 always on and serving the web pages ([plans/pico-variants-and-options.md](plans/pico-variants-and-options.md)).
 
 The Pico configures the GNSS receiver and the IMU itself at boot, so neither needs setting up with a PC tool first. It detects whether a UM980 or a UM982 is fitted, checks the receiver's settings and sends the commands for the logs, rates and antenna mode on COM1 when they differ ([plans/gnss-um98x-config.md](plans/gnss-um98x-config.md)). The antenna mode (single, or dual with GNSS heading on a UM982) is a build default that the web page can override, applied after a reboot. The receiver's ports are never locked. The TM210 is set to send raw data at 800 Hz on UART0 at 921600 ([plans/imu-tm210-config.md](plans/imu-tm210-config.md)); the Pico never sends it calibration commands, because they only affect the TM210's own fused outputs, which aren't used.
 
-The INSLIB filter runs on core 1 at the IMU rate: one update per TM210 sample, 800 times a second. Core 1 publishes its solution (position, velocity, attitude) to core 0 every 100 ms, so every output gets it at 10 Hz: NMEA over Bluetooth, `$PAOGI` on USB and `/status.json` on the web server. The text status report on USB prints it once a second. The publish period is `PUBLISH_PERIOD_US` in [`firmware/app/nav_core1.c`](firmware/app/nav_core1.c).
+The INSLIB filter runs on core 1 at the IMU rate: one update per TM210 sample, 800 times a second. Core 1 publishes its solution (position, velocity, attitude) to core 0 every 100 ms, so the navigation outputs get it at 10 Hz: NMEA over Bluetooth and `$PAOGI` on USB or Ethernet. The text status report on USB and `/status.json` on the web server update once a second. The publish period is `PUBLISH_PERIOD_US` in [`firmware/app/nav_core1.c`](firmware/app/nav_core1.c).
 
 The GPIO assignments are all in [`firmware/app/board_pins.h`](firmware/app/board_pins.h). No other file names a pin number.
 
@@ -35,13 +38,13 @@ The GPIO assignments are all in [`firmware/app/board_pins.h`](firmware/app/board
 
 | Path | Contents |
 |---|---|
-| `firmware/` | Pico firmware: `app/` (main loop, filter on core 1, settings, calibration, web server), `drivers/` (UART DMA, TM210, UM980/UM982, BMP581, pulse input, flow I/O, INSLIB wrapper), `tools/` (host tests, logging and decoding scripts), `link/` (linker override that puts the filter in SRAM) |
-| `pi/flow/` | Optical-flow program for the Raspberry Pi (C++17, OpenCV and libcamera from the OS). `python/` is the first version, kept as a reference |
+| `firmware/` | Pico firmware: `app/` (main loop, filter on core 1, settings, calibration, web server), `drivers/` (UART DMA, TM210, UM980/UM982, BMP581, pulse input, flow I/O, W5500, the access point's DHCP/DNS servers, INSLIB wrapper), `tools/` (host tests, logging and decoding scripts), `link/` (linker override that puts the filter in SRAM) |
+| `pi/flow/` | Optical-flow program for the Raspberry Pi (C++17, C++20 for the libcamera build; OpenCV and libcamera from the OS). `python/` is the first version, kept as a reference |
 | `geoid/` | Source geoid grid SWEN17_RH2000 (Lantmäteriet, CC0) and its README |
 | `common/` | Headers shared by the Pico and the Pi, such as the flow link format `flow_link.h` |
 | `plans/` | Design documents, one per topic. The index is [plans/README.md](plans/README.md) |
 | `docs/` | Datasheets, receiver manuals and receiver firmware builds |
-| `external/` | Git submodules: INSLIB (the filter), the Bosch BMP5 driver API, and reference copies of the Adafruit BMP5 library and the OV9281 camera repository |
+| `external/` | Git submodules: INSLIB (the filter, our fork), the Bosch BMP5 driver API, and reference copies of the Adafruit BMP5 library, WIZnet's ioLibrary (W5500) and the OV9281 camera repository |
 | `BUILDING.md` | Building, flashing, testing, and the rules for the code |
 | `CLAUDE.md` | Guidance for working on the code with Claude Code: architecture, core split, layout, conventions |
 | `TODO.md` | Open work items, each linked to its plan |
@@ -90,7 +93,7 @@ Screenshots from a unit on a survey pole with an RTK fix.
 
 With the platform set to tractor (`-DPLATFORM=tractor`, or on the web config page followed by a reboot), the Pico sends `$PAOGI` sentences on its USB serial port at 10 Hz. Point AgIO (AgOpenGPS) at the Pico's COM port as the GPS source. The USB port also carries the status report as text lines; readers skip lines that don't start with `$`.
 
-- **Position:** the true ground point below the GNSS antenna when an antenna height is set on the web config page, otherwise the antenna itself. The filter's position is moved from the IMU to the antenna by the lever arm, then down by the antenna height along the tractor's tilt. **Set the antenna height to 0 in AgOpenGPS / AgOpenWeb**: the point is already roll-compensated, and theirs would correct it twice. Keep their forward and sideways antenna offsets, because the point is still below the antenna.
+- **Position:** the true ground point below the GNSS antenna when an antenna height is set on the web config page (2 m by default, `APP_ANT_HEIGHT_M`; set it to the real height, or 0 to send the antenna itself). The filter's position is moved from the IMU to the antenna by the lever arm, then down by the antenna height along the tractor's tilt. **Set the antenna height to 0 in AgOpenGPS / AgOpenWeb**: the point is already roll-compensated, and theirs would correct it twice. Keep their forward and sideways antenna offsets, because the point is still below the antenna.
 - **Fields:** the fix quality is the receiver's (4 RTK fixed, 5 float, 2 DGPS, 1 single), or 6 when the filter has had no fresh GNSS fix for 1 s. The heading is the INS heading and stays empty until the filter navigates and its yaw 1-sigma is below 1° (with a single antenna, that takes some driving); roll and pitch come from the filter's attitude. The altitude is above mean sea level.
 - **On and off:** send `paogi off` on the USB port to stop the sentences and `paogi on` to start them again. They pause while the field log (`log on`) runs.
 - **Heading source:** in AgOpenGPS / AgOpenWeb, set the heading source to dual with a heading offset of 0, because `$PAOGI` counts as a dual-antenna sentence and its heading is already the vehicle heading.
@@ -107,7 +110,7 @@ The filter's height is an ellipsoid height. To get a height above sea level, the
 
 ## Credits
 
-- **Jan Zwiener**, for [INSLIB](https://github.com/jnz/INSLIB), the navigation filter at the core of this firmware.
+- **Jan Zwiener**, for [INSLIB](https://github.com/jnz/INSLIB), the navigation filter at the core of this firmware (used here through a fork that adds a body-frame velocity input, REQ-NAV-096).
 - **The AgOpenGPS community**, for AgOpenGPS / AgOpenWeb, the `$PAOGI` sentence, and the ideas and testing behind steering a tractor with open GNSS hardware.
 
 ## Licence
@@ -121,6 +124,7 @@ Parts with their own licences:
 | `external/INSLIB` (the navigation filter, compiled into the firmware) | GNU AGPL-3.0, by its author |
 | `external/BMP5_SensorAPI` (Bosch, compiled in) | BSD-3-Clause |
 | `external/Adafruit_BMP5xx`, `external/CAM-OV9281RAW-V2` (reference only, not compiled) | Their own, see each repository |
+| `external/ioLibrary_Driver` (WIZnet, reference only, not compiled) | MIT |
 | `firmware/drivers/ap_servers/` (DHCP and DNS servers for the access point) | MIT and BSD-3-Clause, see the files |
 | Pico SDK, lwIP | BSD-3-Clause |
 | Pico SDK `cyw43-driver` and BTstack | Raspberry Pi's licences, for use with Raspberry Pi chips only |

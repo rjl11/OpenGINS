@@ -10,14 +10,17 @@
  * FLOW_LINK_EXAMPLE_UNIT_CFG_HEX and FLOW_LINK_EXAMPLE_IMU_BATCH_HEX below). Design: plans/optical-flow-aiding.md,
  * plans/front-camera-unit.md.
  *
- * Direction: Pi -> Pico on a PIO UART or the Pico's USB port; there the Pico
- * never talks back, it triggers the camera and timestamps the strobe on
- * GPIOs instead. Over UDP (the front camera unit on the Pico's W5500, one
- * frame per datagram) the Pico also sends FLOW_MSG_TIME_REQ, and the unit
- * answers each with FLOW_MSG_TIME_RESP: the clock sync that replaces the
- * trigger and strobe wires. Once a second the Pico also sends
+ * Direction: Pi -> Pico on a PIO UART or the Pico's USB port. On the PIO
+ * UART the Pico never talks back: it triggers the camera and timestamps the
+ * strobe on GPIOs instead. On USB it sends only the "flowcfg <hex>" lines
+ * below. Over UDP (the front camera unit on the Pico's W5500 or its Wi-Fi,
+ * one frame per datagram) the Pico also sends FLOW_MSG_TIME_REQ, and the
+ * unit answers each with FLOW_MSG_TIME_RESP: the clock sync that replaces
+ * the trigger and strobe wires. Once a second the Pico also sends
  * FLOW_MSG_UNIT_CFG, the unit's settings and the heartbeat (over UDP, and on
- * the Pico's USB port as a "flowcfg <hex>" text line for bench tests).
+ * the Pico's USB port as a "flowcfg <hex>" text line for bench tests); while
+ * it has no unit it broadcasts UNIT_CFG on every network that is up, the
+ * beacon "flow --udp auto" finds it by.
  *
  * Frame (all multi-byte fields little-endian, floats IEEE 754 binary32):
  *
@@ -169,8 +172,12 @@ typedef struct {
 #define FLOW_MSG_FLOW_LEN 28u
 /* 0  u32 frame_seq     Pi's count of frames received, for the newer frame
  * 4  u32 pi_time_us    Pi sensor timestamp of the newer frame, low 32 bits [us]
- *                      (diagnostics only; the Pico uses its strobe times)
- * 8  u32 pi_dt_us      Pi's interval between the two frames [us] (diagnostics)
+ *                      (times the frame when FLOW_F_TRIGGERED is clear:
+ *                      free-running or clock-synced; diagnostics in
+ *                      triggered mode, where the Pico uses its strobe times)
+ * 8  u32 pi_dt_us      Pi's interval between the two frames [us] (the
+ *                      interval when FLOW_F_TRIGGERED is clear; diagnostics
+ *                      in triggered mode)
  * 12 f32 disp_x_rad    image displacement between the two frames in
  * 16 f32 disp_y_rad    normalised image coordinates (x/z, y/z; radians near
  *                      the centre), camera x (right) / y (down), undistorted,

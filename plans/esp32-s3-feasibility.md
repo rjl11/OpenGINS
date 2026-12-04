@@ -1,6 +1,8 @@
 # ESP32-S3 feasibility for INSLIB nav_suite (GNSS 20 Hz, IMU 800 Hz, baro 100 Hz, 10 Hz out)
 
 ## Context
+> **Note (2026-12-04):** this comparison was written when the W5500 Ethernet was on hold, Bluetooth was not built and the RP2350 ran at 150 MHz. Since then the W5500 code is written (our own register driver, not yet run on a module, [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)), Bluetooth LE to SW Maps is built ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) and the firmware clocks the RP2350 at 266 MHz. "On hold" below refers to that time.
+
 This asks the same question as [rp2350-feasibility.md](rp2350-feasibility.md) and [esp32-p4-feasibility.md](esp32-p4-feasibility.md), this time for the ESP32-S3.
 
 The ESP32-S3 has two Xtensa LX7 cores at 240 MHz with a single-precision FPU. There is no double-precision hardware, and float divide and square root run as multi-instruction sequences. It has 512 KB of SRAM, part of which goes to cache and IRAM. With Wi-Fi, BLE and lwIP running, expect roughly 150–250 KB of free heap. PSRAM is optional, in quad or octal versions.
@@ -56,7 +58,7 @@ That totals roughly **4–8 % of one core**. That's between the RP2350 (5–10 %
 ## Compared with the RP2350 and ESP32-P4
 | | RP2350 (Pico 2 W) | ESP32-S3 | ESP32-P4 |
 |---|---|---|---|
-| CPU | 2x Cortex-M33, 150 MHz | 2x Xtensa LX7, 240 MHz | 2x RISC-V, 360–400 MHz |
+| CPU | 2x Cortex-M33, 150 MHz rated (266 MHz in the firmware) | 2x Xtensa LX7, 240 MHz | 2x RISC-V, 360–400 MHz |
 | Est. filter load | 5–10 % of one core | 4–8 % of one core | 2–5 % of one core |
 | Double precision | hardware coprocessor | software | software |
 | UARTs | 2 hardware + up to 11 PIO UARTs | 3, one spare (console on USB-Serial-JTAG) | 5 + low-power UART |

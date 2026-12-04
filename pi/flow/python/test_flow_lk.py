@@ -1,7 +1,7 @@
 """Flow tests on synthetic texture: a known pixel shift must come out as the
 matching normalised displacement d/f, with the sign "where the pattern moved in the image".
 
-    python3 -m unittest -v test_flow_lk          (from pi/flow, needs OpenCV)
+    python3 -m unittest -v test_flow_lk          (from pi/flow/python, needs OpenCV)
 """
 
 import unittest

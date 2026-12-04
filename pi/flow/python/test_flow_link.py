@@ -1,7 +1,7 @@
 """Link tests: the Python side must produce the example frame from
 common/flow_link.h byte for byte (the C side is firmware/tools/test_flow_link.c).
 
-    python3 -m unittest -v test_flow_link        (from pi/flow)
+    python3 -m unittest -v test_flow_link        (from pi/flow/python)
 """
 
 import unittest

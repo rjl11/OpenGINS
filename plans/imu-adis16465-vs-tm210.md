@@ -1,6 +1,8 @@
 # IMU alternative: ADIS16465-2BMLZ instead of TM210
 
 ## Context
+> **Note (2026-12-04):** this comparison was written when the W5500 Ethernet was on hold, Bluetooth was not built and the RP2350 ran at 150 MHz. Since then the W5500 code is written (our own register driver, not yet run on a module, [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)), Bluetooth LE to SW Maps is built ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) and the firmware clocks the RP2350 at 266 MHz. "On hold" below refers to that time.
+
 The current IMU is the SYD Dynamics TM210 ([imu-tm210.md](imu-tm210.md)). This plan compares it with the Analog Devices ADIS16465-2BMLZ (±500 °/s variant) and lists what a switch would change in performance and firmware. It is a comparison, not a decision.
 
 Sources: `docs/datasheets/TransducerM_TM210_Datasheet_EN_V126-R.pdf`, `docs/datasheets/adis16465.pdf` (Rev. C, Table 1). The TM210 noise density is derived in [imu-tm210.md](imu-tm210.md).
@@ -10,13 +12,13 @@ Sources: `docs/datasheets/TransducerM_TM210_Datasheet_EN_V126-R.pdf`, `docs/data
 |---|---|---|---|
 | Gyro range | ±1000 °/s | ±500 °/s | enough for a tractor |
 | Gyro in-run bias stability | <5.5 °/h | 2.5 °/h (2 °/h is only the -1 model) | ~2× |
-| Gyro noise | 0.20–0.35 °/s p-p @100 Hz → ~0.007 °/s/√Hz, ARW ~0.4 °/√h | 0.002 (x) / 0.003 (y, z) °/s/√Hz, ARW 0.15 °/√h | ~2.5–3× |
+| Gyro noise | 0.20–0.35 °/s p-p @100 Hz → ~0.007 °/s/√Hz, ARW ~0.4 °/√h (datasheet; measured 0.64–1.4 °/√h, [imu-tm210.md](imu-tm210.md)) | 0.002 (x) / 0.003 (y, z) °/s/√Hz, ARW 0.15 °/√h | ~2.5–3× (datasheet; 4–9× with the measured TM210) |
 | Gyro bias over temperature | ±0.004 °/s/°C, calibrated at 22.5 °C only | ±0.2 °/s (1σ) residual over −40…+85 °C | about equal for a 20–40 °C outdoor swing |
 | Gyro bias repeatability (long-term) | not specified | 0.4 °/s (500 h HTOL at 105 °C) | |
 | Gyro g-sensitivity / vibration rectification | not specified | 0.009 °/s/g / 0.0005 °/s/g² | |
 | Gyro scale error over temp / misalignment | not specified | ±0.3 % / ±0.05° | |
 | Accel range | ±10 g | ±8 g | |
-| Accel noise density | 190 µg/√Hz | 23 µg/√Hz (VRW 0.012 m/s/√h) | ~8× |
+| Accel noise density | 190 µg/√Hz (datasheet; measured about 143 µg/√Hz) | 23 µg/√Hz (VRW 0.012 m/s/√h) | ~8× (about 6× measured) |
 | Accel in-run bias stability | 0.05 mg | 3.6 µg | ~14× |
 | Accel bias over temperature | not specified | ±1 mg | |
 | Accel scale | "in units" (direction accurate, magnitude not) | ±0.1 % over temperature, ±0.05° misalignment | |

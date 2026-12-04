@@ -1,6 +1,8 @@
 # Raspberry Pi Zero 2 W as Linux companion to a plain Pico 2 over USB
 
 ## Context
+> **Note (2026-12-04):** this comparison was written when the W5500 Ethernet was on hold, Bluetooth was not built and the RP2350 ran at 150 MHz. Since then the W5500 code is written (our own register driver, not yet run on a module, [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)), Bluetooth LE to SW Maps is built ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) and the firmware clocks the RP2350 at 266 MHz. "On hold" below refers to that time.
+
 Can a Raspberry Pi Zero 2 W run this project? It has plenty of CPU: four Cortex-A53 cores at 1 GHz with hardware double precision, and 512 MB of RAM. It also has 2.4 GHz Wi-Fi, Bluetooth 4.2 (BLE and Classic) and one micro-USB OTG port. On its own it is still a poor fit:
 - **Not enough UARTs.** Only one full PL011 UART and a mini UART reach the header, and onboard Bluetooth normally uses the PL011. The TM210 at 921600 and UM980 COM1 can't both get a usable hardware UART.
 - **Timestamp jitter.** User space sees UART bytes only after tty buffering, so the timing jitter is in milliseconds. The design needs ISR-level capture times ([rp2350-feasibility.md](rp2350-feasibility.md)).
@@ -19,7 +21,7 @@ No Zero 2 W product brief is in `docs/datasheets/` yet. Board facts here come fr
 - **Plain Pico 2 (no W):**
   - TM210 on UART0, UM980 COM1 on UART1, BMP581 on I2C1, PPS on a GPIO interrupt. SPI0 (GP16–21) stays reserved for the W5500, which is on hold ([ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)).
   - Core 1 runs only the filter, as in [rtos-decision.md](rtos-decision.md).
-  - Core 0 runs UART DMA, the parsers, the BMP581 driver, the `um980_tx` arbiter (commands only, see below) and TinyUSB. TinyUSB replaces BTstack and the CYW43 driver, which means less code and fewer interrupts on core 0.
+  - Core 0 runs UART DMA, the parsers, the BMP581 driver, the `um980` driver's TX arbiter (commands only, see below) and TinyUSB. TinyUSB replaces BTstack and the CYW43 driver, which means less code and fewer interrupts on core 0.
   - The Pico still configures the UM980 itself at boot ([gnss-um98x-config.md](gnss-um98x-config.md)), and it is the only device that sends it commands, apart from a PC in a `gnss_tcp` session, which reaches COM1 through the Pico (see below).
 - **Zero 2 W (Raspberry Pi OS Lite, read-only root):** one daemon, plus gpsd, chrony and OpenOCD, owns:
   - The Bluetooth link to SW Maps through BlueZ: BLE NUS, with Classic SPP as the fallback. Unlike with the ESP32-S3, the SPP fallback survives.
@@ -37,7 +39,7 @@ No Zero 2 W product brief is in `docs/datasheets/` yet. Board facts here come fr
 - **No port is locked.** `CONFIG RXTYPE` is never sent, because of the risk of bricking. COM2 stays at the default `AUTO` and recognises RTCM by itself, as COM1 does in [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md).
 - **The Zero writes only RTCM:** whole RTCM3 frames that pass CRC-24Q. It never writes command lines, so the receiver has a single configuring device, the Pico on COM1.
 - **One correction source at a time.** The daemon chooses between NTRIP and SW Maps.
-- **On the Pico,** the `um980_tx` arbiter on COM1 now carries only commands. The Pico still watches correction age and RTK status in BESTNAVB.
+- **On the Pico,** the `um980` driver's TX arbiter on COM1 now carries only commands. The Pico still watches correction age and RTK status in BESTNAVB.
 - **Corrections keep flowing** while the Pico reboots, updates its firmware or is halted by a debugger.
 - **Without the Zero** (a Pico 2 W build), RTCM goes back to COM1 through the Pico, as in [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md).
 
@@ -64,7 +66,7 @@ No Zero 2 W product brief is in `docs/datasheets/` yet. Board facts here come fr
   No RTCM type is needed, because RTCM goes straight to COM2. The CRC stays: the link can be unplugged or reset in the middle of a frame.
 - **Bandwidth (estimate, not yet measured):**
   - `POS`, `NMEA` and `DIAG`: about 3 kB/s
-  - `RAW`: about 50 kB/s. That is TM210 raw data at 39.2 kB/s ([rp2350-feasibility.md](rp2350-feasibility.md)) plus GNSS and baro.
+  - `RAW`: about 50 kB/s. That is TM210 raw data and Status at 56 kB/s ([rp2350-feasibility.md](rp2350-feasibility.md)) plus GNSS and baro.
   - Both are well within what a full-speed CDC link carries in practice.
 - **Linux side:** udev rules give the interfaces stable names by VID:PID and interface number, e.g. `/dev/gnss-link` and `/dev/um980-com1`.
 
@@ -75,7 +77,7 @@ A PC on the Zero's Wi-Fi opens a TCP connection to the Zero and gets the UM980 C
   - **Why COM1 through CDC 1 and not COM2:** COM2 is already taken by gpsd (NMEA time) and the RTCM writer, and a tty can't be shared safely between them and ser2net. COM1 also carries the receiver's command replies and the Pico's logs, which is what a PC tool wants to see.
   - **Transparent in both directions.** The Pico doesn't parse, filter or reframe what the PC sends, so UPrecise works as it would on a cable, binary commands included.
   - **Receiver to PC:** the Pico copies every byte it receives on UART1 to CDC 1 unchanged, while it keeps parsing them itself. The PC sees `BESTNAVB` at 20 Hz, `STADOPB`, and all command replies.
-  - **PC to receiver:** the Pico writes CDC 1 bytes to UART1 TX unchanged, as they arrive. With the Zero fitted, RTCM enters COM2, so COM1 TX has no RTCM frames to protect. While a session is open in `full` mode, the `um980_tx` arbiter gives UART1 TX to the session alone: the Pico holds its own commands and the web passthrough until the session closes ([gnss-um98x-config.md](gnss-um98x-config.md)).
+  - **PC to receiver:** the Pico writes CDC 1 bytes to UART1 TX unchanged, as they arrive. With the Zero fitted, RTCM enters COM2, so COM1 TX has no RTCM frames to protect. While a session is open in `full` mode, the `um980` driver's TX arbiter gives UART1 TX to the session alone: the Pico holds its own commands and the web passthrough until the session closes ([gnss-um98x-config.md](gnss-um98x-config.md)).
   - **Baud:** CDC 1 is virtual, so the Pico ignores its line coding. UART1 stays at 460800 whatever the PC asks for.
 - **Config item** (part of the versioned config struct, see "Config storage"):
 
@@ -207,7 +209,7 @@ The setup works, and USB is a clean link: it needs no pins, it solves the Zero's
 
 The costs are a Linux image to maintain, 20–40 s before wireless output, read-only root handling, more power, and the Zero as a single point of failure for wireless.
 
-**Recommended as the first hardware build.** The Zero is the bench and debug rig: SWD flashing and GDB over Wi-Fi, RTT logs, raw logging for replay and a time reference. It is also a usable product configuration. Bench results can decide whether a later product keeps the Zero or drops to a Pico 2 W alone.
+**Recommended as the first hardware build** (not followed: the first builds used a Pico 2 W with a Debug Probe and OpenOCD on a Linux host, `BUILDING.md`, "SWD with a Debug Probe"). The Zero is the bench and debug rig: SWD flashing and GDB over Wi-Fi, RTT logs, raw logging for replay and a time reference. It is also a usable product configuration. Bench results can decide whether a later product keeps the Zero or drops to a Pico 2 W alone.
 
 ## Open points (not yet checked)
 - The current the Zero's OTG port can supply to the Pico and the sensors.

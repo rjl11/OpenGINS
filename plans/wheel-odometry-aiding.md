@@ -3,7 +3,7 @@
 ## Context
 Optical flow ([optical-flow-aiding.md](optical-flow-aiding.md)) keeps the velocity through GNSS outages, but on a tractor the camera can be blinded by dust, mud on the lens, tall crop or darkness. Should the unit also read wheel speed and the steering angle and feed them to INSLIB? This plan covers what INSLIB takes today, the speed sources a tractor offers, how turns change the measurement, the steering angle, the input electronics, pins, timing, the auto-learning, the field tests (live on the tractor plus a USB log, with optical flow logged alongside when the camera is fitted), and the steps. It applies to tractors and other wheeled vehicles only; on the survey pole and the UAV it is off. Every accuracy figure here is an estimate, not yet measured.
 
-Related: [inslib-nav-suite.md](inslib-nav-suite.md) (options and epochs), [imu-auto-calibration.md](imu-auto-calibration.md) (background fits, platform setting), [rp2350-feasibility.md](rp2350-feasibility.md) (ports and pins), [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md) (AgOpenGPS output, on hold).
+Related: [inslib-nav-suite.md](inslib-nav-suite.md) (options and epochs), [imu-auto-calibration.md](imu-auto-calibration.md) (background fits, platform setting), [rp2350-feasibility.md](rp2350-feasibility.md) (ports and pins), [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md) (AgOpenGPS output over Ethernet).
 
 ## Verdict
 - **Wheel or ground speed: yes.** It is cheap, INSLIB takes it today, and it fails differently from flow: dust, mud, crop and darkness don't affect it, while flow doesn't suffer from wheel slip and sees sideways slip. The two complement each other.

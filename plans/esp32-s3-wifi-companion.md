@@ -1,6 +1,8 @@
 # ESP32-S3 as Wi-Fi/BLE companion to a plain Pico 2
 
 ## Context
+> **Note (2026-12-04):** this comparison was written when the W5500 Ethernet was on hold, Bluetooth was not built and the RP2350 ran at 150 MHz. Since then the W5500 code is written (our own register driver, not yet run on a module, [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)), Bluetooth LE to SW Maps is built ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) and the firmware clocks the RP2350 at 266 MHz. "On hold" below refers to that time.
+
 The question: can a Pico 2 with no radio use an ESP32-S3 for wireless, in place of the CYW43439 chip on the Pico 2 W? The wireless features in question are the web config page ([web-config-server.md](web-config-server.md)), and the Bluetooth link to SW Maps on Android, which carries NMEA out and RTCM corrections in ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)). The chip itself is covered in [esp32-s3-feasibility.md](esp32-s3-feasibility.md). The Linux alternative, a Raspberry Pi Zero 2 W over USB, is in [pico2-zero2w-usb-companion.md](pico2-zero2w-usb-companion.md).
 
 ## Answer: yes, with each chip owning whole features
@@ -21,7 +23,7 @@ The S3 works best running its own firmware that owns the wireless features. Usin
   - Web config and diagnostics on `esp_http_server`.
   - BLE link to SW Maps with the Nordic UART Service (NUS) on NimBLE: NMEA out, RTCM in.
   - Optional later: an NTRIP client over Wi-Fi.
-- **RTCM from SW Maps goes from the S3 over the link to the Pico**, and the Pico writes it to UM980 COM1 through its `um980_tx` arbiter, as in [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md) and [gnss-um98x-config.md](gnss-um98x-config.md). Only COM1 is used, and no UM980 port is locked (`CONFIG RXTYPE` is never sent, because of the risk of bricking). There is no correction radio.
+- **RTCM from SW Maps goes from the S3 over the link to the Pico**, and the Pico writes it to UM980 COM1 through the `um980` driver's TX arbiter, as in [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md) and [gnss-um98x-config.md](gnss-um98x-config.md). Only COM1 is used, and no UM980 port is locked (`CONFIG RXTYPE` is never sent, because of the risk of bricking). There is no correction radio.
   - **No Bluetooth Classic SPP fallback on the S3.** If SW Maps' BLE driver doesn't send RTCM, this setup can't use the SPP route that the Pico 2 W has.
   - When the W5500 comes back from on hold, RTCM from AgOpenWeb arrives at the Pico and goes into the same COM1 arbiter. Only one correction source may be active at a time.
   - S3 → Pico link traffic grows by the RTCM rate (about 1–3 kB/s), which the 921600 link carries easily.

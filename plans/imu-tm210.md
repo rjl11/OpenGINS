@@ -39,7 +39,7 @@ The Pico checks these settings at every boot and provisions the TM210 if they do
 
 | Setting | Value | Why |
 |---|---|---|
-| Output objects | **Raw data only**. Status, RPY, Quaternion, Euler, Gravity, Combo (CMD 43) and CMD 42 off | INSLIB fuses itself; less traffic and parsing |
+| Output objects | **Raw data and Status** (Status since 2026-11-14, row below). RPY, Quaternion, Euler, Gravity, Combo (CMD 43) and CMD 42 off | INSLIB fuses itself; less traffic and parsing |
 | ODR | 800 Hz (Setting bytes 18–19, in Hz; verified on the bench) | Full internal rate; INSLIB strapdown at 800 Hz |
 | TM210 UART baud (the TM210 calls its port UART1; it goes to the Pico's UART0) | 921600 | (49 B raw + 21 B Status) × 800 Hz = 56 kB/s ≈ 560 kbit/s with start/stop bits, ~61 % of 921600 |
 | USB output (switch bit 20) | on | ImuAssistant can debug over USB while the Pico reads UART; also the recovery path. The TM210 has no CAN bus, so the user guide's CAN settings don't apply |
@@ -54,7 +54,7 @@ Recovery: if the baud rate is unknown, the firmware scans the supported rates it
 Check after configuring: the TM210 sends CMD 41 at 800 ± 20 Hz and CMD 22 Status on its UART (the Pico's UART0), nothing else. Status follows the raw packet of the same frame, so it doesn't delay the raw packet's arrival and the timestamp correction (`PACKET_TX_TIME_US`, the raw packet alone) stays.
 
 ## Firmware: reading the TM210 (core 0)
-- **UART0** at 921600, RX into a DMA ring buffer (≥4 KB, ~100 ms of data). TX carries the Setting read and write at boot ([imu-tm210-config.md](imu-tm210-config.md)) and nothing after that.
+- **UART0** at 921600, RX into an 8 KB DMA ring buffer (about 146 ms of data). TX carries the Setting read and write at boot ([imu-tm210-config.md](imu-tm210-config.md)) and nothing after that.
 - **Parser**: sync on `AA 55`, check length and CRC, accept and ignore the 3 header bits after CMD, accept CMD 41 (plus 21, 13 and 22 when requested or during configuration). Count CRC errors and lost packets for diagnostics.
 - **Timestamps**:
   - Unwrap the uint32 µs timestamp to 64-bit.

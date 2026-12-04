@@ -59,10 +59,10 @@ The tiles below the cards; the platform's most important ones come first.
 | IMU | **OK** with its rate (about 800 Hz) and temperature, or its start-up state and error. |
 | GNSS receiver | **OK** with the model (UM980 / UM982) and the rate (20 Hz), or its start-up state and error. |
 | GNSS heading | Dual antenna only: the heading between the antennas, its fix and its 1-sigma. |
-| Barometer | **OK** with rate and pressure, **missing** (switched on but not found on I2C) or **off**. |
+| Barometer | **OK** with rate and pressure, **missing** (switched on but not found on I2C), **no data** (found but sending nothing) or **off**. |
 | Magnetometer | **OK** with the field strength and whether the yaw points at true or magnetic north; **withheld** or **untrusted** with the reason (for example no GNSS position yet for the field model, or on the pole a field that doesn't match the model); **off**. |
 | Wheel speed | Pulse rate on input A, or **no pulses**, or **off**. |
-| Optical flow | Frames per second from the camera, **no link** (the Pi sends nothing) or **off**. |
+| Optical flow | Frames per second from the camera, **no link** (the Pi sends nothing), **no frames** (linked but no camera frames) or **off**. |
 | Wi-Fi | **up** with the signal strength, **AP** with the number of connected clients, or the joining state. |
 | Ethernet | Only when fitted: **up** with its IP, **no link** (no cable) or **missing** (the W5500 doesn't answer). |
 | Bluetooth | Survey pole: **advertising** (no phone), **connected** (phone connected but not reading NMEA yet), **NMEA on** (SW Maps receives). |

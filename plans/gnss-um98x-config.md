@@ -163,13 +163,13 @@ Read 2026-11-13. None of these items changes the target configuration; they are 
 | PPS | `CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0` | same | same | 1 Hz, rising edge, 100 ms wide. `ENABLE` outputs PPS only once time has converged, so there are no edges before time is valid. It keeps pulsing for about 30 s after positioning is lost (§4.32) |
 | Port locks | none: `CONFIG RXTYPE` is never sent | same | same | Risk of bricking. All ports stay at the default AUTO |
 | Baud | `CONFIG COM2 460800`, `CONFIG COM3 460800`, `CONFIG COM1 460800` | same | same | COM1 is the Pico's port, so it goes last. A PC on the USB-C (COM3) or on the COM2 pins finds the receiver at a known rate |
-| Logs | `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, then `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `HWSTATUSB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1` | same | the same, plus `UNIHEADINGB COM1 0.05` | See below |
+| Logs | `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, then `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1` (`HWSTATUSB COM1 1` planned, not provisioned yet) | same | the same, plus `UNIHEADINGB COM1 0.05` | See below |
 
 Logs:
 - **BESTNAVB at 20 Hz** (§7.5.21) is the INSLIB input: position, velocity, per-axis σ, differential age, satellite counts and solution type.
 - **STADOPB at 1 Hz** (§7.5.98) gives the HDOP for GGA.
 - **UNIHEADINGB at 20 Hz** (§7.5.101), dual mode only: the heading for `m.yaw` (see "Dual-antenna heading" below).
-- **HWSTATUSB at 1 Hz** (§7.5.44) is for diagnostics only; nothing from it goes to INSLIB. It gives the receiver temperature (unconfirmed field), the three core supply voltages, the clock-drift flag and PLL_LOCK.
+- **HWSTATUSB at 1 Hz** (§7.5.44), planned and not yet provisioned or parsed by the firmware, is for diagnostics only; nothing from it goes to INSLIB. It gives the receiver temperature (unconfirmed field), the three core supply voltages, the clock-drift flag and PLL_LOCK.
   - **Parser rule:** read field 2 as a signed integer in thousandths of a °C. Accept −40 000 to 125 000 (−40 to 125 °C); outside that, report "not reported". Until the bench check below confirms the field, the diagnostics page labels it "temperature (unconfirmed)".
   - Flag DC09, DC10 or DC18 outside the manual's normal range on the diagnostics page.
   - No thermal warning threshold yet. Set one from field data.
@@ -179,7 +179,7 @@ Logs:
 - **Bandwidth:** BESTNAVB is about 24 + 128 + 4 B, so at 20 Hz about 3.1 kB/s, under 7 % of 460800. HWSTATUSB adds about 24 + 44 + 4 B per second. In dual mode UNIHEADINGB adds about 24 + 44 + 4 B at 20 Hz, about 1.4 kB/s, so COM1 TX carries about 4.5 kB/s in total, about 10 % of 460800.
 - **Height:** BESTNAV reports height above MSL plus the undulation. INSLIB wants ellipsoidal height = hgt + undulation; convert in the parser.
 
-## Boot state machine (core 0, module `gnss_um98x_cfg`)
+## Boot state machine (core 0, `firmware/drivers/um980/um980_cfg.c`)
 1. **Detect:**
    - Set UART1 to 460800, send `VERSIONB`, and wait up to 500 ms for a VERSION frame (sync `AA 44 B5`, msg ID 37).
    - If there is no reply, scan 115200, 921600, 230400, 57600, 38400, 19200 and 9600.
@@ -192,7 +192,7 @@ Logs:
 3. **Check (fast path):**
    - Only when the receiver was found at 460800.
    - Send `CONFIG` and `UNILOGLIST` and compare the replies with the effective mode's column (text match on the `$CONFIG` lines and the log entries). In UM982 dual the `CONFIG` reply must also contain the HEADING VARIABLELENGTH line.
-   - `UNILOGLIST` must show three logs, four in UM982 dual (two more each with the Zero 2 W companion).
+   - `UNILOGLIST` must show two logs (BESTNAVB, STADOPB), three in UM982 dual (plus UNIHEADINGB); GPGSA and GPGSV are optional (two more each with the Zero 2 W companion).
    - If everything matches, configuration is done: nothing is written to NVM, and boot takes about 1 s longer.
 4. **Provision.** Runs on any mismatch (including a changed antenna mode or a swapped receiver), when the receiver was found at another baud, or from the "Reconfigure GNSS" action on the web page:
    1. `UNLOG` (quiets the current port), then `FRESET`. Switch UART1 to 115200.
@@ -200,7 +200,7 @@ Logs:
    3. `CONFIG SIGNALGROUP` with the mode's value, and wait for the OK. Wait **15 s**, then probe until the receiver answers; this works whether or not it rebooted. Send `CONFIG` and check that it shows the new signal group.
    4. `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, `MODE ROVER SURVEY`, `CONFIG PSRVELDRPOS DISABLE`, `CONFIG PVTALG MULTI`, `CONFIG RTK MMPL 1`, `CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0`, and in UM982 dual `CONFIG HEADING VARIABLELENGTH`. Wait for each OK.
    5. `CONFIG COM2 460800`, `CONFIG COM3 460800`, and `CONFIG COM1 460800` last. The COM1 reply is expected at the old baud (verify on the bench). After it, switch UART1 to 460800, wait 100 ms and probe with `VERSIONB`.
-   6. `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `HWSTATUSB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1`, and in UM982 dual `UNIHEADINGB COM1 0.05`.
+   6. `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1`, and in UM982 dual `UNIHEADINGB COM1 0.05` (`HWSTATUSB COM1 1` once it is parsed).
    7. `SAVECONFIG` and wait for the OK.
    8. **Prove that it was saved:**
       - Send `RESET` and wait 15 s.
@@ -218,9 +218,9 @@ Logs:
 **`FRESET` timing.** The user specified a fixed 15 s wait after `FRESET`. After that wait, the firmware probes until the receiver answers instead of assuming it is ready.
 
 ## UART1 TX: one port for commands and RTCM
-UART1 TX has a single owner, the module `um980_tx` (named after the `drivers/um980` driver; it serves both receivers), fed by two queues:
-- **RTCM queue:** whole, CRC-checked RTCM3 frames from the Bluetooth path ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)).
-- **Command queue:** command lines from `gnss_um98x_cfg` and, later, the web passthrough.
+UART1 TX has a single owner, the `um980` driver (it serves both receivers: `um980_send_line()` for commands, `um980_send_rtcm()` for frames), fed by two queues:
+- **RTCM queue:** whole, CRC-checked RTCM3 frames from the one correction source chosen by `rtcm_src.c` (Ethernet, Bluetooth or USB; [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md), [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)).
+- **Command queue:** command lines from `um980_cfg.c` and, later, the web passthrough.
 
 With the Zero 2 W companion, RTCM enters COM2 instead, and a third source appears: a serial-over-TCP session from a PC (`gnss_tcp` in [pico2-zero2w-usb-companion.md](pico2-zero2w-usb-companion.md)). It is a transparent byte stream, not command lines, so the arbiter doesn't queue it with the Pico's commands. While a session is open, the arbiter gives UART1 TX to it alone and holds the command queue.
 
@@ -261,7 +261,7 @@ In VARIABLELENGTH mode the receiver doesn't check the baseline length against a 
 
 ### Outputs
 - **NMEA to SW Maps:** add `$GNHDT` (true heading, from the INS yaw) at 10 Hz, only once the INS heading is valid. SW Maps and other apps show it as the heading. GGA/RMC are unchanged.
-- **`$PAOGI`** (when Ethernet returns, [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)): the only Ethernet sentence, in every mode. Its heading field is the INS yaw, so nothing changes in dual mode except that the yaw is valid earlier.
+- **`$PAOGI`** (on USB, and on Ethernet when a W5500 is fitted, [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)): the only Ethernet sentence, in every mode. Its heading field is the INS yaw, so nothing changes in dual mode except that the yaw is valid earlier.
 - **Diagnostics page:** the heading solution status and position type, the baseline length and its median, heading σ, the count of gated epochs, and `baseline_yaw_b`.
 
 ## INSLIB init and the antenna mode
@@ -273,25 +273,27 @@ The antenna-mode setting is read from flash at boot, before core 1 starts, so co
 Everything here runs on core 0 ([rtos-decision.md](rtos-decision.md)): detection, provisioning, the parsers (including UNIHEADINGB, the baseline gate and the offset) and the TX arbiter. Core 1 gets GNSS samples only once state "Run" is reached; until then INSLIB runs without GNSS. Core 1 adds nothing for the UM982 except reading `m.yaw` and taking `automotive_mode` from the antenna mode at init.
 
 ## Firmware status
-Done in the first demo (`firmware/`, built, not yet run on hardware):
+Done in the first demo (`firmware/`, built and run on a UM980 on the bench, see the bench results below; not yet on a UM982):
 - `APP_GNSS_ANTENNA_MODE` in `firmware/app/app_config.h`, set from CMake with `-DGNSS_ANTENNA_MODE=single|dual` (default single).
 - `firmware/drivers/um980/um980_cfg.c`: Identify accepts both receivers and picks the effective mode, the signal-group command and the target items; provisioning and the fast-path check follow the mode (`HEADING VARIABLELENGTH` and UNIHEADINGB only in dual). UM982 single uses the dual group (`3 6`, or `4 5` below build 10979), as in the target table. `CONFIG PVTALG MULTI` is sent on both receivers and is required in the fast-path check.
 - `firmware/drivers/um980/um980.c` decodes UNIHEADINGB; `firmware/app/main.c` applies the fixed-type check, the baseline-length median gate, `baseline_yaw_b` (`APP_BASELINE_YAW_DEG`) and the σ floor, and sends the heading to core 1 as its own queue item with its own time of validity and delay. Core 1 fills `m.yaw` from it.
 - `firmware/app/nav_core1.c` starts the filter at once from the setting and re-initialises only in the mismatch case. `APP_MODEL_WAIT_MS` is gone.
 
+- The antenna-mode override from the web page, in flash, applied after a reboot ([web-config-server.md](web-config-server.md)).
+- `GPGSA` / `GPGSV` at 1 Hz, passed through to SW Maps; optional in the check.
+
 Not done yet:
-- The flash override from the web page (no web server yet). Until then the compile-time default is the setting.
-- `HWSTATUSB COM1 1`: the demo still provisions and checks two logs (three in dual), not three (four).
-- `$GNHDT` output (no Bluetooth in the demo) and the diagnostics page.
+- `HWSTATUSB COM1 1`: the firmware provisions and checks two logs (three in dual) plus the optional GSA / GSV, without HWSTATUSB.
+- `$GNHDT` output (Bluetooth NMEA exists, [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md); `$GNHDT` is not in it yet) and the dual-antenna diagnostics.
 
 ## Verification (bench, when implemented)
 1. **Provisioning, per mode:** a factory-new UM980, a UM982 with setting single, and a UM982 with setting dual are each provisioned with no user action. The log shows every step OK and the total time (40–60 s, estimate, not yet measured).
 2. **Power-cycle:** the fast path passes, no `FRESET` is sent, and BESTNAVB arrives at 20 Hz (UNIHEADINGB too in dual).
 3. **Change one setting by hand** (e.g. `CONFIG COM1 115200` + `SAVECONFIG`). On the next boot it is detected and re-provisioned.
 4. **`CONFIG` and `UNILOGLIST`:**
-   - UM980 single: SIGNALGROUP 2, COM1/2/3 at 460800, no RXTYPE lock, the PPS line, PSRVELDRPOS DISABLE, PVTALG MULTI and RTK MMPL 1; three logs.
-   - UM982 single: SIGNALGROUP 3 6 (4 5 below build 10979), PVTALG MULTI; no UNIHEADINGB; three logs; BESTNAVB at 20 Hz.
-   - UM982 dual: SIGNALGROUP 3 6 (4 5 below build 10979), PVTALG MULTI, HEADING VARIABLELENGTH; four logs.
+   - UM980 single: SIGNALGROUP 2, COM1/2/3 at 460800, no RXTYPE lock, the PPS line, PSRVELDRPOS DISABLE, PVTALG MULTI and RTK MMPL 1; two logs plus GSA / GSV.
+   - UM982 single: SIGNALGROUP 3 6 (4 5 below build 10979), PVTALG MULTI; no UNIHEADINGB; two logs plus GSA / GSV; BESTNAVB at 20 Hz.
+   - UM982 dual: SIGNALGROUP 3 6 (4 5 below build 10979), PVTALG MULTI, HEADING VARIABLELENGTH; three logs plus GSA / GSV.
    - Two more logs each with the Zero 2 W companion (`GPRMC` and `GPZDA` on COM2).
 5. **Mode switching:**
    - A build with default single, UM980 fitted: single mode, `automotive_mode` true.
@@ -712,7 +714,7 @@ Points to take from it:
 
 ## Reference: a working receiver check
 The same AiO v4.5 firmware (`Firmware/v4.5_AiO_WEB/zRxCheck.ino`, `zReceiver.ino` and the README's "Receiver check", read 2026-11-10, GPL v3) does the same job for a UM982 and u-blox receivers, and it runs on real boards. It is a reference for behaviour, not code to copy.
-- **Same flow:** search the baud rate, identify with `VERSIONA`, compare what the receiver has against a target list, write one command at a time, then `SAVECONFIG`. Its queries go between RTCM messages, never inside one, as our `um980_tx` arbiter does.
+- **Same flow:** search the baud rate, identify with `VERSIONA`, compare what the receiver has against a target list, write one command at a time, then `SAVECONFIG`. Its queries go between RTCM messages, never inside one, as our `um980` driver's TX arbiter does.
 - **Its timeouts:** it waits 5 s for valid data at 460800, and 15 s for a silent receiver, before it searches the baud rate.
 - **A leading CR LF:** the V4.1 firmware it derives from (https://github.com/gunicsba/AgOpenGPS_Boards, `TeensyModules/V4.1/Firmware/Autosteer_gps_teensy_v4_1/zGnss.ino`, commit `f57c395`, read 2026-11-10) sends every command as CR LF, the command, CR LF. The first CR LF ends whatever partial line or frame the receiver already holds. Our arbiter never interleaves, but the same prefix costs two bytes and protects the first command after boot or after dropped bytes; worth adding to the command helper.
 - **Differences:** it never sends `FRESET` on its own (its console asks before `FRESET`, `UNLOG` and baud changes), and a receiver found at another baud stays there until the settings are loaded. Our sequence starts with `FRESET` by the user's decision.

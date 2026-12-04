@@ -35,7 +35,8 @@ Status: the C++ program builds against Debian 13's libcamera 0.4.0 and OpenCV 4.
 | `tests/test_flow.cpp` | Synthetic shifts, a moving sequence, the link example frame, the interval rules, and a speed run |
 | `tests/test_tfluna.cpp` | TF-Luna commands against the manual's examples, frame parsing through junk, split reads and bad sums, replies, sample times, the range buffer. Needs no OpenCV |
 | `tests/test_tm171.cpp` | TM171 packets against the Python bench code and our unit's own bytes, the Setting target, the clock map, the gyro integral, the de-rotation of a pure rotation and a translation. Needs no OpenCV |
-| `python/` | The first version in Python (Picamera2): same algorithm and flags, kept as the reference and for quick experiments on recorded frames. Its tests: `python3 -m unittest -v test_flow_link test_flow_lk` from `python/` |
+| `tools/` | `soak.sh` (the soak test below) and `clock_sync_loopback.py` (plays the Pico's clock sync against `flow --udp`) |
+| `python/` | The first version in Python (Picamera2): the same core algorithm and the basic capture and serial-link flags (no UDP, V4L2, rangefinder, TM171 or preview), kept as the reference and for quick experiments on recorded frames. Its tests: `python3 -m unittest -v test_flow_link test_flow_lk test_interval_watch` from `python/` |
 
 ## Setup on the Pi (Raspberry Pi OS Bookworm or later)
 
@@ -43,7 +44,7 @@ Status: the C++ program builds against Debian 13's libcamera 0.4.0 and OpenCV 4.
 sudo apt install -y cmake ninja-build g++ pkg-config libopencv-dev libcamera-dev
 ```
 
-1. `/boot/firmware/config.txt`: `dtoverlay=ov9281,cam0` (or `cam1`, by the CSI port used), reboot. `rpicam-hello --list-cameras` should list the 640×400 mode at 309.79 fps (RAW8).
+1. `/boot/firmware/config.txt`: `camera_auto_detect=0` and `dtoverlay=ov9281,cam0` (or `cam1`, by the CSI port used), reboot. `rpicam-hello --list-cameras` should list the 640×400 mode at 309.79 fps (RAW8).
 2. Serial to the Pico: enable the UART (`raspi-config` → Interface → Serial: no login shell, hardware on). `/dev/serial0` TX is header pin 8 (GPIO14) → Pico GP8. Common ground.
 3. Trigger mode (later, once the Pico triggers): copy the vendor's `ov9281_libcamera/` folder over, `source ./libcamera-timeout.sh` in the shell that runs `flow` (libcamera otherwise times out waiting for triggered frames), then `./ov9281_trigger <i2c bus> 1` (bus from `dmesg | grep ov9281`), and run with `--triggered`.
 
@@ -142,7 +143,7 @@ pi/flow/build/flow --udp 192.168.5.124 --v4l2 --fps 100 --exposure-us 2000
 
 On Wi-Fi, turn the Pi's Wi-Fi power save off, or the first frames after a quiet spell and the clock sync replies wait for the radio to wake: `sudo iw dev wlan0 set power_save off` (until reboot), or for good with NetworkManager, `sudo nmcli connection modify <connection> 802-11-wireless.powersave 2`. The Pico runs its own Wi-Fi without power save.
 
-Options: `--size WxH` (processing size, default 320×200), `--fps` (free-running rate, default 100), `--exposure-us`, `--gain`, `--camera N`, `--triggered`, `--v4l2` (with `--video DEV`, `--subdev DEV`: capture through V4L2, see the ROCK 4SE section), `--calib FILE.json`, `--corners N` (default 60), `--baud`, `--usb` and `--udp auto[:PORT]` / `--udp HOST[:PORT]` (above), `--threads N` (OpenCV threads, default 1: OpenCV's own default spread the flow over 2.6 cores and made it slower), `--loop` and `--realtime` (replay `--frames` endlessly from memory at `--fps`, for soak tests), `--preview` / `--no-preview` / `--preview-port N` (below), `--lidar DEV` (or `--lidar-i2c DEV --lidar-drdy CHIP:LINE`) with `--lidar-baud`, `--lidar-rate`, `--lidar-cm`, `--lidar-device-filter`, `--lidar-log FILE.csv` (below, "TF-Luna rangefinder").
+Options: `--size WxH` (processing size, default 320×200), `--fps` (free-running rate, default 100), `--exposure-us`, `--gain`, `--camera N`, `--triggered`, `--v4l2` (with `--video DEV`, `--subdev DEV`: capture through V4L2, see the ROCK 4SE section), `--calib FILE.json`, `--corners N` (default 60), `--baud`, `--usb` and `--udp auto[:PORT]` / `--udp HOST[:PORT]` (above), `--threads N` (OpenCV threads, default 1: OpenCV's own default spread the flow over 2.6 cores and made it slower), `--loop` and `--realtime` (replay `--frames` endlessly from memory at `--fps`, for soak tests), `--preview` / `--no-preview` / `--preview-port N` (below), `--lidar DEV` (or `--lidar-i2c DEV --lidar-drdy CHIP:LINE`) with `--lidar-baud`, `--lidar-rate`, `--lidar-cm`, `--lidar-device-filter`, `--lidar-log FILE.csv` (below, "TF-Luna rangefinder"), `--height M` and `--cam-yaw DEG` (camera height and image direction until the Pico's settings arrive), `--tm171 DEV` with `--tm171-baud` and `--tm171-save` (below, "TM171 IMU"), `--phase-min N` and `--no-phase` (below, "Phase-correlation fallback").
 
 ## Autostart
 
@@ -218,7 +219,7 @@ For mounting the front camera unit (`plans/front-camera-unit.md`): `flow` serves
 
 Installing: aim the camera until the cross is on the patch of ground it should see and the box is clear of the bumper, wheels and weights. Then turn the lens through focus and stop where the focus figure is at its peak (the bar full; "reset peak" after moving the camera or when the light changes). The focus figure is relative, since it also grows with the ground's texture: compare it only on one scene. Check that black / white stay near 0 % (not red) and that there are features over the whole image.
 
-The page is served by its own thread at a lower priority. The flow loop only copies a frame when the page asks for one (about 4 times a second), and does the JPEG and the figures in the page's thread. Measured 2026-11-20 on dietpi with 300 synthetic frames at 100 fps: 100 msg/s and a mean flow time of 5.4–5.9 ms with the page fetched continuously, against 5.8–6.0 ms with `--no-preview`. The Pico's status page links to it (a "Front camera" chip) once frames arrive over its Ethernet; the link works only from the 192.168.5.x side (the AgOpenWeb tablet), not over the Pico's Wi-Fi. Only in the C++ program; `python/` has no preview.
+The page is served by its own thread at a lower priority. The flow loop only copies a frame when the page asks for one (about 4 times a second), and does the JPEG and the figures in the page's thread. Measured 2026-11-20 on dietpi with 300 synthetic frames at 100 fps: 100 msg/s and a mean flow time of 5.4–5.9 ms with the page fetched continuously, against 5.8–6.0 ms with `--no-preview`. The Pico's status page links to it (a "Front camera" chip) once frames arrive over Ethernet or Wi-Fi (labelled with the network); the link opens the unit's address as the Pico sees it, so it works from a device on that same network. Only in the C++ program; `python/` has no preview.
 
 ## Soak test without a camera
 
@@ -260,11 +261,11 @@ The C++ version on three hosts (`test_flow`'s speed run, 320×200, one thread, 3
 
 | Host | CPU | OpenCV | Per frame | Max rate |
 |---|---|---|---|---|
-| rtkbase (Raspberry Pi 5) | Cortex-A76, 2.4 GHz | 4.6.0 | 0.75 ms | 1330 Hz |
+| rtkbase (Raspberry Pi 5, 2026-11-15; since reflashed as `flow`, the front unit) | Cortex-A76, 2.4 GHz | 4.6.0 | 0.75 ms | 1330 Hz |
 | dietpi (ROCK 4SE, RK3399), big core | Cortex-A72, 1.5 GHz | 4.10.0 | 1.89 ms | 530 Hz |
 | dietpi, little core (pinned with `taskset`) | Cortex-A53, 1.0 GHz | 4.10.0 | 5.65 ms | 177 Hz |
 | miniPi (Raspberry Pi Zero 2 W) | Cortex-A53, 1.0 GHz | 4.10.0 | 5.57 ms | 180 Hz |
 
 **One-hour soak on miniPi (Zero 2 W), 2026-11-15 20:25–21:25,** with `tools/soak.sh`: 300 synthetic frames on a circular path replayed at 100 fps in real time (`--loop --realtime --threads 1`, dry run), no camera. 100.0 msg/s throughout (lowest 5 s window 99.7), 100 % valid; flow 6.0 ms per frame (worst 5 s mean 6.3 ms; slowest single frame 32.6 ms after the first 5 s, 157 ms at startup); the flow process 60.5 % of one core, the whole machine 16.3 %; RSS 81 MB steady, 234–240 MB RAM available, swap unchanged at 44 MB; temperature 54.8 → 59.6 °C in miniPi's closed case (up for over two days before the run, so warm to begin with), no throttling (`0x0`) at any time. New features were detected about 3 times per 100 frames on this path (10 789 in the hour), which is what lifts the mean above the 5.6 ms of the benchmark. Capture (libcamera, the ISP) was not part of it.
 
-Max rate is 1 / time per frame for the flow alone, with nothing else on that core; capture, the copy out of the camera buffer and the serial write come on top, and the camera itself tops out at 309 fps. On a Zero 2 W the default 100 fps leaves about 45 % of one core free; a Pi 4/5 runs the sensor's full rate easily. No throttling was reported on either Raspberry Pi (`vcgencmd get_throttled` 0x0; rtkbase also runs dump1090 at about a third of one core).
+Max rate is 1 / time per frame for the flow alone, with nothing else on that core; capture, the copy out of the camera buffer and the serial write come on top, and the camera itself tops out at 309 fps. On a Zero 2 W the default 100 fps leaves about 45 % of one core free; a Pi 4/5 runs the sensor's full rate easily. No throttling was reported on either Raspberry Pi (`vcgencmd get_throttled` 0x0; rtkbase, as it then was, also ran dump1090 at about a third of one core).

@@ -31,7 +31,7 @@ The UM980 / UM982 receiver on COM1.
 | nmea lines, nmea bad | The receiver's GSA / GSV lines (passed on to SW Maps), and lines with a bad checksum. |
 | model, build, antenna | UM980 or UM982, its firmware build, and single or dual antenna as running. |
 | dual refused | Dual was set but the receiver can't do it (a UM980): it runs single. |
-| fix | `rtk-fixed`, `rtk-float`, `ppp`, `dgps`, `sbas`, `single` or `none`. |
+| fix | `rtk-fixed`, `rtk-float`, `ppp`, `dgps`, `sbas`, `single`, `none` or `other` (a position type the firmware does not name). |
 | sv used, sv tracked | Satellites in the solution / tracked. |
 | hdop | Horizontal dilution of precision: satellite geometry, lower is better. |
 | age | Age of the corrections in the solution, in seconds. |
@@ -184,7 +184,7 @@ The front camera unit's network link (Ethernet or Wi-Fi).
 
 | Field | Meaning |
 |---|---|
-| via | `none`, `eth` or `wifi`: where the unit talks. |
+| via | `none`, `ethernet` or `wifi`: where the unit talks. |
 | beacons | Broadcasts sent while no unit is linked, which the unit finds the Pico by. |
 | datagrams, rejected | Datagrams from the unit, and those that were not usable. |
 | other | Datagrams from a second unit, ignored. |

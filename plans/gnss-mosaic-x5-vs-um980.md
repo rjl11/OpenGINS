@@ -1,6 +1,8 @@
 # GNSS alternative: Septentrio mosaic-X5 instead of UM980
 
 ## Context
+> **Note (2026-12-04):** this comparison was written when the W5500 Ethernet was on hold, Bluetooth was not built and the RP2350 ran at 150 MHz. Since then the W5500 code is written (our own register driver, not yet run on a module, [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)), Bluetooth LE to SW Maps is built ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) and the firmware clocks the RP2350 at 266 MHz. "On hold" below refers to that time.
+
 The current GNSS receiver is the Unicore UM980 ([rp2350-feasibility.md](rp2350-feasibility.md), [inslib-nav-suite.md](inslib-nav-suite.md)). This plan compares it with the Septentrio mosaic-X5 and lists what a switch would change in performance and firmware. It is a comparison, not a decision.
 
 Sources: `docs/datasheets/UM980_Datasheet.pdf` (R1.0, 2022-08), `docs/datasheets/Mosaic-X5_Datasheet.pdf` (2020 brochure), and `docs/Unicore Reference Commands Manual For N4 High Precision Products_V2_EN_R1.16.pdf` (R1.15 when this comparison was written; nothing it cites changed).

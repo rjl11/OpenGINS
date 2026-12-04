@@ -1,7 +1,7 @@
 # RTCM corrections from SW Maps (Android) over Bluetooth
 
 ## Context
-Only on a Pico 2 W: a plain Pico 2 has no Bluetooth and takes RTCM over Ethernet only, from AgOpenWeb's NTRIP client on UDP 2233 ([pico-variants-and-options.md](pico-variants-and-options.md), [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)).
+Only on a Pico 2 W: a plain Pico 2 has no Bluetooth and takes RTCM over Ethernet, from AgOpenWeb's NTRIP client on UDP 2233, or over USB ("NMEA on USB") ([pico-variants-and-options.md](pico-variants-and-options.md), [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)).
 
 The external correction radio (formerly on UM980 COM2) has been dropped. RTK corrections now come from **SW Maps** on an Android phone:
 - SW Maps connects to the device as a Bluetooth GNSS receiver (a "Generic NMEA" device, over Bluetooth LE or Classic) and reads our NMEA.
@@ -13,7 +13,7 @@ This plan covers that link on the Pico 2 W (CYW43439 + BTstack) and the path fro
 ## One Bluetooth link, both directions
 | Direction | Content | Rate |
 |---|---|---|
-| Device → phone | NMEA: GGA and RMC at 10 Hz, plus `$GNHDT` in dual-antenna mode (UM982) ([gnss-um98x-config.md](gnss-um98x-config.md)) and GST/GSA if cheap | ~1.5–2 kB/s |
+| Device → phone | NMEA as built: GGA, RMC and GST at 10 Hz, the receiver's GSA and GSV at 1 Hz; `$GNHDT` in dual-antenna mode (UM982) is still to add ([gnss-um98x-config.md](gnss-um98x-config.md)) | ~1.5–2 kB/s |
 | Phone → device | RTCM3 from the NTRIP caster | ~1–3 kB/s (MSM4/MSM7, 4 constellations, 1 Hz) |
 
 Both fit easily in BLE throughput with a 247-byte MTU. RTCM arrives in arbitrary chunks that don't line up with frame boundaries, so the firmware has to reassemble the frames.
@@ -31,7 +31,7 @@ Both fit easily in BLE throughput with a 247-byte MTU. RTCM arrives in arbitrary
 - **Fallback: Bluetooth Classic SPP (Serial Port Profile).**
   - SW Maps also supports Classic Bluetooth GNSS receivers, and this is the most common way Bluetooth RTK receivers work with it.
   - The CYW43439 and BTstack support dual mode, so the Pico 2 W can offer SPP.
-  - Use it if SW Maps' BLE path doesn't send RTCM. The config page chooses between BLE and SPP.
+  - Use it if SW Maps' BLE path doesn't send RTCM. A config-page choice between BLE and SPP would come with it (neither exists yet).
   - An ESP32-S3 has no Bluetooth Classic, so this fallback doesn't exist there ([esp32-s3-feasibility.md](esp32-s3-feasibility.md)).
 
 ## Path into the UM980
@@ -41,7 +41,7 @@ Both fit easily in BLE throughput with a 247-byte MTU. RTCM arrives in arbitrary
    - Forward only whole frames that pass the CRC. Count and drop bad ones.
    - Note the message type of each frame for diagnostics.
 3. **UART1 TX → UM980 COM1 at 460800**, the same port that carries commands and binary logs.
-   - The `um980_tx` arbiter owns UART1 TX. It writes only whole RTCM frames or whole command lines, so the two never interleave. Details in [gnss-um98x-config.md](gnss-um98x-config.md).
+   - The `um980` driver's TX arbiter owns UART1 TX. It writes only whole RTCM frames or whole command lines, so the two never interleave. Details in [gnss-um98x-config.md](gnss-um98x-config.md).
    - **No port is locked.** `CONFIG RXTYPE` is never sent, because of the risk of bricking. COM1 stays at the default `AUTO`, and in rover mode the receiver recognises RTCM by itself.
    - Only one cable is needed, and no PIO state machine. COM3 is the module's USB-C port, left for a PC, and the COM2 pins are not connected.
 - **Rejected alternative:** a PIO UART TX to COM2, locked with `CONFIG RXTYPE COM2 RTCM`. It keeps COM1 free of corrections, but it needs a port lock (bricking risk) and a second wire.
@@ -50,7 +50,7 @@ Both fit easily in BLE throughput with a 247-byte MTU. RTCM arrives in arbitrary
 **Reference: how the AiO v26 firmware forwards RTCM.** The AgOpenGPS AiO v26 Teensy firmware (https://github.com/AgOpenGPS-Official/Firmware_Teensy_AiO_26, `lib/aio_system/RTCMProcessor.cpp` and `QNEthernetUDPHandler.cpp`, commit `2551bff`, read 2026-11-10, GPL v3) takes RTCM from UDP port 2233 or a radio and writes it to the receiver's UART at 460800. Facts from its code; no code is taken.
 - **No frame check:** it writes each datagram to the UART as raw bytes. Its only test is a length of at least 5 bytes. Our CRC-24Q check is stricter, and it is what lets commands and corrections share COM1.
 - **A field bug it fixed** (its issue #32, commit `bfa824f`): corrections were lost because the receive queue held one datagram, and a second one arriving before the next poll replaced the first. It now queues 8 datagrams.
-- **Never block on the UART:** since that fix it forwards one datagram per loop pass, and only when the UART TX buffer has at least 256 bytes free, so the write can't stall the main loop. The same rule applies to `um980_tx`: write a frame only when it fits, and let a burst wait in the ring buffer (4 KB here).
+- **Never block on the UART:** since that fix it forwards one datagram per loop pass, and only when the UART TX buffer has at least 256 bytes free, so the write can't stall the main loop. The same rule applies to `um980_send_rtcm()`: write a frame only when it fits, and let a burst wait in the ring buffer (4 KB here).
 
 ## Monitoring and failure behaviour
 - **Correction age and RTK status** come from BESTNAVB (differential age, position type), which the UM980 parser already reads.
@@ -83,7 +83,7 @@ Everything runs on core 0, as laid out in [rtos-decision.md](rtos-decision.md). 
   - `$GNGGA`, `$GNRMC` and `$GNGST` at **10 Hz**, built on the Pico (`firmware/app/nmea_out.c`) at the `$PAOGI` tick from the same fields (`paogi_fill()`): the pole tip when the antenna height is set, so **SW Maps runs with an antenna height of 0**; the receiver's own position until the filter navigates (so GGA to the caster has a position as soon as the receiver has a fix); quality 6 / RMC mode `E` while the filter runs on with no fresh receiver position. RMC's course comes from the velocity, only from 0.3 m/s.
   - GST carries the 1-sigma north, east and down in metres: while the filter navigates, its own position sigma (from INSLIB's U-D covariance, `pos_sd_ned` in `nav_core1.c`) plus the tilt term (antenna height times the attitude sigma) for the tip; otherwise the receiver's BESTNAV sigmas. The ellipse is given as north-south / east-west, the RMS field is empty.
   - `$GNGSA` and `$GPGSV` / `$GLGSV` / ... at **1 Hz**: the receiver's own (`GPGSA COM1 1`, `GPGSV COM1 1`, [gnss-um98x-config.md](gnss-um98x-config.md)), checksum-checked by the `um980` parser and passed through unchanged. They describe the antenna, not the tip, which is right for a skyplot.
-  - Sent only while the phone has notifications on; an 8 KB ring (a second of all of it), whole sentences dropped (counted) if it is full.
+  - Sent only while the phone has notifications on; an 8 KB ring (a few seconds of all of it), whole sentences dropped (counted) if it is full.
 - **NMEA on USB** (web setting "NMEA on USB", `nmea_usb`, survey pole only; USB command `nmea on|off`): the same sentences at the same rates on the USB port for a phone on a USB OTG cable, and nothing else: the status text stops while it is on (`log on` still takes over the port). RTCM written to the USB port is reframed and offered to `rtcm_src.c` as a third source, `usb`. The Pico SDK's USB serial only reads and writes while the host raises DTR, so the phone app must raise it (not yet checked with SW Maps).
 - **RTCM in:** the write callback copies each chunk into a 4 KB ring; the main loop reframes it with `rtcm_frame.c` and offers each good frame to `rtcm_src.c` as source `bluetooth` (the web setting `rtcm_src` chooses auto / Ethernet / Bluetooth / USB), then `um980_send_rtcm()` to COM1.
 - **Flash:** BTstack's TLV bank would by default take the last two sectors, where the settings are; CMake moves it to the two sectors at -8 (below the pole-mount record at -6).
