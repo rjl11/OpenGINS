@@ -11,3 +11,6 @@
 [submodule "external/CAM-OV9281RAW-V2"]
 	path = external/CAM-OV9281RAW-V2
 	url = https://github.com/INNO-MAKER/CAM-OV9281RAW-V2
+[submodule "external/ioLibrary_Driver"]
+	path = external/ioLibrary_Driver
+	url = https://github.com/Wiznet/ioLibrary_Driver.git

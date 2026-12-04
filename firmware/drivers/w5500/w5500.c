@@ -43,6 +43,8 @@
 #define SN_RX_RSR           0x0026u
 #define SN_RX_RD            0x0028u
 #define MR_UDP              0x02u
+#define MR_MACRAW           0x04u /* P[3:0] = 0100, socket 0 only (4.2, Sn_MR) */
+#define MR_MIP6B            0x10u /* MACRAW: block IPv6                       */
 #define CR_OPEN             0x01u
 #define CR_CLOSE            0x10u
 #define CR_SEND             0x20u
@@ -51,6 +53,8 @@
 #define IR_TIMEOUT          0x08u
 #define SR_CLOSED           0x00u
 #define SR_UDP              0x22u
+#define SR_MACRAW           0x42u
+#define RAW_SEND_WAIT_US    2000u /* 1514 bytes take 1.2 ms at 10 Mb/s       */
 
 #define CMD_TIMEOUT_US      2000u
 
@@ -328,6 +332,92 @@ int w5500_udp_recv(w5500_t *w, unsigned s, uint8_t ip[4], uint16_t *port, void *
     return (int)take;
 }
 
+int w5500_macraw_open(w5500_t *w)
+{
+    if (!w->present) {
+        return W5500_E_SOCKET;
+    }
+    w5500_close(w, 0);
+    /* MFEN 0 (all frames: a filtered socket would drop multicast), BCASTB 0,
+     * MMB 0, MIP6B 1. */
+    wr8(w, BSB_SREG(0), SN_MR, MR_MACRAW | MR_MIP6B);
+    int rc = sock_cmd(w, 0, CR_OPEN);
+    if (rc != W5500_OK) {
+        return rc;
+    }
+    if (rd8(w, BSB_SREG(0), SN_SR) != SR_MACRAW) {
+        return W5500_E_SOCKET;
+    }
+    w->open[0] = true;
+    return W5500_OK;
+}
+
+int w5500_macraw_send(w5500_t *w, const void *frame, size_t len)
+{
+    if (!w->present || !w->open[0]) {
+        return W5500_E_SOCKET;
+    }
+    if (len < 14u || len > W5500_FRAME_MAX) {
+        return W5500_E_FRAME;
+    }
+    if (w->send_pending[0]) {
+        /* No ARP in MACRAW, so the previous frame only has to leave. */
+        uint64_t t0 = time_us_64();
+        for (;;) {
+            uint8_t ir = rd8(w, BSB_SREG(0), SN_IR);
+            if (ir & (IR_SEND_OK | IR_TIMEOUT)) {
+                wr8(w, BSB_SREG(0), SN_IR, (uint8_t)(ir & (IR_SEND_OK | IR_TIMEOUT)));
+                break;
+            }
+            if (time_us_64() - t0 > RAW_SEND_WAIT_US) {
+                return W5500_E_BUSY;
+            }
+        }
+        w->send_pending[0] = false;
+    }
+    if (len > rd16_stable(w, BSB_SREG(0), SN_TX_FSR)) {
+        return W5500_E_TOO_BIG;
+    }
+    uint16_t ptr = rd16(w, BSB_SREG(0), SN_TX_WR);
+    wr(w, BSB_STX(0), ptr, frame, len);
+    wr16(w, BSB_SREG(0), SN_TX_WR, (uint16_t)(ptr + len));
+    int rc = sock_cmd(w, 0, CR_SEND);
+    if (rc != W5500_OK) {
+        return rc;
+    }
+    w->send_pending[0] = true;
+    return W5500_OK;
+}
+
+int w5500_macraw_recv(w5500_t *w, void *buf, size_t cap)
+{
+    if (!w->present || !w->open[0]) {
+        return W5500_E_SOCKET;
+    }
+    uint16_t avail = rd16_stable(w, BSB_SREG(0), SN_RX_RSR);
+    if (avail < 2u) {
+        return 0;
+    }
+    w->rx_us = time_us_64();
+    uint16_t ptr = rd16(w, BSB_SREG(0), SN_RX_RD);
+    uint8_t hdr[2]; /* the frame's length, these two bytes included */
+    rd(w, BSB_SRX(0), ptr, hdr, sizeof hdr);
+    uint16_t total = (uint16_t)((hdr[0] << 8) | hdr[1]);
+    if (total < 2u + 14u || total - 2u > W5500_FRAME_MAX || total > avail) {
+        /* Out of step with the chip: drop everything waiting. */
+        wr16(w, BSB_SREG(0), SN_RX_RD, (uint16_t)(ptr + avail));
+        (void)sock_cmd(w, 0, CR_RECV);
+        w->raw_bad++;
+        return W5500_E_FRAME;
+    }
+    size_t n = total - 2u;
+    size_t take = n < cap ? n : cap;
+    rd(w, BSB_SRX(0), (uint16_t)(ptr + 2u), buf, take);
+    wr16(w, BSB_SREG(0), SN_RX_RD, (uint16_t)(ptr + total));
+    (void)sock_cmd(w, 0, CR_RECV);
+    return (int)take;
+}
+
 const char *w5500_strerror(int rc)
 {
     switch (rc) {
@@ -338,6 +428,7 @@ const char *w5500_strerror(int rc)
     case W5500_E_TOO_BIG:   return "no TX space";
     case W5500_E_TIMEOUT:   return "command timeout";
     case W5500_E_SEND_FAIL: return "previous send timed out (ARP)";
+    case W5500_E_FRAME:     return "bad frame length";
     default:                return "?";
     }
 }

@@ -21,8 +21,12 @@
  * flash cache), and a change that only shortens it moved a minimum-based
  * figure by several points with no change in the work done. Not a bin
  * centre either: the histogram also keeps each bin's exact cycles, because
- * rounding a 150-cycle pass to an 8-cycle bin, times 900 000 passes a second,
+ * rounding a 150-cycle pass to a 16-cycle bin, times 900 000 passes a second,
  * moves the result by a few percent.
+ *
+ * The bins reach 8192 cycles: with Wi-Fi and Bluetooth up a core 0 idle pass
+ * takes about 17 us (4600 cycles), and with all of them in the top bin the
+ * typical pass came out 0 and the load 100 % (bench, 2026-12-04).
  *
  * Idle passes take a few microseconds, so they are timed with the core's own
  * SysTick at the processor clock: the RP2350's Cortex-M33 has no DWT cycle
@@ -44,8 +48,8 @@
 #include "hardware/structs/systick.h"
 #include "pico/time.h"
 
-#define CPU_LOAD_BIN_SHIFT 3u   /* histogram bins of 8 cycles (30 ns at 266 MHz) */
-#define CPU_LOAD_BINS      512u /* up to 4096 cycles (27 us); longer goes to the top bin */
+#define CPU_LOAD_BIN_SHIFT 4u   /* histogram bins of 16 cycles (60 ns at 266 MHz) */
+#define CPU_LOAD_BINS      512u /* up to 8192 cycles (30.8 us at 266 MHz); longer goes to the top bin */
 
 typedef struct {
     float    cyc_per_us;    /* processor clock / 1e6                   */

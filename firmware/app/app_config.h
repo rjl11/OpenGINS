@@ -5,6 +5,17 @@
 #ifndef APP_CONFIG_H
 #define APP_CONFIG_H
 
+/* The board, from cmake -DPICO_BOARD=pico2_w|pico2
+ * (plans/pico-variants-and-options.md). 1: Pico 2 W, with the CYW43439
+ * (Wi-Fi web page; GP23/24/25/29 belong to it). 0: plain Pico 2, no radio;
+ * the W5500 is required and always on. */
+#ifndef APP_BOARD_HAS_WIFI
+#define APP_BOARD_HAS_WIFI          1
+#endif
+#ifndef APP_BOARD_NAME
+#define APP_BOARD_NAME              "pico2_w"
+#endif
+
 /* TM210 accelerometer sign (plans/imu-tm210.md, "Decide on the bench").
  * 1: the TM210 reports the gravity vector, FRD = (-ax, ay, az) * g.
  * 0: the TM210 reports specific force,     FRD = (ax, -ay, -az) * g.
@@ -379,6 +390,14 @@
 /* The web code is linked in (always or switch); whether it runs this boot is
  * decided at runtime in switch mode. */
 #define APP_WEB_BUILT               (APP_WEB_MODE != APP_WEB_OFF)
+/* Bluetooth LE to SW Maps (cmake -DBLUETOOTH=on, the default on a Pico 2 W;
+ * bt/bt_nus.h): built in, and started at boot on the survey pole platform. */
+#ifndef APP_BT_BUILT
+#define APP_BT_BUILT                0
+#endif
+/* Survey pole: NMEA for SW Maps on the USB port instead of the status text
+ * (settings_t.nmea_usb, the web page's default). */
+#define APP_NMEA_USB                0
 #ifndef APP_WIFI_STA_SSID
 #define APP_WIFI_STA_SSID           "MyWiFi"
 #endif
@@ -422,7 +441,18 @@
  * $PAOGI goes to the subnet broadcast on APP_ETH_PAOGI_PORT (AgOpenWeb's
  * module port); RTCM from AgOpenWeb's NTRIP client is received on
  * APP_ETH_RTCM_PORT, unicast and broadcast. */
+#if APP_BOARD_HAS_WIFI
 #define APP_ETH_FITTED              0
+#else
+/* A plain Pico 2: the W5500 is required and always on (settings.c holds the
+ * setting at on, whatever a settings record moved from a Pico 2 W says). */
+#define APP_ETH_FITTED              1
+#endif
+/* cmake -DETH_STACK=lwip|sockets: 1 = lwIP on the W5500 in MACRAW
+ * (app/eth_netif.h), 0 = the chip's own UDP sockets. */
+#ifndef APP_ETH_LWIP
+#define APP_ETH_LWIP                0
+#endif
 #define APP_ETH_IP                  { 192, 168, 5, 124 }
 #define APP_ETH_MASK                { 255, 255, 255, 0 }
 #define APP_ETH_GW                  { 192, 168, 5, 1 }

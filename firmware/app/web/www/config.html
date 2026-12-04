@@ -12,6 +12,8 @@ header .note{margin:0}
 label{display:grid;grid-template-columns:1fr 130px;gap:8px;align-items:center;padding:3px 0;border-top:1px solid var(--line)}
 label:first-of-type{border-top:0}
 label small{display:block;color:var(--dim);font-size:11px}
+/* A subgroup inside a card, such as the barometer fields under Filter tuning. */
+h3{font-size:12px;color:var(--dim);font-weight:600;margin:10px 0 4px;padding-top:8px;border-top:2px solid var(--line)}
 .info{display:inline-block;margin-left:5px;padding:0 6px;border:1px solid var(--line);border-radius:9px;color:var(--dim);font-size:11px;cursor:pointer;user-select:none}
 .tip{grid-column:1/-1;color:var(--dim);font-size:12px;white-space:pre-line;padding:0 0 4px}
 .err{grid-column:1/-1;color:var(--bad);font-size:12px;font-weight:600;padding:0 0 4px}
@@ -61,8 +63,9 @@ background:var(--bg);border-top:1px solid var(--line)}
 <label><span>barometer<small>BMP581</small></span><select name="sensor_baro" data-apply="restart"><option value="on">on</option><option value="off">off</option></select></label>
 <label><span>INS height from<small>chosen when the filter starts, so a change restarts it; with the barometer off the GNSS height is used anyway</small></span><select name="height_src" data-apply="restart" data-tip="Where the INS takes its height from. GNSS fuses the RTK height directly (centimetres); barometer gives a steady relative height (decimetres) whose absolute value follows GNSS only through the offset filter. auto: GNSS on a survey pole, barometer elsewhere."><option value="auto">auto: GNSS on a survey pole, else barometer</option><option value="baro">barometer</option><option value="gnss">GNSS (RTK)</option></select></label>
 <label><span>magnetometer<small>TM210, into the filter</small></span><select name="sensor_mag" data-apply="restart"><option value="on">on</option><option value="off">off</option></select></label>
-<label><span>optical flow<small>camera trigger, speed into the filter</small></span><select name="sensor_flow"><option value="on">on</option><option value="off">off</option></select></label>
-<label><span>wheel pulses<small>speed inputs</small></span><select name="sensor_wheel"><option value="on">on</option><option value="off">off</option></select></label>
+<label data-show="notPole"><span>optical flow<small>camera trigger, speed into the filter</small></span><select name="sensor_flow"><option value="on">on</option><option value="off">off</option></select></label>
+<label data-show="notPole"><span>wheel pulses<small>speed inputs</small></span><select name="sensor_wheel"><option value="on">on</option><option value="off">off</option></select></label>
+<p class="note" data-show="pole">On the survey pole optical flow and wheel pulses are always off, and there is no cab roll centre.</p>
 </section>
 <section data-apply="live" data-show="flow"><h2>Optical-flow camera</h2>
 <p class="note">Camera looking straight down. Height of the lens above level ground; image top direction; camera from the IMU, body frame (x forward, y right, z down), metres. Applies live, the filter keeps running.</p>
@@ -93,7 +96,8 @@ background:var(--bg);border-top:1px solid var(--line)}
 <label><span>dead reckoning<small>s, 0 = INSLIB default (10 s)</small></span><input name="max_deadreckoning_s" inputmode="decimal" data-apply="live"></label>
 <label><span>GNSS position decimation<small>1 of N epochs (10 Hz), 1 = every one</small></span><input name="gnss_pos_decim" inputmode="numeric" data-apply="live" data-int data-tip="The GNSS position is fused on 1 of every N epochs, the velocity alone on the others. A position error that drifts slowly (multipath, ionosphere, a single-point fix) is then followed less and trusted less. 50 = the position every 5 s, which gave the best result on a static single-point log; not yet tested with RTK or in motion. Applies live, the filter keeps running."></label>
 <div data-show="baro">
-<p class="note">Height offset filter: learns the barometer's offset to the GNSS height, which gives the absolute height during a GNSS outage. With the barometric INS height (see "INS height from") it also takes the barometer's weather drift back off the absolute height. 0 = INSLIB default. Applies live: the filter restarts. The barometer sigma is used, and shown, only with the barometric INS height.</p>
+<h3>Barometer height offset</h3>
+<p class="note">Learns the barometer's offset to the GNSS height, which gives the absolute height during a GNSS outage. With the barometric INS height (see "INS height from") it also takes the barometer's weather drift back off the absolute height. 0 = INSLIB default. Applies live: the filter restarts. The barometer sigma is used, and shown, only with the barometric INS height.</p>
 <label><span>offset fusion interval<small>s, 0 = INSLIB default (10 s)</small></span><input name="offset_interval_s" inputmode="decimal" data-tip="Shortest time between two baro/GNSS pairs fused into the offset. Shorter follows the barometer's drift faster and shrinks the height step when GNSS drops out; longer averages more noise. INSLIB's 10 s is sized for a barometric INS height."></label>
 <label><span>offset sigma inflation<small>×, 0 = INSLIB default (3)</small></span><input name="offset_inflation" inputmode="decimal" data-tip="Factor on the barometer and GNSS 1-sigma before a pair is fused. Lower trusts each pair more and converges faster; higher keeps a single pair from moving the offset far. 1 = the sigmas as reported."></label>
 <label><span>offset random walk<small>m/√s, 0 = INSLIB default (0.3)</small></span><input name="offset_rw_mps" inputmode="decimal" data-tip="How fast the offset may drift between pairs (weather, ISA-model error during height changes). Too low and real drift is taken for outliers and followed late; too high and the offset gets noisy."></label>
@@ -102,7 +106,8 @@ background:var(--bg);border-top:1px solid var(--line)}
 </section>
 <section data-apply="live"><h2>Ethernet (W5500)</h2>
 <p class="note">Wired output to AgOpenWeb / AgOpenGPS: $PAOGI at 10 Hz to the subnet broadcast on UDP 9999, RTCM from its NTRIP client on UDP 2233 to the receiver. Off = no module fitted; its pins are left alone. Applies live.</p>
-<label><span>Ethernet fitted<small>W5500 on SPI0, GP16–21</small></span><select name="eth_fitted"><option value="on">on</option><option value="off">off</option></select></label>
+<p class="note" data-show="noWifi">This board has no Wi-Fi: the W5500 is always on and serves these pages.</p>
+<label data-show="wifi"><span>Ethernet fitted<small>W5500 on SPI0, GP16–21</small></span><select name="eth_fitted"><option value="on">on</option><option value="off">off</option></select></label>
 <label data-show="eth"><span>IP address<small>static; 192.168.5.124 is the AgOpenGPS GPS module</small></span><input name="eth_ip" inputmode="decimal"></label>
 <label data-show="eth"><span>subnet mask</span><input name="eth_mask" inputmode="decimal"></label>
 <label data-show="eth"><span>gateway<small>0.0.0.0 = none</small></span><input name="eth_gw" inputmode="decimal"></label>
@@ -110,9 +115,13 @@ background:var(--bg);border-top:1px solid var(--line)}
 </section>
 <section data-apply="live"><h2>Corrections (RTCM)</h2>
 <p class="note">Only one source feeds the receiver; the other's frames are dropped. Applies live.</p>
-<label><span>source<small>auto: the first to deliver, until it is silent for 5 s</small></span><select name="rtcm_src" data-name="correction source"><option value="auto">auto</option><option value="ethernet">Ethernet (AgOpenWeb NTRIP)</option><option value="bluetooth">Bluetooth (phone)</option></select></label>
+<label><span>source<small>auto: the first to deliver, until it is silent for 5 s</small></span><select name="rtcm_src" data-name="correction source"><option value="auto">auto</option><option value="ethernet">Ethernet (AgOpenWeb NTRIP)</option><option value="bluetooth" data-show="wifi">Bluetooth (phone)</option><option value="usb">USB (phone)</option></select></label>
 </section>
-<section data-apply="reboot"><h2>Wi-Fi</h2>
+<section data-apply="live" data-show="pole"><h2>SW Maps (phone)</h2>
+<p class="note">NMEA for SW Maps: GGA, RMC and GST at 10 Hz (the pole tip, so set SW Maps' antenna height to 0), and the receiver's GSA and GSV at 1 Hz for the skyplot. RTCM from SW Maps' NTRIP client comes back the same way. Bluetooth LE ("Generic NMEA", Bluetooth LE) runs from boot on a Pico 2 W.</p>
+<label><span>NMEA on USB<small>the USB port carries only NMEA for a phone (no status text); USB command 'nmea off' brings the text back until the next save or reboot; applies live</small></span><select name="nmea_usb" data-name="NMEA on USB"><option value="off">off</option><option value="on">on</option></select></label>
+</section>
+<section data-apply="reboot" data-show="wifi"><h2>Wi-Fi</h2>
 <p class="note">Applies after a reboot. The access point OpenGINS is open, at 192.168.4.1.</p>
 <label><span>mode</span><select name="wifi_mode" data-name="Wi-Fi mode"><option value="auto">auto (AP if no network in 30 s)</option><option value="sta">network only</option><option value="ap">access point only</option></select></label>
 <label><span>network</span><input name="sta_ssid" data-name="Wi-Fi network" maxlength="32"></label>
@@ -139,7 +148,7 @@ background:var(--bg);border-top:1px solid var(--line)}
 <script>
 "use strict";
 const f=document.getElementById("f"),msg=document.getElementById("msg");
-let cur=null,pwTouched=false,platformNow=null,imuFront=false,onAp=false;
+let cur=null,pwTouched=false,platformNow=null,imuFront=false,onAp=false,wifiBoard=true;
 const CONFIRM={defaults:"Erase the saved settings and go back to the build defaults?",reboot:"Reboot the unit now?",reconfigure_gnss:"Re-provision the GNSS receiver (FRESET and the full sequence)?",reconfigure_imu:"Run the IMU provisioning sequence again?",calib_reset:"Reset the whole IMU calibration to factory (all learned data and sets erased, no correction)? It applies at once and restarts the filter; the unit must be still."};
 function say(t,c){msg.textContent=t;msg.className=c||"";}
 const MAINT_NOTE=document.getElementById("maintnote").textContent;
@@ -157,13 +166,21 @@ const gnssHeight=()=>val("sensor_baro")==="off"||val("height_src")==="gnss"||(va
 const SHOW={
   dual:()=>val("antenna")==="dual",
   antH:()=>platIs(/^(tractor|pole)$/),
-  tractor:()=>platIs(/^tractor$/),
-  flow:()=>val("sensor_flow")==="on",
+  tractor:()=>platIs(/^tractor$/)&&!platIs(/^pole$/),
+  /* Optical flow, wheel pulses and the cab roll centre are always off on
+   * the survey pole (io_settings() in main.c), in effect or selected. */
+  pole:()=>platIs(/^pole$/),
+  notPole:()=>!platIs(/^pole$/),
+  flow:()=>val("sensor_flow")==="on"&&!platIs(/^pole$/),
   /* The front unit talks over Ethernet, or over USB with the flow on. */
-  front:()=>val("eth_fitted")==="on"||val("sensor_flow")==="on",
+  front:()=>val("eth_fitted")==="on"||(val("sensor_flow")==="on"&&!platIs(/^pole$/)),
   eth:()=>val("eth_fitted")==="on",
   baro:()=>val("sensor_baro")==="on",
   baroH:()=>!gnssHeight(),
+  /* The board from /status.json: a plain Pico 2 ("pico2") has no Wi-Fi or
+   * Bluetooth, and its W5500 is always on. Until it is known, shown. */
+  wifi:()=>wifiBoard,
+  noWifi:()=>!wifiBoard,
 };
 function showFields(){for(const el of document.querySelectorAll("[data-show]"))el.hidden=!SHOW[el.dataset.show]();}
 /* What changing this field does. The TM171's position is the antenna lever
@@ -274,6 +291,7 @@ async function readStatus(){
   const st=await OG.getJson("/status.json");
   platformNow=st.platform||null;
   imuFront=!!(st.imu&&st.imu.source&&st.imu.source!=="roof");
+  wifiBoard=st.board!=="pico2";
   const ap=!!(st.wifi&&st.wifi.state==="ap");
   if(ap!==onAp){
     onAp=ap;

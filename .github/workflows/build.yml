@@ -34,6 +34,9 @@ jobs:
             args: "-DPLATFORM=multirotor -DWEB_MODE=switch"
           - name: no-wifi
             args: "-DWEB_MODE=off"
+          # Plain Pico 2, no radio (plans/pico-variants-and-options.md).
+          - name: pico2-tractor
+            args: "-DPICO_BOARD=pico2 -DPLATFORM=tractor"
     steps:
       - name: Install toolchain
         run: |
@@ -104,8 +107,11 @@ jobs:
           $CC -I firmware/app firmware/tools/test_pole_mount.c firmware/app/pole_aid.c firmware/app/pole_mount_fit.c firmware/app/imu_calib_lsq.c -lm -o temp/test_pole_mount && temp/test_pole_mount
           $CC -I firmware/app firmware/tools/test_ground_point.c firmware/app/ground_point.c -lm -o temp/test_ground_point && temp/test_ground_point
           $CC -I firmware/app firmware/tools/test_paogi.c firmware/app/paogi.c -lm -o temp/test_paogi && temp/test_paogi
+          $CC -I firmware/app firmware/tools/test_nmea_out.c firmware/app/nmea_out.c firmware/app/paogi.c -lm -o temp/test_nmea_out && temp/test_nmea_out
+          $CC -I firmware/app/web firmware/tools/test_jsonw.c firmware/app/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw
           $CC -I firmware/app -I firmware/drivers/flow_io -I common firmware/app/flow_nav.c firmware/tools/test_flow_nav.c -lm -o temp/test_flow_nav && temp/test_flow_nav
           $CC -I common firmware/tools/test_flow_link.c -o temp/test_flow_link && temp/test_flow_link
+          $CC -I firmware/app -I common firmware/tools/test_front_link.c firmware/app/front_link.c firmware/app/clock_sync.c -lm -o temp/test_front_link && temp/test_front_link
           $CC -I firmware/app firmware/tools/test_geoid.c firmware/app/geoid.c firmware/app/geoid_grid.c -lm -o temp/test_geoid && temp/test_geoid geoid/SWEN17_RH2000.txt
 
       - name: Flow link test (Python side)

@@ -2,9 +2,9 @@
 #include "paogi.h"
 
 #include <math.h>
-#include <stdarg.h>
-#include <stdio.h>
 #include <string.h>
+
+#include "nmea_fmt.h"
 
 static bool s_enabled = true;
 
@@ -13,6 +13,26 @@ bool paogi_enabled(void) { return s_enabled; }
 
 #define DEG    57.29577951308232
 #define DAY_MS 86400000LL
+/* 1980-01-06 in days since 1970-01-01. */
+#define GPS_EPOCH_DAYS 3657
+
+/* Civil date from days since 1970-01-01 (H. Hinnant's days_from_civil, inverted). */
+static void civil_date(int64_t z, paogi_fix_t *f)
+{
+    z += 719468;
+    int64_t era = (z >= 0 ? z : z - 146096) / 146097;
+    int64_t doe = z - era * 146097;
+    int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    int64_t mp = (5 * doy + 2) / 153;
+    int64_t d = doy - (153 * mp + 2) / 5 + 1;
+    int64_t m = mp < 10 ? mp + 3 : mp - 9;
+    int64_t y = yoe + era * 400 + (m <= 2);
+    f->date_valid = true;
+    f->year = (uint16_t)y;
+    f->month = (uint8_t)m;
+    f->day = (uint8_t)d;
+}
 
 void paogi_fill(const paogi_in_t *in, paogi_fix_t *f)
 {
@@ -30,6 +50,11 @@ void paogi_fill(const paogi_in_t *in, paogi_fix_t *f)
         f->time_valid = true;
         f->utc_ms = (uint32_t)(((ms % DAY_MS) + DAY_MS) % DAY_MS);
         f->sats = in->sats;
+        if (in->week > 0) {
+            /* Days since 1980-01-06 (GPS time zero), floored. */
+            int64_t days = (int64_t)in->week * 7 + (ms >= 0 ? ms / DAY_MS : -((-ms + DAY_MS - 1) / DAY_MS));
+            civil_date(days + GPS_EPOCH_DAYS, f);
+        }
     }
     if (in->hdop_valid) f->hdop = in->hdop;
     if (in->gnss_fresh && in->diff_age_s > 0.0f) f->age_s = in->diff_age_s;
@@ -41,15 +66,31 @@ void paogi_fill(const paogi_in_t *in, paogi_fix_t *f)
         f->lat_deg = in->lat_deg;
         f->lon_deg = in->lon_deg;
         f->alt_msl_m = in->h_ell_m - (in->have_undulation ? (double)in->undulation_m : 0.0);
+        f->geoid_sep_valid = in->have_undulation;
+        f->geoid_sep_m = in->undulation_m;
+        if (in->have_sd) {
+            f->sd_valid = true;
+            f->sd_lat_m = in->sd_n_m;
+            f->sd_lon_m = in->sd_e_m;
+            f->sd_alt_m = in->sd_d_m;
+        }
         f->quality = (!in->pos_from_ins || in->gnss_fresh) ? in->rx_quality : 6;
     }
 
     if (in->pos_from_ins && in->ins_vel_valid) {
         f->speed_valid = true;
         f->speed_mps = hypotf(in->vel_n_mps, in->vel_e_mps);
+        if (f->speed_mps >= PAOGI_COURSE_MIN_MPS) {
+            f->course_valid = true;
+            f->course_deg = (float)(atan2(in->vel_e_mps, in->vel_n_mps) * DEG);
+        }
     } else if (!in->pos_from_ins && in->rx_speed_valid) {
         f->speed_valid = true;
         f->speed_mps = in->rx_speed_mps;
+        if (f->speed_mps >= PAOGI_COURSE_MIN_MPS) {
+            f->course_valid = true;
+            f->course_deg = in->rx_track_deg;
+        }
     }
 
     /* Roll and pitch from the filter's best attitude source; the heading
@@ -83,116 +124,47 @@ void paogi_fill(const paogi_in_t *in, paogi_fix_t *f)
     }
 }
 
-typedef struct {
-    char  *b;
-    size_t cap, n;
-    bool   ok;
-} out_t;
-
-static void put(out_t *o, const char *fmt, ...)
-{
-    if (!o->ok) return;
-    va_list ap;
-    va_start(ap, fmt);
-    int r = vsnprintf(o->b + o->n, o->cap - o->n, fmt, ap);
-    va_end(ap);
-    if (r < 0 || (size_t)r >= o->cap - o->n) {
-        o->ok = false;
-        return;
-    }
-    o->n += (size_t)r;
-}
-
-static const int64_t k_pow10[] = { 1, 10, 100, 1000, 10000, 100000, 1000000, 10000000 };
-
-/* ",value" with dec decimals, rounded half away from zero. */
-static void put_fixed(out_t *o, double v, int dec)
-{
-    int64_t u = llround(v * (double)k_pow10[dec]);
-    const char *sign = u < 0 ? "-" : "";
-    if (u < 0) u = -u;
-    if (dec == 0) {
-        put(o, ",%s%lld", sign, (long long)u);
-    } else {
-        put(o, ",%s%lld.%0*lld", sign, (long long)(u / k_pow10[dec]), dec, (long long)(u % k_pow10[dec]));
-    }
-}
-
-/* ",DDMM.MMMMMMM,H" with deg_w digits of degrees. */
-static void put_coord(out_t *o, double deg, int deg_w, char pos, char neg)
-{
-    const int64_t per_min = k_pow10[7];
-    int64_t u = llround(fabs(deg) * 60.0 * (double)per_min); /* rounded first */
-    int64_t d = u / (60 * per_min);
-    int64_t rem = u % (60 * per_min);
-    put(o, ",%0*lld%02lld.%07lld,%c", deg_w, (long long)d, (long long)(rem / per_min),
-        (long long)(rem % per_min), deg < 0.0 ? neg : pos);
-}
-
 size_t paogi_format(const paogi_fix_t *f, char *buf, size_t cap)
 {
-    out_t o = { buf, cap, 0, cap > 0 };
-    put(&o, "$PAOGI");
+    nmea_out_t o = { buf, cap, 0, cap > 0 };
+    nmea_put(&o, "$PAOGI");
 
     /* 1 time hhmmss.ss */
-    if (f->time_valid) {
-        uint32_t cs = ((f->utc_ms + 5u) / 10u) % 8640000u;
-        put(&o, ",%02lu%02lu%02lu.%02lu", (unsigned long)(cs / 360000u), (unsigned long)(cs / 6000u % 60u),
-            (unsigned long)(cs / 100u % 60u), (unsigned long)(cs % 100u));
-    } else {
-        put(&o, ",");
-    }
+    nmea_put_time(&o, f->time_valid, f->utc_ms);
 
     /* 2-5 lat, N/S, lon, E/W */
     if (f->pos_valid) {
-        put_coord(&o, f->lat_deg, 2, 'N', 'S');
-        put_coord(&o, f->lon_deg, 3, 'E', 'W');
+        nmea_put_coord(&o, f->lat_deg, 2, 'N', 'S');
+        nmea_put_coord(&o, f->lon_deg, 3, 'E', 'W');
     } else {
-        put(&o, ",,,,");
+        nmea_put(&o, ",,,,");
     }
 
     /* 6 fix, 7 sats, 8 hdop */
-    put(&o, ",%d", f->quality);
-    if (f->sats >= 0) put(&o, ",%d", f->sats); else put(&o, ",");
-    if (f->hdop >= 0.0f) put_fixed(&o, f->hdop, 1); else put(&o, ",");
+    nmea_put(&o, ",%d", f->quality);
+    if (f->sats >= 0) nmea_put(&o, ",%d", f->sats); else nmea_put(&o, ",");
+    if (f->hdop >= 0.0f) nmea_put_fixed(&o, f->hdop, 1); else nmea_put(&o, ",");
 
     /* 9 alt, 10 age */
-    if (f->pos_valid) put_fixed(&o, f->alt_msl_m, 3); else put(&o, ",");
-    if (f->age_s >= 0.0f) put_fixed(&o, f->age_s, 1); else put(&o, ",");
+    if (f->pos_valid) nmea_put_fixed(&o, f->alt_msl_m, 3); else nmea_put(&o, ",");
+    if (f->age_s >= 0.0f) nmea_put_fixed(&o, f->age_s, 1); else nmea_put(&o, ",");
 
     /* 11 speed, knots */
-    if (f->speed_valid) put_fixed(&o, f->speed_mps / 0.514444, 3); else put(&o, ",");
+    if (f->speed_valid) nmea_put_fixed(&o, f->speed_mps / 0.514444, 3); else nmea_put(&o, ",");
 
     /* 12 heading 0..359.99, rounded before the wrap */
-    if (f->heading_valid) {
-        int64_t h = llround((double)f->heading_deg * 100.0) % 36000;
-        if (h < 0) h += 36000;
-        put(&o, ",%lld.%02lld", (long long)(h / 100), (long long)(h % 100));
-    } else {
-        put(&o, ",");
-    }
+    if (f->heading_valid) nmea_put_angle(&o, f->heading_deg); else nmea_put(&o, ",");
 
     /* 13 roll, 14 pitch */
     if (f->att_valid) {
-        put_fixed(&o, f->roll_deg, 2);
-        put_fixed(&o, f->pitch_deg, 2);
+        nmea_put_fixed(&o, f->roll_deg, 2);
+        nmea_put_fixed(&o, f->pitch_deg, 2);
     } else {
-        put(&o, ",,");
+        nmea_put(&o, ",,");
     }
 
     /* 15 yaw rate */
-    put_fixed(&o, f->yaw_rate_dps, 2);
+    nmea_put_fixed(&o, f->yaw_rate_dps, 2);
 
-    if (!o.ok) {
-        if (cap > 0) buf[0] = '\0';
-        return 0;
-    }
-    uint8_t ck = 0;
-    for (size_t i = 1; i < o.n; i++) ck ^= (uint8_t)buf[i];
-    put(&o, "*%02X\r\n", ck);
-    if (!o.ok) {
-        buf[0] = '\0';
-        return 0;
-    }
-    return o.n;
+    return nmea_finish(&o);
 }

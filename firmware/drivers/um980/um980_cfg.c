@@ -79,6 +79,11 @@ static const char *const k_heading_modes[] = {
 #define LOG_BIT_BESTNAV         (1u << 0)
 #define LOG_BIT_STADOP          (1u << 1)
 #define LOG_BIT_UNIHEADING      (1u << 2)
+/* NMEA for SW Maps' skyplot, passed through (um980.h). Optional in the
+ * check, so a receiver provisioned before they were added is not reset for
+ * them: enter_run() sets them in RAM when UNILOGLIST lacks them. */
+#define LOG_BIT_GPGSA           (1u << 3)
+#define LOG_BIT_GPGSV           (1u << 4)
 
 /* Provisioning script. */
 typedef enum {
@@ -132,6 +137,8 @@ static const script_step_t k_script[] = {
     { OP_CMD,      "BESTNAVB COM1 0.05",                               5000, false },
     { OP_CMD,      "STADOPB COM1 1",                                   5000, false },
     { OP_CMD,      "UNIHEADINGB COM1 0.05",                            5000, true  },
+    { OP_CMD,      "GPGSA COM1 1",                                     5000, false },
+    { OP_CMD,      "GPGSV COM1 1",                                     5000, false },
     { OP_CMD,      "SAVECONFIG",                                      10000, false },
     /* 6. Prove that it was saved: restart, then detect and check again. */
     { OP_CMD_OPT,  "RESET",                                            1000, false },
@@ -292,6 +299,10 @@ static void on_loglist_line(um980_t *g, const char *line)
     } else if (g->dual && strcmp(tok[0], "UNIHEADINGB") == 0 && strcmp(tok[1], "COM1") == 0 &&
                period > 0.049f && period < 0.051f) {
         g->log_seen |= LOG_BIT_UNIHEADING;
+    } else if (strcmp(tok[0], "GPGSA") == 0 && strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
+        g->log_seen |= LOG_BIT_GPGSA;
+    } else if (strcmp(tok[0], "GPGSV") == 0 && strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
+        g->log_seen |= LOG_BIT_GPGSV;
     } else {
         g->log_bad = true;
         LOG(g, "unexpected log: \"%s\"", line);
@@ -364,6 +375,11 @@ static void enter_run(um980_t *g, uint64_t now)
         }
         if (!g->mmpl_listed) {
             um980_send_line(g, "CONFIG RTK MMPL 1");
+        }
+        if (!g->nmea_listed) {
+            /* Provisioned before they joined the target (RAM only). */
+            um980_send_line(g, "GPGSA COM1 1");
+            um980_send_line(g, "GPGSV COM1 1");
         }
     }
 }
@@ -468,6 +484,7 @@ static void reset_check(um980_t *g)
     g->cfg_bad = false;
     g->psrvel_listed = false;
     g->mmpl_listed = false;
+    g->nmea_listed = false;
     g->mode_ok = false;
     g->log_count = -1;
     g->log_lines = 0;
@@ -479,7 +496,11 @@ static bool check_passed(um980_t *g)
 {
     uint32_t need = cfg_required(g);
     uint32_t want_logs = LOG_BIT_BESTNAV | LOG_BIT_STADOP | (g->dual ? LOG_BIT_UNIHEADING : 0u);
-    int n_logs = g->dual ? 3 : 2;
+    /* GPGSA / GPGSV may be there or not (LOG_BIT_GPGSA). */
+    uint32_t optional = g->log_seen & (LOG_BIT_GPGSA | LOG_BIT_GPGSV);
+    int n_logs = (g->dual ? 3 : 2) + ((optional & LOG_BIT_GPGSA) ? 1 : 0) + ((optional & LOG_BIT_GPGSV) ? 1 : 0);
+    g->nmea_listed = optional == (LOG_BIT_GPGSA | LOG_BIT_GPGSV);
+    want_logs |= optional;
     bool cfg_ok = (g->cfg_seen & need) == need && !g->cfg_bad;
     bool logs_ok = g->log_count == n_logs && g->log_lines == n_logs && !g->log_bad &&
                    g->log_seen == want_logs;

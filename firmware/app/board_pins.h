@@ -29,8 +29,14 @@
  *   GP19  SPI0 TX   -> W5500 MOSI
  *   GP20  GPIO out  -> W5500 RSTn
  *   GP21  GPIO in   <- W5500 INTn   (not used yet, polled)
- *   GP22            reserved: web-mode switch (plans/web-config-server.md)
- *   GP23/24/25/29   used by the CYW43439 on the Pico 2 W
+ *   GP22            reserved: web-mode switch (plans/web-config-server.md),
+ *                   Pico 2 W only
+ *   GP23/24/25/29   Pico 2 W: used by the CYW43439. Plain Pico 2: the board's
+ *                   own SMPS power-save, VBUS sense, LED and VSYS/3 (ADC3);
+ *                   not used by the firmware either way
+ *
+ * Both boards (cmake -DPICO_BOARD=pico2_w|pico2,
+ * plans/pico-variants-and-options.md) use the same pins.
  *
  * The UM980 module runs from 5 V. Check its UART and PPS logic level against
  * the Pico's 3.3 V GPIO before connecting it.

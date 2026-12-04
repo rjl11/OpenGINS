@@ -1,0 +1,9 @@
+// GATT database for the Bluetooth LE link to SW Maps (bt_nus.c).
+PRIMARY_SERVICE, GAP_SERVICE
+CHARACTERISTIC, GAP_DEVICE_NAME, READ | DYNAMIC,
+
+PRIMARY_SERVICE, GATT_SERVICE
+CHARACTERISTIC, GATT_DATABASE_HASH, READ,
+
+// Nordic UART Service: RX (write) carries RTCM in, TX (notify) NMEA out.
+#import <nordic_spp_service.gatt>

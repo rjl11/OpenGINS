@@ -38,7 +38,7 @@ Commands from the Pico still go through.
     pkill -USR1 -f um980_bridge.py      # mute, and again to unmute
 
 RTCM corrections: the bridge also reads the RTK base's raw RTCM3 stream
-(--rtcm, default rtkbase 198.51.100.47:5016 over Tailscale) and sends each
+(--rtcm, default the RTK base rock, 198.51.100.98:5016 over Tailscale) and sends each
 CRC-checked frame whole to the receiver through the relay, between the
 Pico's command lines, so the receiver can reach an RTK fix. A lost base
 connection is retried every 5 s; --rtcm off turns it off. The mute above
@@ -377,8 +377,8 @@ def main():
     ap.add_argument("--host", default="192.0.2.50")
     ap.add_argument("--port", type=int, default=5017)
     ap.add_argument("--probe", default=None, help="probe UART (default: Debug Probe by-id)")
-    ap.add_argument("--rtcm", default="198.51.100.47:5016",
-                    help="RTK base raw RTCM3 stream HOST:PORT, or 'off' (default rtkbase)")
+    ap.add_argument("--rtcm", default="198.51.100.98:5016",
+                    help="RTK base raw RTCM3 stream HOST:PORT, or 'off' (default the base on rock)")
     args = ap.parse_args()
 
     path = args.probe or (sorted(glob.glob("/dev/serial/by-id/usb-Raspberry_Pi_Debug_Probe*")) or [None])[0]

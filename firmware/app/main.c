@@ -10,8 +10,9 @@
  * /config.json and POST /config (plans/web-config-server.md, Phases 2-4).
  * Settings come from flash or the build defaults (settings.h).
  *
- * No Bluetooth in this build. Pins are in board_pins.h, other settings in
- * app_config.h.
+ * Bluetooth LE (bt/bt_nus.h) on a Pico 2 W on the survey pole: NMEA to SW Maps,
+ * RTCM back (plans/rtcm-over-bluetooth.md). Pins are in board_pins.h, other
+ * settings in app_config.h.
  */
 #include <math.h>
 #include <stdio.h>
@@ -25,15 +26,20 @@
 #include "bmp581.h"
 #include "die_temp.h"
 #include "eth.h"
+#if APP_ETH_LWIP
+#include "eth_netif.h"
+#endif
 #include "rtcm_src.h"
 #include "field_io.h"
 #include "front_imu.h"
+#include "front_link.h"
 #include "fw_version.h"
 #include "geoid.h"
 #include "ground_point.h"
 #include "imu_calib.h"
 #include "nav_core1.h"
 #include "nav_suite.h"
+#include "nmea_out.h"
 #include "paogi.h"
 #include "pole_mount.h"
 #include "reset_reason.h"
@@ -42,11 +48,21 @@
 #include "uart_dma.h"
 #include "um980.h"
 #include "usb_log.h"
+#if APP_BT_BUILT
+#include "bt/bt_nus.h"
+#include "radio.h"
+#endif
 #if APP_WEB_BUILT
 #include "hardware/watchdog.h"
 #include "web/config_web.h"
 #include "web/jsonw.h"
 #include "web/web.h"
+#if APP_WEB_BUILT && APP_BOARD_HAS_WIFI
+#include "web/front_wifi.h"
+#define APP_FRONT_WIFI 1 /* the front unit on Wi-Fi too */
+#else
+#define APP_FRONT_WIFI 0
+#endif
 #endif
 
 #define IMU_RX_BITS         13 /* 8 KB, about 200 ms at 39 kB/s */
@@ -234,6 +250,7 @@ static const char *mag_north_name(const nav_output_t *o)
     return "true";
 }
 
+#if APP_WEB_BUILT
 /* Why the pole's magnetometer trust gate withholds the magnetometer, in
  * words for the web pages. Empty when trusted. Core 0 only (snprintf). */
 static void mag_reason(const pole_aid_status_t *p, char *out, size_t n)
@@ -266,6 +283,7 @@ static void mag_reason(const pole_aid_status_t *p, char *out, size_t n)
     if (k == 0) snprintf(out, n, "collecting samples");
 #undef WHY
 }
+#endif
 
 static float mag_field_ut(void)
 {
@@ -288,6 +306,30 @@ static uint32_t s_hdg_used, s_hdg_gated;
  * save from the web page. s_boot_settings keeps what this boot started with,
  * for the fields that only apply after a reboot. */
 static settings_t s_settings, s_boot_settings;
+
+/* The settings as the field inputs (field_io) and the front unit (eth's
+ * FLOW_MSG_UNIT_CFG) get them. On the survey pole, the platform in effect
+ * since boot, optical flow and wheel pulses are always off, whatever is
+ * saved; the cab roll centre is tractor-only in best_position(). */
+static const settings_t *io_settings(const settings_t *s)
+{
+    static settings_t t;
+    if (settings_platform(&s_boot_settings) != APP_PLATFORM_POLE) {
+        return s;
+    }
+    t = *s;
+    t.sensor_flow = 0;
+    t.sensor_wheel = 0;
+    return &t;
+}
+
+/* The front unit's settings (FLOW_MSG_UNIT_CFG), sent from the next second on. */
+static void front_cfg_apply(const settings_t *s)
+{
+    flow_msg_unit_cfg_t c;
+    settings_unit_cfg(s, 0, &c);
+    front_link_set_unit_cfg(&c);
+}
 static bool s_settings_from_flash;
 
 #if APP_WEB_BUILT
@@ -815,8 +857,8 @@ static void best_position(const nav_output_t *o, uint64_t now, best_pos_t *b)
 #define PAOGI_FALLBACK_US  150000u  /* no publish for this long: the timer sends */
 #define PAOGI_DR_AFTER_US  1000000u /* INS with no fresh GNSS epoch: quality 6 */
 
-/* RTCM to the receiver's COM1, one source at a time (rtcm_src.h). Bluetooth
- * will call rtcm_offer() with RTCM_SRC_BT the same way. */
+/* RTCM to the receiver's COM1, one source at a time (rtcm_src.h), from
+ * Ethernet (eth.h) and Bluetooth (bt/bt_nus.h). */
 static rtcm_src_t s_rtcm_src;
 
 static eth_rtcm_result_t rtcm_offer(unsigned src, const uint8_t *frame, size_t len)
@@ -831,6 +873,68 @@ static eth_rtcm_result_t rtcm_from_eth(const uint8_t *frame, size_t len)
 {
     return rtcm_offer(RTCM_SRC_ETH, frame, len);
 }
+
+static eth_rtcm_result_t rtcm_from_usb(const uint8_t *frame, size_t len)
+{
+    return rtcm_offer(RTCM_SRC_USB, frame, len);
+}
+
+/* Bluetooth runs this boot: a Pico 2 W on the survey pole (the platform in
+ * effect since boot) whose radio started. */
+static bool s_bt_on;
+
+/* NMEA for SW Maps on the USB port (settings_t.nmea_usb): the survey pole
+ * in effect since boot and the setting on. The USB command "nmea on|off"
+ * overrides it until the next save or reboot (usb_log.h). */
+static void usb_nmea_apply(const settings_t *s)
+{
+    usb_log_set_nmea(settings_platform(&s_boot_settings) == APP_PLATFORM_POLE && s->nmea_usb != 0);
+}
+
+/* Where SW Maps' NMEA goes this pass: Bluetooth with a subscribed phone,
+ * USB in NMEA mode (not while the log is on). */
+static bool nmea_to_bt(void)
+{
+#if APP_BT_BUILT
+    return s_bt_on && bt_subscribed();
+#else
+    return false;
+#endif
+}
+static bool nmea_to_usb(void)
+{
+    return usb_log_nmea_on() && !usb_log_on();
+}
+
+static void nmea_send(const char *line, size_t n, bool bt, bool usb)
+{
+#if APP_BT_BUILT
+    if (bt) bt_send(line, n);
+#else
+    (void)bt;
+#endif
+    if (usb) usb_log_nmea(line, n);
+}
+
+/* The receiver's own GSA / GSV (1 Hz, um980.h), for SW Maps' skyplot. */
+static void gnss_nmea_line(const char *line, size_t len)
+{
+    bool bt = nmea_to_bt(), usb = nmea_to_usb();
+    if (!bt && !usb) return;
+    char b[UM980_LINE_MAX + 2];
+    if (len > UM980_LINE_MAX) return;
+    memcpy(b, line, len);
+    b[len] = '\r';
+    b[len + 1] = '\n';
+    nmea_send(b, len + 2, bt, usb);
+}
+
+#if APP_BT_BUILT
+static eth_rtcm_result_t rtcm_from_bt(const uint8_t *frame, size_t len)
+{
+    return rtcm_offer(RTCM_SRC_BT, frame, len);
+}
+#endif
 
 static bool     s_paogi_on;     /* on USB: tractor platform in effect since boot */
 static double   s_paogi_gyr[3]; /* corrected gyro summed since the last sentence */
@@ -861,7 +965,10 @@ static int gga_quality(uint32_t pos_type)
     }
 }
 
-static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth)
+/* One 10 Hz output: $PAOGI to USB and Ethernet; $GNGGA, $GNRMC and
+ * $GNGST for SW Maps to Bluetooth and to USB in NMEA mode (nusb); all from
+ * the same fields (paogi_fill()). */
+static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth, bool bt, bool nusb)
 {
     best_pos_t bp;
     best_position(o, now, &bp);
@@ -878,9 +985,29 @@ static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth)
     in.h_ell_m = bp.ground ? bp.h_ell_m : bp.ant_h_ell_m;
     in.have_undulation = s_have_undulation;
     in.undulation_m = s_undulation_m;
+    /* 1-sigma for GST: the filter's, with the tilt's share at the pole tip
+     * (the antenna height times the pole axis' 1-sigma), or the receiver's. */
+    if (ins && o->pos_sd_valid) {
+        float n = o->pos_sd_ned[0], e = o->pos_sd_ned[1];
+        if (bp.ground && bp.tilted && bp.axis_sd_deg > 0.0f) {
+            float t = bp.ant_height_m * bp.axis_sd_deg * 0.017453293f;
+            n = sqrtf(n * n + t * t);
+            e = sqrtf(e * e + t * t);
+        }
+        in.have_sd = true;
+        in.sd_n_m = n;
+        in.sd_e_m = e;
+        in.sd_d_m = o->pos_sd_ned[2];
+    } else if (!ins && bp.source[0] == 'g') {
+        in.have_sd = true;
+        in.sd_n_m = s_last_nav.sd_lat_m;
+        in.sd_e_m = s_last_nav.sd_lon_m;
+        in.sd_d_m = s_last_nav.sd_hgt_m;
+    }
 
     in.have_nav = s_have_nav;
     if (s_have_nav) {
+        in.week = s_last_nav.week;
         in.tow_ms = s_last_nav.tow_ms;
         in.leap_s = s_last_nav.leap_s;
         in.ins_dt_ms = ((int64_t)o->t_us - (int64_t)s_last_nav.t_valid_us) / 1000;
@@ -898,6 +1025,7 @@ static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth)
     in.vel_e_mps = o->vel_ned[1];
     in.rx_speed_valid = s_have_nav && s_last_nav.vel_usable && age_us(now, s_last_nav.t_valid_us) < POS_GNSS_FRESH_US;
     in.rx_speed_mps = (float)s_last_nav.hor_speed_mps;
+    in.rx_track_deg = (float)s_last_nav.track_deg;
 
     bool out_live = o->t_us != 0 && age_us(now, o->t_us) < POS_OUT_FRESH_US && o->imu_age_ms >= 0 &&
                     o->imu_age_ms < POS_IMU_FRESH_MS;
@@ -921,11 +1049,23 @@ static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth)
 
     paogi_fix_t f;
     paogi_fill(&in, &f);
-    char line[PAOGI_MAX];
-    int n = paogi_format(&f, line, sizeof line);
-    if (n <= 0) return;
-    if (usb) printf("%s", line);
-    if (eth) eth_send_paogi(line, (size_t)n);
+    if (usb || eth) {
+        char line[PAOGI_MAX];
+        size_t n = paogi_format(&f, line, sizeof line);
+        if (n > 0) {
+            if (usb) printf("%s", line);
+            if (eth) eth_send_paogi(line, n);
+        }
+    }
+    if (bt || nusb) {
+        char line[NMEA_OUT_MAX];
+        size_t n = nmea_out_gga(&f, line, sizeof line);
+        if (n > 0) nmea_send(line, n, bt, nusb);
+        n = nmea_out_rmc(&f, line, sizeof line);
+        if (n > 0) nmea_send(line, n, bt, nusb);
+        n = nmea_out_gst(&f, line, sizeof line);
+        if (n > 0) nmea_send(line, n, bt, nusb);
+    }
 }
 
 /* Called every pass: decides whether a sentence is due. */
@@ -958,7 +1098,9 @@ static bool paogi_poll(uint64_t now)
     /* USB: held by 'paogi off' and the log mode. Ethernet: neither. */
     bool usb = s_paogi_on && !usb_log_on() && paogi_enabled();
     bool eth = eth_up();
-    if (!usb && !eth) {
+    bool bt = nmea_to_bt();
+    bool nusb = nmea_to_usb();
+    if (!usb && !eth && !bt && !nusb) {
         /* Held: drop the gyro sums, or the first sentence after the hold
          * would carry the mean yaw rate of the whole hold. */
         s_paogi_gyr[0] = s_paogi_gyr[1] = s_paogi_gyr[2] = 0.0;
@@ -967,7 +1109,7 @@ static bool paogi_poll(uint64_t now)
     }
     nav_output_t o;
     nav_get_output(&o);
-    paogi_send(&o, now, usb, eth);
+    paogi_send(&o, now, usb, eth, bt, nusb);
     return true;
 }
 
@@ -1019,22 +1161,83 @@ static void print_eth(uint64_t now)
                (long)e.rtcm_age_ms, e.rtcm_src_ip[0], e.rtcm_src_ip[1], e.rtcm_src_ip[2], e.rtcm_src_ip[3]);
     }
     printf("\n");
-    if (e.front_datagrams) {
-        printf("      front unit %u.%u.%u.%u  %lu datagrams (%lu bad, %lu from another sender), %ld ms ago\n",
-               e.front_src_ip[0], e.front_src_ip[1], e.front_src_ip[2], e.front_src_ip[3],
-               (unsigned long)e.front_datagrams, (unsigned long)e.front_rejected, (unsigned long)e.front_other,
-               (long)e.front_age_ms);
-        printf("      clock sync %s", e.sync_valid ? "valid" : "not valid");
-        if (e.sync_used) {
-            printf("  offset %.0f us  drift %+.1f ppm  rtt min %lu us  rms %.0f us (%lu used)", e.sync_offset_us,
-                   (double)e.sync_drift_ppm, (unsigned long)e.sync_rtt_min_us, (double)e.sync_resid_us,
-                   (unsigned long)e.sync_used);
-        }
-        printf("  req %lu  replies %lu  lost %lu  restarts %lu", (unsigned long)e.sync_requests,
-               (unsigned long)e.sync_replies, (unsigned long)e.sync_timeouts, (unsigned long)e.sync_resets);
-        if (e.sync_send_errors) printf("  send errors %lu", (unsigned long)e.sync_send_errors);
-        printf("  settings sent %lu\n", (unsigned long)e.unit_cfg_sent);
+#if APP_ETH_LWIP
+    {
+        eth_netif_stats_t ns;
+        eth_netif_get_stats(&ns);
+        printf("      lwIP on MACRAW: rx %lu frames (dropped %lu)  tx %lu (errors %lu)  queue full %lu\n",
+               (unsigned long)ns.rx_frames, (unsigned long)ns.rx_dropped, (unsigned long)ns.tx_frames,
+               (unsigned long)ns.tx_errors, (unsigned long)e.rx_queue_full);
     }
+#endif
+}
+
+/* The BT line: nothing while Bluetooth is off. */
+static void print_bt(uint64_t now)
+{
+#if APP_BT_BUILT
+    if (!s_bt_on) return;
+    bt_status_t b;
+    bt_get_status(&b, now);
+    printf("BT    %-15s %s", b.subscribed ? "NMEA on" : b.connected ? "connected" : "advertising", b.name);
+    if (b.connected) printf("  MTU %u", (unsigned)b.mtu);
+    printf("  nmea %lu (dropped %lu)  rtcm %lu frames", (unsigned long)b.tx_lines, (unsigned long)b.tx_dropped,
+           (unsigned long)b.rtcm_frames);
+    if (b.rtcm_frames || b.rtcm_crc_errors || b.rx_overflow) {
+        printf(" (crc %lu, other source %lu, refused %lu, overflow %lu B, last %u, %ld ms ago)",
+               (unsigned long)b.rtcm_crc_errors, (unsigned long)b.rtcm_dropped, (unsigned long)b.rtcm_refused,
+               (unsigned long)b.rx_overflow, b.rtcm_last_type, (long)b.rtcm_age_ms);
+    }
+    printf("\n");
+#else
+    (void)now;
+#endif
+}
+
+/* The USB line: NMEA mode and RTCM read from the port, once there is any.
+ * (In NMEA mode this text itself doesn't go out on USB; /status.json has it.) */
+static void print_usb(uint64_t now)
+{
+    usb_log_status_t u;
+    usb_log_status(&u, now);
+    if (!u.nmea_on && u.rtcm_frames == 0 && u.rtcm_crc_errors == 0) return;
+    printf("USB   NMEA %-10s lines %lu (dropped %lu)  rtcm %lu frames", u.nmea_on ? "on" : "off",
+           (unsigned long)u.nmea_lines, (unsigned long)u.nmea_dropped, (unsigned long)u.rtcm_frames);
+    if (u.rtcm_frames || u.rtcm_crc_errors) {
+        printf(" (crc %lu, other source %lu, refused %lu, last %u, %ld ms ago)", (unsigned long)u.rtcm_crc_errors,
+               (unsigned long)u.rtcm_dropped, (unsigned long)u.rtcm_refused, u.rtcm_last_type, (long)u.rtcm_age_ms);
+    }
+    printf("\n");
+}
+
+/* The FRONT line: the front camera unit on Ethernet or Wi-Fi, or the beacon
+ * while there is none. */
+static void print_front(uint64_t now)
+{
+    front_link_status_t f;
+    front_link_get_status(&f, now);
+    if (f.via == FRONT_VIA_NONE) {
+        if (f.beacons) {
+            printf("FRONT none yet, %lu beacons sent", (unsigned long)f.beacons);
+            if (f.rejected) printf(" (%lu bad datagrams)", (unsigned long)f.rejected);
+            printf("\n");
+        }
+        return;
+    }
+    printf("FRONT %u.%u.%u.%u:%u on %s  %lu datagrams (%lu bad, %lu from another sender), %ld ms ago",
+           f.ip[0], f.ip[1], f.ip[2], f.ip[3], f.port, front_via_name(f.via), (unsigned long)f.datagrams,
+           (unsigned long)f.rejected, (unsigned long)f.other, (long)f.age_ms);
+    if (f.adoptions > 1) printf("  (unit %lu since boot)", (unsigned long)f.adoptions);
+    printf("\n      clock sync %s", f.sync_valid ? "valid" : "not valid");
+    if (f.sync_used) {
+        printf("  offset %.0f us  drift %+.1f ppm  rtt min %lu us  rms %.0f us (%lu used)", f.sync_offset_us,
+               (double)f.sync_drift_ppm, (unsigned long)f.sync_rtt_min_us, (double)f.sync_resid_us,
+               (unsigned long)f.sync_used);
+    }
+    printf("  req %lu  replies %lu  lost %lu  restarts %lu", (unsigned long)f.sync_requests,
+           (unsigned long)f.sync_replies, (unsigned long)f.sync_timeouts, (unsigned long)f.sync_resets);
+    if (f.sync_send_errors) printf("  send errors %lu", (unsigned long)f.sync_send_errors);
+    printf("  settings sent %lu\n", (unsigned long)f.unit_cfg_sent);
 }
 
 /* The RTCM line: which source feeds the receiver. Nothing until a frame came. */
@@ -1064,7 +1267,16 @@ static void print_status(uint64_t now, uint32_t baro_hz)
 
     printf("\n--- t=%.1f s ---\n", (double)now * 1e-6);
 
-#if APP_WEB_BUILT
+#if APP_WEB_BUILT && !APP_BOARD_HAS_WIFI
+    {
+        /* Plain Pico 2: the pages are on the W5500 (the ETH line below). */
+        web_info_t wi;
+        web_get_info(&wi);
+        printf("WEB   on Ethernet: http://%u.%u.%u.%u/ (http://%s.local/)  busy %lu\n", s_settings.eth_ip[0],
+               s_settings.eth_ip[1], s_settings.eth_ip[2], s_settings.eth_ip[3], APP_WEB_HOSTNAME,
+               (unsigned long)wi.http_busy);
+    }
+#elif APP_WEB_BUILT
     web_info_t wi;
     web_get_info(&wi);
     const uint8_t *ip = (const uint8_t *)&wi.ip;
@@ -1084,6 +1296,9 @@ static void print_status(uint64_t now, uint32_t baro_hz)
     }
 #endif
     print_eth(now);
+    print_bt(now);
+    print_usb(now);
+    print_front(now);
     print_rtcm(now);
 
     printf("IMU   %-15s %4lu Hz  crc %lu  gaps %lu  ", tm210_state_name(tm210_state(&s_imu)),
@@ -1367,6 +1582,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_obj(&w, NULL);
     jw_str(&w, "fw", app_fw_version);
     jw_str(&w, "fw_date", app_fw_date);
+    jw_str(&w, "board", APP_BOARD_NAME);
     jw_str(&w, "reset", reset_reason());
     jw_int(&w, "uptime_s", (long long)(now / 1000000u));
     /* In effect since boot (the phone view orders its cards by it). */
@@ -1426,29 +1642,104 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
                 jw_null(&w, "rtcm_age_ms");
             }
             jw_int(&w, "front_datagrams", e.front_datagrams);
-            jw_int(&w, "front_rejected", e.front_rejected);
-            jw_int(&w, "front_other", e.front_other);
-            jw_int(&w, "unit_cfg_sent", e.unit_cfg_sent);
-            if (e.front_age_ms >= 0) {
-                jw_int(&w, "front_age_ms", e.front_age_ms);
-                snprintf(ip, sizeof ip, "%u.%u.%u.%u", e.front_src_ip[0], e.front_src_ip[1], e.front_src_ip[2],
-                         e.front_src_ip[3]);
-                jw_str(&w, "front_from", ip);
-                jw_bool(&w, "sync_valid", e.sync_valid);
-                if (e.sync_used) {
-                    jw_num(&w, "sync_offset_us", e.sync_offset_us, 0);
-                    jw_num(&w, "sync_drift_ppm", (double)e.sync_drift_ppm, 2);
-                    jw_int(&w, "sync_rtt_min_us", e.sync_rtt_min_us);
-                    jw_num(&w, "sync_rms_us", (double)e.sync_resid_us, 0);
-                }
-                jw_int(&w, "sync_requests", e.sync_requests);
-                jw_int(&w, "sync_replies", e.sync_replies);
-                jw_int(&w, "sync_lost", e.sync_timeouts);
-                jw_int(&w, "sync_send_errors", e.sync_send_errors);
-            }
             jw_int(&w, "aog_scans", e.aog_scans);
             jw_int(&w, "aog_hellos", e.aog_hellos);
         }
+        jw_end(&w, '}');
+    }
+
+    {
+        usb_log_status_t u;
+        usb_log_status(&u, now);
+        jw_obj(&w, "usb");
+        jw_bool(&w, "nmea_on", u.nmea_on);
+        jw_int(&w, "nmea_sent", u.nmea_lines);
+        jw_int(&w, "nmea_dropped", u.nmea_dropped);
+        jw_int(&w, "rtcm_frames", u.rtcm_frames);
+        jw_int(&w, "rtcm_crc_errors", u.rtcm_crc_errors);
+        jw_int(&w, "rtcm_forwarded", u.rtcm_forwarded);
+        jw_int(&w, "rtcm_dropped", u.rtcm_dropped);
+        jw_int(&w, "rtcm_refused", u.rtcm_refused);
+        if (u.rtcm_age_ms >= 0) {
+            jw_int(&w, "rtcm_age_ms", u.rtcm_age_ms);
+            jw_int(&w, "rtcm_last_type", u.rtcm_last_type);
+        } else {
+            jw_null(&w, "rtcm_age_ms");
+        }
+        jw_end(&w, '}');
+    }
+
+#if APP_BT_BUILT
+    {
+        bt_status_t b;
+        bt_get_status(&b, now);
+        jw_obj(&w, "bt");
+        jw_bool(&w, "on", s_bt_on);
+        if (s_bt_on) {
+            jw_str(&w, "name", b.name);
+            jw_bool(&w, "connected", b.connected);
+            jw_bool(&w, "subscribed", b.subscribed);
+            if (b.connected) jw_int(&w, "mtu", b.mtu);
+            jw_int(&w, "connections", b.connections);
+            jw_int(&w, "nmea_sent", b.tx_lines);
+            jw_int(&w, "nmea_dropped", b.tx_dropped);
+            jw_int(&w, "tx_bytes", b.tx_bytes);
+            jw_int(&w, "rx_bytes", b.rx_bytes);
+            jw_int(&w, "rx_overflow", b.rx_overflow);
+            jw_int(&w, "rx_long_writes", b.rx_long_writes);
+            jw_int(&w, "rtcm_frames", b.rtcm_frames);
+            jw_int(&w, "rtcm_crc_errors", b.rtcm_crc_errors);
+            jw_int(&w, "rtcm_forwarded", b.rtcm_forwarded);
+            jw_int(&w, "rtcm_dropped", b.rtcm_dropped);
+            jw_int(&w, "rtcm_refused", b.rtcm_refused);
+            if (b.rtcm_age_ms >= 0) {
+                jw_int(&w, "rtcm_age_ms", b.rtcm_age_ms);
+                jw_int(&w, "rtcm_last_type", b.rtcm_last_type);
+            } else {
+                jw_null(&w, "rtcm_age_ms");
+            }
+        }
+        jw_end(&w, '}');
+    }
+#endif
+
+    {
+        /* The front camera unit on Ethernet or Wi-Fi (front_link.h). */
+        front_link_status_t f;
+        front_link_get_status(&f, now);
+        jw_obj(&w, "front");
+        jw_str(&w, "via", front_via_name(f.via));
+        jw_int(&w, "beacons", f.beacons);
+        jw_int(&w, "datagrams", f.datagrams);
+        jw_int(&w, "rejected", f.rejected);
+        jw_int(&w, "other", f.other);
+        jw_int(&w, "adoptions", f.adoptions);
+        jw_int(&w, "unit_cfg_sent", f.unit_cfg_sent);
+        if (f.age_ms >= 0) {
+            jw_int(&w, "age_ms", f.age_ms);
+            snprintf(ip, sizeof ip, "%u.%u.%u.%u", f.ip[0], f.ip[1], f.ip[2], f.ip[3]);
+            jw_str(&w, "from", ip);
+            jw_bool(&w, "sync_valid", f.sync_valid);
+            if (f.sync_used) {
+                jw_num(&w, "sync_offset_us", f.sync_offset_us, 0);
+                jw_num(&w, "sync_drift_ppm", (double)f.sync_drift_ppm, 2);
+                jw_int(&w, "sync_rtt_min_us", f.sync_rtt_min_us);
+                jw_num(&w, "sync_rms_us", (double)f.sync_resid_us, 0);
+            }
+            jw_int(&w, "sync_requests", f.sync_requests);
+            jw_int(&w, "sync_replies", f.sync_replies);
+            jw_int(&w, "sync_lost", f.sync_timeouts);
+            jw_int(&w, "sync_send_errors", f.sync_send_errors);
+        } else {
+            jw_null(&w, "age_ms");
+        }
+#if APP_FRONT_WIFI
+        front_wifi_stats_t ws;
+        front_wifi_get_stats(&ws);
+        jw_int(&w, "wifi_datagrams", ws.datagrams);
+        jw_int(&w, "wifi_queue_full", ws.queue_full);
+        jw_int(&w, "wifi_send_errors", ws.send_errors);
+#endif
         jw_end(&w, '}');
     }
 
@@ -1526,6 +1817,8 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_int(&w, "rate_hz", gs->nav_rate_hz);
     jw_int(&w, "crc_errors", gs->crc_errors);
     jw_int(&w, "pps_edges", gs->pps_edges);
+    jw_int(&w, "nmea_lines", gs->nmea_lines); /* its GSA / GSV for SW Maps */
+    jw_int(&w, "nmea_bad", gs->nmea_bad);
     if (model_name() != NULL) {
         jw_str(&w, "model", model_name());
         jw_int(&w, "build", (long long)s_gnss.build);
@@ -2059,9 +2352,11 @@ static void apply_live(const settings_t *s)
     }
     imu_calib_set_psd(s->gyr_psd, s->acc_psd);
     pole_mount_set_height(s->ant_height_m);
-    field_io_apply_settings(s);
-    eth_apply_settings(s);
+    field_io_apply_settings(io_settings(s));
+    eth_apply_settings(io_settings(s));
+    front_cfg_apply(io_settings(s));
     rtcm_src_set_mode(&s_rtcm_src, s->rtcm_src);
+    if (s->nmea_usb != s_settings.nmea_usb) usb_nmea_apply(s);
     {
         const float k = 0.017453293f;
         const float rpy[3] = { s->front_imu_rpy_deg[0] * k, s->front_imu_rpy_deg[1] * k, s->front_imu_rpy_deg[2] * k };
@@ -2160,8 +2455,8 @@ int main(void)
         sleep_ms(10);
     }
     printf("\nOpenGINS demo: TM210 + UM980 + BMP581 -> INSLIB nav_suite\n");
-    printf("firmware %s (%s), reset: %s (CHIP_RESET 0x%08lx)\n", app_fw_version, app_fw_date, reset_reason(),
-           (unsigned long)reset_reason_raw());
+    printf("firmware %s (%s) for %s, reset: %s (CHIP_RESET 0x%08lx)\n", app_fw_version, app_fw_date,
+           APP_BOARD_NAME, reset_reason(), (unsigned long)reset_reason_raw());
 
     /* Settings from flash, or the build defaults. A record that fails the
      * range check (e.g. written by an older build) is not used. */
@@ -2183,9 +2478,10 @@ int main(void)
     printf("[settings] antenna height over ground %.3f m%s\n", (double)s_settings.ant_height_m,
            settings_ant_height(&s_settings, settings_platform(&s_boot_settings)) > 0.0f ? " (output is the ground point)"
            : (s_settings.ant_height_m > 0.0f ? " (not used on this platform)" : " (output is the antenna)"));
-    printf("[settings] sensors: baro %s  mag %s  flow %s  wheel %s\n", s_settings.sensor_baro ? "on" : "off",
-           s_settings.sensor_mag ? "on" : "off", s_settings.sensor_flow ? "on" : "off",
-           s_settings.sensor_wheel ? "on" : "off");
+    printf("[settings] sensors: baro %s  mag %s  flow %s  wheel %s%s\n", s_settings.sensor_baro ? "on" : "off",
+           s_settings.sensor_mag ? "on" : "off", io_settings(&s_settings)->sensor_flow ? "on" : "off",
+           io_settings(&s_settings)->sensor_wheel ? "on" : "off",
+           settings_platform(&s_boot_settings) == APP_PLATFORM_POLE ? " (flow and wheel always off on the pole)" : "");
 
     /* Learned gyro calibration: this boot's correction, before nav_start(). */
     imu_calib_init(s_settings.gyr_psd, s_settings.acc_psd, settings_platform(&s_settings));
@@ -2265,10 +2561,28 @@ int main(void)
         };
         uint64_t t_web = time_us_64();
         bool web_ok = web_init(&web_cfg);
+#if APP_FRONT_WIFI
+        if (web_ok) {
+            front_wifi_init();
+        }
+#endif
         config_web_init();
         config_web_publish(&s_settings, &s_boot_settings, s_settings_from_flash, NULL);
         printf("[web] init %s in %lu ms\n", web_ok ? "done" : "failed",
                (unsigned long)((time_us_64() - t_web) / 1000u));
+    }
+#endif
+
+#if APP_BT_BUILT
+    /* Bluetooth to SW Maps on the survey pole, with or without Wi-Fi; also
+     * before the sensor UARTs, since starting the radio blocks. */
+    if (settings_platform(&s_boot_settings) == APP_PLATFORM_POLE) {
+        uint64_t t_bt = time_us_64();
+        s_bt_on = radio_init() && bt_init(rtcm_from_bt);
+        printf("[bt] Bluetooth LE (NUS) %s in %lu ms\n", s_bt_on ? "started" : "failed",
+               (unsigned long)((time_us_64() - t_bt) / 1000u));
+    } else {
+        printf("[bt] off: Bluetooth runs on the survey pole platform only\n");
     }
 #endif
 
@@ -2302,6 +2616,7 @@ int main(void)
 
     const um980_config_t gnss_cfg = {
         .pps_pin = PIN_UM980_PPS, .dual_antenna = dual_set, .verbose = true,
+        .nmea_line = gnss_nmea_line,
     };
     tm210_init(&s_imu, &s_imu_port, &imu_cfg);
     um980_init(&s_gnss, &s_gnss_port, &gnss_cfg);
@@ -2309,11 +2624,12 @@ int main(void)
      * through the retry below. */
     s_baro_ok = s_settings.sensor_baro ? baro_start() : false;
     field_io_init();
-    field_io_apply_settings(&s_settings);
+    field_io_apply_settings(io_settings(&s_settings));
     rtcm_src_init(&s_rtcm_src, (uint64_t)APP_RTCM_SRC_HOLD_S * 1000000u);
     rtcm_src_set_mode(&s_rtcm_src, s_settings.rtcm_src);
-    eth_init(rtcm_from_eth, field_io_link_frame);
-    field_io_set_clock(eth_front_clock, NULL);
+    front_link_init(field_io_link_frame);
+    eth_init(rtcm_from_eth);
+    field_io_set_clock(front_link_clock, NULL);
     {
         const float k = 0.017453293f;
         front_imu_config_t fc = {
@@ -2323,11 +2639,14 @@ int main(void)
             .free_latency_us = APP_FRONT_IMU_FREE_LATENCY_US,
         };
         front_imu_init(&s_fimu, &fc);
-        front_imu_set_clock(&s_fimu, eth_front_clock, NULL);
+        front_imu_set_clock(&s_fimu, front_link_clock, NULL);
         field_io_set_imu_batch_fn(front_batch);
     }
-    eth_apply_settings(&s_settings);
+    eth_apply_settings(io_settings(&s_settings));
+    front_cfg_apply(io_settings(&s_settings));
     usb_log_init();
+    usb_log_set_rtcm(rtcm_from_usb);
+    usb_nmea_apply(&s_settings);
 
     nav_antenna_t ant_sent = dual_set ? NAV_ANT_DUAL : NAV_ANT_SINGLE;
     nav_params_t np;
@@ -2457,7 +2776,20 @@ int main(void)
         }
         worked |= usb_log_poll(now);
         worked |= eth_poll(now);
-        if (s_paogi_on || s_settings.eth_fitted) {
+#if APP_BT_BUILT
+        if (s_bt_on) {
+            worked |= bt_poll(now);
+        }
+#endif
+#if APP_FRONT_WIFI
+        if (s_web_on) {
+            worked |= front_wifi_poll();
+        }
+#endif
+        /* The front camera unit on either network (front_link.h): clock
+         * sync, its settings, the discovery beacon. */
+        worked |= front_link_poll(now);
+        if (s_paogi_on || s_settings.eth_fitted || s_bt_on || usb_log_nmea_on()) {
             worked |= paogi_poll(now);
         }
 
@@ -2492,9 +2824,14 @@ int main(void)
         }
 #endif
 
-        if (now >= next_status) {
+        /* The 1 Hz status, in three loop passes (the USB text, /status.json,
+         * the calibration JSON) so no single pass holds the others up for
+         * all of it. The second and third use the figures the first rolled. */
+        static uint8_t s_status_stage;
+        static uint32_t s_status_baro_hz;
+        if (s_status_stage == 0 && now >= next_status) {
             static uint32_t s_baro_prev;
-            uint32_t baro_hz = bmp581_stats(&s_baro)->samples - s_baro_prev;
+            s_status_baro_hz = bmp581_stats(&s_baro)->samples - s_baro_prev;
             s_baro_prev = bmp581_stats(&s_baro)->samples;
 
             cpu_load_take(&s_load0, now, &s_load0_res);
@@ -2504,14 +2841,25 @@ int main(void)
             noise_roll();
             mag_roll();
             field_io_roll(now);
-            print_status(now, baro_hz);
+            print_status(now, s_status_baro_hz);
+            next_status += STATUS_PERIOD_US;
+            s_status_stage = 1;
+        } else if (s_status_stage == 1) {
 #if APP_WEB_BUILT
             if (s_web_on) {
-                publish_status_json(now, baro_hz);
+                publish_status_json(now, s_status_baro_hz);
+            }
+#endif
+            worked = true;
+            s_status_stage = 2;
+        } else if (s_status_stage == 2) {
+#if APP_WEB_BUILT
+            if (s_web_on) {
                 publish_calib_json();
             }
 #endif
-            next_status += STATUS_PERIOD_US;
+            worked = true;
+            s_status_stage = 0;
         }
     }
 }

@@ -11,15 +11,10 @@
  *    each good frame goes to the rtcm_out callback, which passes it through
  *    the correction-source arbiter (app/rtcm_src.h) to the receiver's COM1.
  *  - Socket 2: the front camera unit on APP_ETH_FRONT_PORT (5800,
- *    plans/front-camera-unit.md): one common/flow_link.h frame per
- *    datagram, handed to the flow_in callback with its arrival time, the
- *    same path as frames on USB. Datagrams that are not flow_link frames
- *    are dropped; the first good sender is the unit, and another one is
- *    ignored until it has been silent for 5 s. Once the unit has sent a datagram, the
- *    Pico sends it FLOW_MSG_TIME_REQ (every 1 s, faster at first) and
- *    keeps the clock sync (app/clock_sync.h) from its FLOW_MSG_TIME_RESP
- *    replies; eth_front_clock() hands it to the flow timing. Settings for
- *    the unit (camera height, mounting) are not sent yet.
+ *    plans/front-camera-unit.md), the via FRONT_VIA_ETH of app/front_link.h:
+ *    each datagram goes to front_link_rx() with its arrival time, and
+ *    front_link sends through this socket (unit settings and the discovery
+ *    beacon to the subnet broadcast, clock sync requests to the unit).
  *  - Socket 3: AgOpenGPS / AgOpenWeb module PGNs on UDP 8888 (app/aog_pgn.h):
  *    the scan request is answered to 255.255.255.255:9999, so a scan also
  *    finds the unit on another subnet; the hello to the subnet broadcast.
@@ -57,10 +52,6 @@ typedef enum {
 
 /* Takes one whole RTCM frame. */
 typedef eth_rtcm_result_t (*eth_rtcm_out_fn)(const uint8_t *frame, size_t len);
-/* Takes one checked flow_link message from the front camera unit (type and
- * payload; field_io_link_frame()); false if it is not usable. */
-typedef bool (*eth_flow_in_fn)(uint8_t type, const uint8_t *payload, size_t len, uint64_t t_arrival_us);
-
 typedef struct {
     eth_state_t state;
     uint8_t  mac[6];
@@ -83,26 +74,16 @@ typedef struct {
     uint8_t  rtcm_src_ip[4];
     unsigned rtcm_last_type;    /* message number of the last good frame  */
 
-    uint32_t front_datagrams;   /* from the front camera unit             */
-    uint32_t front_rejected;    /* not a flow_link frame, or not usable   */
-    uint32_t front_other;       /* from a second sender, ignored          */
-    int32_t  front_age_ms;      /* since the last datagram, -1 = none yet */
-    uint8_t  front_src_ip[4];
-
-    bool     sync_valid;        /* clock sync with the front unit         */
-    double   sync_offset_us;    /* Pico - unit clock                      */
-    float    sync_drift_ppm;
-    uint32_t sync_rtt_min_us;   /* shortest round trip in the window      */
-    float    sync_resid_us;     /* rms of the replies used about the fit  */
-    uint32_t sync_used, sync_requests, sync_replies, sync_timeouts, sync_resets;
-    uint32_t sync_send_errors;  /* requests the W5500 did not send        */
-    uint32_t unit_cfg_sent;     /* FLOW_MSG_UNIT_CFG to the front unit    */
+    uint32_t front_datagrams;   /* to the front unit's port (app/front_link.h) */
 
     uint32_t aog_scans;         /* scan requests answered                 */
     uint32_t aog_hellos;        /* hellos answered                        */
+
+    uint32_t rx_queue_full;     /* lwIP: datagrams dropped, a channel's queue full */
 } eth_status_t;
 
-void eth_init(eth_rtcm_out_fn rtcm_out, eth_flow_in_fn flow_in);
+/* Also adds the W5500 as the front unit's via FRONT_VIA_ETH (front_link.h). */
+void eth_init(eth_rtcm_out_fn rtcm_out);
 
 /* The settings in use, at boot and after every change. */
 void eth_apply_settings(const settings_t *s);
@@ -118,9 +99,6 @@ void eth_send_paogi(const char *line, size_t len);
 
 void eth_get_status(eth_status_t *st, uint64_t now);
 
-/* The front unit's low 32 bits of time on the Pico clock (flow_nav_clock_fn);
- * false while the sync is not valid. */
-bool eth_front_clock(void *ctx, uint32_t unit_us, uint64_t now, uint64_t *pico_us);
 const char *eth_state_name(eth_state_t s);
 
 #endif /* ETH_H */

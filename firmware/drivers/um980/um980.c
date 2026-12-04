@@ -305,6 +305,37 @@ static bool handle_frame(um980_t *g, um980_nav_t *out)
     return false;
 }
 
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+/* The receiver's own $xxGSA / $xxGSV (plans/gnss-um98x-config.md, "Target
+ * configuration"): on to the nmea_line callback when the checksum is good. */
+static void nmea_pass(um980_t *g, const char *l, size_t n)
+{
+    if (n < 10 || l[0] != '$' || l[3] != 'G' || l[4] != 'S' || (l[5] != 'A' && l[5] != 'V') || l[6] != ',') {
+        return;
+    }
+    const char *star = memchr(l, '*', n);
+    if (star == NULL || (size_t)(star - l) + 3u != n) {
+        g->stats.nmea_bad++;
+        return;
+    }
+    uint8_t ck = 0;
+    for (const char *p = l + 1; p < star; p++) ck ^= (uint8_t)*p;
+    int hi = hexval(star[1]), lo = hexval(star[2]);
+    if (hi < 0 || lo < 0 || (uint8_t)(hi << 4 | lo) != ck) {
+        g->stats.nmea_bad++;
+        return;
+    }
+    g->stats.nmea_lines++;
+    if (g->cfg.nmea_line != NULL) g->cfg.nmea_line(l, n);
+}
+
 /* Returns true when *out was filled with a BESTNAV epoch. */
 static bool feed(um980_t *g, uint8_t c, um980_nav_t *out)
 {
@@ -355,6 +386,7 @@ static bool feed(um980_t *g, uint8_t c, um980_nav_t *out)
                 g->rx[g->rx_len] = '\0';
                 g->stats.lines++;
                 g->rx_mode = MODE_IDLE;
+                nmea_pass(g, (const char *)g->rx, g->rx_len);
                 um980_cfg_on_line(g, (const char *)g->rx, g->port->rx_snap_us);
                 return false;
             }

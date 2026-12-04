@@ -125,7 +125,7 @@ The latest builds we have are in `docs/firmware/unicore/`, with the original rel
 What this means here:
 - **BeiDou PRN rework.** The UM980 notes say builds before 25621 lost B2b-PPP and RTK stability after BeiDou's PRN change. Update every UM980 module to 25621 or later before field use. Build 18975 is the newest UM982 build we have and its notes don't mention the PRN rework, so look for a newer UM982 build with the same fix. Whether 18975 is affected in RTK use is not known (not yet checked).
 - **Build check at boot.** Identify already reads the build from `VERSIONA` for the diagnostics page. Add a warning (log and diagnostics) when a UM980 reports a build below 25621. Don't refuse the receiver.
-- **GSV signal ID** only matters if the receiver's own NMEA GSV is passed through to SW Maps. Our NMEA out is built by the Pico, so it has no effect now.
+- **GSV signal ID** matters now: the receiver's own GSV is passed through to SW Maps for the skyplot (not yet checked how SW Maps reads the last field).
 - **Not used:** PPP (B2b, MADOCA), TruePoint and the proprietary correction format. This project uses RTK from NTRIP RTCM. RTK-assisted PPP could bridge RTK outages, but it needs PPP enabled, which the target configuration doesn't do.
 - **Diagnostics candidates:** the UM982 PVT reliability threshold (`CONFIG PVT RELIABILITY`), described in "More from the manual (R1.16)" below; it stays out of the target configuration. Anti-spoofing (`CONFIG ANTISPOOF` and the `SPOOFINFO` log) is out of scope for now and may come in a later version; the manual notes and the UM980 bench result are kept for then.
 
@@ -163,7 +163,7 @@ Read 2026-11-13. None of these items changes the target configuration; they are 
 | PPS | `CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0` | same | same | 1 Hz, rising edge, 100 ms wide. `ENABLE` outputs PPS only once time has converged, so there are no edges before time is valid. It keeps pulsing for about 30 s after positioning is lost (§4.32) |
 | Port locks | none: `CONFIG RXTYPE` is never sent | same | same | Risk of bricking. All ports stay at the default AUTO |
 | Baud | `CONFIG COM2 460800`, `CONFIG COM3 460800`, `CONFIG COM1 460800` | same | same | COM1 is the Pico's port, so it goes last. A PC on the USB-C (COM3) or on the COM2 pins finds the receiver at a known rate |
-| Logs | `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, then `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `HWSTATUSB COM1 1` | same | the same, plus `UNIHEADINGB COM1 0.05` | See below |
+| Logs | `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, then `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `HWSTATUSB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1` | same | the same, plus `UNIHEADINGB COM1 0.05` | See below |
 
 Logs:
 - **BESTNAVB at 20 Hz** (§7.5.21) is the INSLIB input: position, velocity, per-axis σ, differential age, satellite counts and solution type.
@@ -174,6 +174,7 @@ Logs:
   - Flag DC09, DC10 or DC18 outside the manual's normal range on the diagnostics page.
   - No thermal warning threshold yet. Set one from field data.
   - **Why a saved 1 Hz log and not a poll:** the AiO v4.5 firmware sends a one-shot `HWSTATUSA` every 10 s instead (see the reference section below). A saved log uses the binary parser that already exists, comes back after `RESET`, and puts no command-queue traffic between RTCM frames.
+- **GPGSA and GPGSV at 1 Hz** (§7.2.7, §7.2.9; NMEA text, `$GNGSA` per system and `$GPGSV` / `$GLGSV` / ... per signal) are not used by the firmware: the `um980` parser checks their checksum and passes them through to SW Maps (Bluetooth or USB, [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) for its skyplot. They are optional in the boot check: a receiver provisioned before them gets them in RAM on entering Run, as for MMPL, until it is provisioned again.
 - **UTC for NMEA** comes from the leap-second field in the binary header (§7.5.1).
 - **Bandwidth:** BESTNAVB is about 24 + 128 + 4 B, so at 20 Hz about 3.1 kB/s, under 7 % of 460800. HWSTATUSB adds about 24 + 44 + 4 B per second. In dual mode UNIHEADINGB adds about 24 + 44 + 4 B at 20 Hz, about 1.4 kB/s, so COM1 TX carries about 4.5 kB/s in total, about 10 % of 460800.
 - **Height:** BESTNAV reports height above MSL plus the undulation. INSLIB wants ellipsoidal height = hgt + undulation; convert in the parser.
@@ -199,7 +200,7 @@ Logs:
    3. `CONFIG SIGNALGROUP` with the mode's value, and wait for the OK. Wait **15 s**, then probe until the receiver answers; this works whether or not it rebooted. Send `CONFIG` and check that it shows the new signal group.
    4. `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, `MODE ROVER SURVEY`, `CONFIG PSRVELDRPOS DISABLE`, `CONFIG PVTALG MULTI`, `CONFIG RTK MMPL 1`, `CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0`, and in UM982 dual `CONFIG HEADING VARIABLELENGTH`. Wait for each OK.
    5. `CONFIG COM2 460800`, `CONFIG COM3 460800`, and `CONFIG COM1 460800` last. The COM1 reply is expected at the old baud (verify on the bench). After it, switch UART1 to 460800, wait 100 ms and probe with `VERSIONB`.
-   6. `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `HWSTATUSB COM1 1`, and in UM982 dual `UNIHEADINGB COM1 0.05`.
+   6. `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `HWSTATUSB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1`, and in UM982 dual `UNIHEADINGB COM1 0.05`.
    7. `SAVECONFIG` and wait for the OK.
    8. **Prove that it was saved:**
       - Send `RESET` and wait 15 s.

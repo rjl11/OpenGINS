@@ -14,6 +14,7 @@
 #include "flow_link.h"
 #include "flow_lk.hpp"
 #include "interval_watch.hpp"
+#include "peer_pick.hpp"
 #include "preview_metrics.hpp"
 
 static int g_fails = 0;
@@ -274,6 +275,26 @@ static void test_interval_watch()
 }
 
 // Speed on a moving sequence at the default processing size (320x200).
+// --udp auto: the first Pico is taken, a second one ignored while the first
+// still sends, taken once the first has been silent for kGoneNs.
+static void test_peer_pick()
+{
+    using R = flow::PeerPick::Result;
+    flow::PeerPick p;
+    const int64_t  s = 1000000000;
+    CHECK(!p.have());
+    CHECK(p.offer(0xC0A8010A16A8ull, 10 * s) == R::New);  // 192.0.2.10:5800
+    CHECK(p.have() && p.key() == 0xC0A8010A16A8ull);
+    CHECK(p.offer(0xC0A8010A16A8ull, 11 * s) == R::Same);
+    CHECK(p.offer(0xC0A8010B16A8ull, 12 * s) == R::Other);  // a second Pico
+    CHECK(p.offer(0xC0A8010A16A8ull, 14 * s) == R::Same);
+    CHECK(p.offer(0xC0A8010B16A8ull, 14 * s + flow::PeerPick::kGoneNs) == R::Other);  // exactly at the limit
+    // The first one silent (rebooted with a new DHCP address):
+    CHECK(p.offer(0xC0A8012A16A8ull, 14 * s + flow::PeerPick::kGoneNs + 1) == R::New);
+    CHECK(p.key() == 0xC0A8012A16A8ull && p.changes() == 2);
+    CHECK(p.offer(0xC0A8010A16A8ull, 20 * s) == R::Other);
+}
+
 static void speed()
 {
     const cv::Mat        big = texture(2400, 1500);
@@ -348,6 +369,7 @@ int main()
     test_link_example();
     test_interval_watch();
     test_preview_metrics();
+    test_peer_pick();
     speed();
     std::printf(g_fails ? "test_flow: %d FAILED\n" : "test_flow: OK\n", g_fails);
     return g_fails ? 1 : 0;

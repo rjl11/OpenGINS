@@ -15,7 +15,9 @@ void rtcm_src_set_mode(rtcm_src_t *r, unsigned mode)
         return;
     }
     r->mode = mode;
-    r->active = mode == RTCM_SRC_MODE_ETH ? RTCM_SRC_ETH : mode == RTCM_SRC_MODE_BT ? RTCM_SRC_BT : -1;
+    r->active = mode == RTCM_SRC_MODE_ETH ? RTCM_SRC_ETH :
+                mode == RTCM_SRC_MODE_BT  ? RTCM_SRC_BT :
+                mode == RTCM_SRC_MODE_USB ? RTCM_SRC_USB : -1;
 }
 
 int rtcm_src_active(const rtcm_src_t *r, uint64_t now)
@@ -52,6 +54,7 @@ const char *rtcm_src_name(int src)
     switch (src) {
     case RTCM_SRC_ETH: return "ethernet";
     case RTCM_SRC_BT:  return "bluetooth";
+    case RTCM_SRC_USB: return "usb";
     default:           return NULL;
     }
 }
@@ -62,6 +65,7 @@ const char *rtcm_src_mode_name(unsigned mode)
     case RTCM_SRC_MODE_AUTO: return "auto";
     case RTCM_SRC_MODE_ETH:  return "ethernet";
     case RTCM_SRC_MODE_BT:   return "bluetooth";
+    case RTCM_SRC_MODE_USB:  return "usb";
     default:                 return NULL;
     }
 }

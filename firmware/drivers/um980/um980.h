@@ -3,7 +3,9 @@
  *
  *  - Receive: separates ASCII reply lines ($, #, <) from binary frames
  *    (AA 44 B5, CRC-32) on the one port, and decodes BESTNAVB, STADOPB,
- *    UNIHEADINGB (UM982 in dual-antenna mode) and VERSIONB.
+ *    UNIHEADINGB (UM982 in dual-antenna mode) and VERSIONB. The receiver's
+ *    own NMEA GSA and GSV (1 Hz, for SW Maps' skyplot) are handed on whole,
+ *    checksum checked, to the nmea_line callback.
  *  - Antenna mode: the caller asks for single or dual. Identify combines that
  *    with the receiver found: dual needs a UM982, otherwise single is used.
  *  - PPS: the GPIO interrupt captures time_us_64() at the rising edge, and
@@ -82,6 +84,10 @@ typedef struct {
     int  pps_pin;          /* GPIO wired to PPS, or -1                      */
     bool dual_antenna;     /* antenna-mode setting: true = dual (UM982 only) */
     bool verbose;          /* print state changes and replies with printf   */
+    /* Each $xxGSA / $xxGSV line from the receiver with a good checksum,
+     * without its "
+" (called from um980_poll()); NULL = dropped. */
+    void (*nmea_line)(const char *line, size_t len);
 } um980_config_t;
 
 /* One UNIHEADING epoch (UM982 in dual-antenna mode, manual R1.16 §7.5.101). */
@@ -140,6 +146,8 @@ typedef struct {
     uint32_t frames;        /* binary frames with a valid CRC               */
     uint32_t crc_errors;
     uint32_t lines;         /* ASCII lines                                  */
+    uint32_t nmea_lines;    /* GSA / GSV lines handed to nmea_line          */
+    uint32_t nmea_bad;      /* GSA / GSV lines with a bad checksum          */
     uint32_t nav_epochs;    /* BESTNAV frames                               */
     uint32_t nav_rate_hz;   /* BESTNAV frames in the last full second       */
     uint32_t hdg_epochs;    /* UNIHEADING frames                            */
@@ -202,6 +210,7 @@ typedef struct {
     bool      cfg_bad;       /* an item is present with another value        */
     bool      psrvel_listed;
     bool      mmpl_listed;
+    bool      nmea_listed;   /* GPGSA and GPGSV COM1 1 both in UNILOGLIST    */
     bool      mode_ok;
     int       log_count;     /* count line of UNILOGLIST, -1 = not seen      */
     int       log_lines;

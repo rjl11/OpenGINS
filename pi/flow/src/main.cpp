@@ -5,10 +5,13 @@
 //                                     (bench test, no link wired: frames as
 //                                     "flow <hex>" lines, the Pico's own
 //                                     output copied to stdout)
-//   flow --udp 192.168.5.124          camera, one frame per UDP datagram to
-//                                     the Pico's W5500 (front camera unit,
-//                                     port 5800 unless HOST:PORT is given;
-//                                     answers the Pico's clock sync requests)
+//   flow --udp auto                   camera, one frame per UDP datagram to
+//                                     the Pico found by its beacon on port
+//                                     5800 (front camera unit, Wi-Fi or the
+//                                     W5500, DHCP or not; answers the Pico's
+//                                     clock sync requests)
+//   flow --udp 192.168.5.124          the same to a fixed address (port 5800
+//                                     unless HOST:PORT is given)
 //   flow --dry-run                    camera, print messages
 //   flow --dry-run --v4l2             camera through V4L2 (ROCK 4SE, no libcamera)
 //   flow --dry-run --frames DIR       recorded PNGs (any Linux machine)
@@ -191,8 +194,11 @@ void usage()
                  "         \"flow <hex>\" line and the Pico's output is copied to stdout; for\n"
                  "         bench tests before the link UART is wired (without --triggered the\n"
                  "         Pico times the frames by the Pi's clock)\n"
-                 "  --udp: send each frame as one UDP datagram to the Pico's Ethernet (W5500),\n"
-                 "         port 5800 by default (front camera unit). Answers the Pico's clock sync\n"
+                 "  --udp: send each frame as one UDP datagram to the Pico (its Wi-Fi or its\n"
+                 "         W5500), port 5800 by default (front camera unit). auto[:PORT]: listen\n"
+                 "         on PORT and send to the Pico whose beacon (its settings, broadcast once\n"
+                 "         a second while it has no unit) comes there, so it works on a DHCP\n"
+                 "         network; HOST[:PORT]: a fixed address. Answers the Pico's clock sync\n"
                  "         requests from the camera's clock (CLOCK_MONOTONIC), so the Pico times\n"
                  "         frames by their sensor timestamps; not with --frames\n"
                  "  --size is the processing size (default 320x200; the sensor runs 640x400)\n"
@@ -437,19 +443,27 @@ int main(int argc, char** argv)
             }
         } join_pico{pico_out};
 
-        // Over UDP the Pico sends clock sync requests (common/flow_link.h,
-        // FLOW_MSG_TIME_REQ); each is answered at once with this clock,
-        // the one V4L2 stamps buffers with. Not for --frames: their
-        // timestamps are made up, so the Pico should keep timing them by
-        // arrival.
+        // Over UDP the Pico sends its settings once a second and clock sync
+        // requests (common/flow_link.h, FLOW_MSG_UNIT_CFG / _TIME_REQ); each
+        // request is answered at once with this clock, the one the camera
+        // stamps frames with. Not for --frames: their timestamps are made
+        // up, so the Pico should keep timing them by arrival (with auto the
+        // thread still runs, to find the Pico). With --udp auto the sender
+        // of these messages is the Pico (peer_pick.hpp).
         std::thread sync_thread;
-        std::atomic<uint32_t> n_sync{0};
-        if (!a.dry_run && !a.udp.empty() && a.frames.empty()) {
+        std::atomic<uint32_t> n_sync{0}, n_other_pico{0};
+        if (!a.dry_run && !a.udp.empty() && (a.frames.empty() || udp.is_auto())) {
+            if (udp.is_auto()) {
+                const size_t c = a.udp.find(':');
+                std::fprintf(stderr, "udp: waiting for the Pico's beacon on port %s\n",
+                             c != std::string::npos ? a.udp.substr(c + 1).c_str() : "5800");
+            }
             sync_thread = std::thread([&] {
                 uint8_t b[128];
                 while (!g_stop) {
-                    int64_t    rx_ns = 0;
-                    const long n = udp.recv(b, sizeof b, 200, &rx_ns);
+                    int64_t       rx_ns = 0;
+                    flow::UdpPeer from;
+                    const long    n = udp.recv(b, sizeof b, 200, &rx_ns, &from);
                     if (n < 0) {
                         // A lasting socket error (interface gone, ...) makes
                         // poll() return at once: wait instead of spinning.
@@ -457,29 +471,33 @@ int main(int argc, char** argv)
                         continue;
                     }
                     if (n == 0) continue;
-                    if (rx_ns == 0) {  // no kernel timestamp: the time now
-                        timespec now{};
-                        ::clock_gettime(CLOCK_MONOTONIC, &now);
-                        rx_ns = static_cast<int64_t>(now.tv_sec) * 1000000000 + now.tv_nsec;
-                    }
-                    if (take_unit_cfg(b, static_cast<size_t>(n), rx_ns)) continue;
-                    uint8_t  type = 0;
-                    uint32_t seq = 0;
+                    if (rx_ns == 0) rx_ns = mono_ns();  // no kernel timestamp: the time now
+                    uint8_t   type = 0;
                     const int len = flow_link_check(b, static_cast<size_t>(n), &type);
-                    if (len < 0 || type != FLOW_MSG_TIME_REQ ||
+                    // Only what a Pico sends: another unit's frames on the
+                    // same port never make it the Pico.
+                    if (len < 0 || (type != FLOW_MSG_UNIT_CFG && type != FLOW_MSG_TIME_REQ)) continue;
+                    const flow::PeerPick::Result pr = udp.offer_peer(from, rx_ns);
+                    if (pr == flow::PeerPick::Result::Other) {
+                        n_other_pico++;  // a second Pico while ours still sends
+                        continue;
+                    }
+                    if (pr == flow::PeerPick::Result::New)
+                        std::fprintf(stderr, "udp: Pico at %s\n", from.str().c_str());
+                    if (take_unit_cfg(b, static_cast<size_t>(n), rx_ns)) continue;
+                    uint32_t seq = 0;
+                    if (!a.frames.empty() ||
                         flow_link_decode_time_req(&b[FLOW_LINK_HEADER_LEN], static_cast<size_t>(len), &seq) != 0) {
                         continue;
                     }
                     flow_msg_time_resp_t r{};
                     r.seq = seq;
                     r.unit_rx_us = static_cast<uint64_t>(rx_ns / 1000);
-                    timespec tx{};
-                    ::clock_gettime(CLOCK_MONOTONIC, &tx);
-                    const int64_t turn_ns = static_cast<int64_t>(tx.tv_sec) * 1000000000 + tx.tv_nsec - rx_ns;
+                    const int64_t turn_ns = mono_ns() - rx_ns;
                     r.turnaround_us = static_cast<uint32_t>(std::max<int64_t>(0, turn_ns / 1000));
                     uint8_t out[FLOW_LINK_TIME_RESP_FRAME_LEN];
                     const size_t k = flow_link_encode_time_resp(&r, out, sizeof out);
-                    if (udp.send(out, k)) n_sync++;
+                    if (udp.send_to(from, out, k)) n_sync++;
                 }
             });
         }
@@ -548,12 +566,16 @@ int main(int argc, char** argv)
         // port, or raw bytes on the link UART. Called from the frame loop and
         // from the TM171's thread, so under a lock.
         std::mutex            send_mu;
-        std::atomic<uint64_t> n_send_err{0};
+        std::atomic<uint64_t> n_send_err{0}, n_no_pico{0};
         auto send_frame = [&](const uint8_t* buf, size_t n) {
             std::lock_guard<std::mutex> l(send_mu);
             bool ok;
             if (!a.udp.empty()) {
                 ok = udp.send(buf, n);
+                if (!ok && udp.is_auto() && !udp.has_peer()) {
+                    n_no_pico++;  // no beacon yet: not an error
+                    return;
+                }
             } else if (a.usb) {
                 // "flow <hex>\n" (firmware/app/usb_log.c)
                 static const char k_hex[] = "0123456789abcdef";
@@ -658,7 +680,16 @@ int main(int argc, char** argv)
             if (cam) std::fprintf(stderr, ", %llu dropped", static_cast<unsigned long long>(cam->n_dropped()));
             n_write_err = n_send_err.load();
             if (n_write_err) std::fprintf(stderr, ", %llu write errors", static_cast<unsigned long long>(n_write_err));
-            if (sync_thread.joinable()) std::fprintf(stderr, ", %u clock sync replies", n_sync.exchange(0));
+            if (udp.is_auto()) {
+                if (udp.has_peer())
+                    std::fprintf(stderr, ", Pico %s", udp.peer().str().c_str());
+                else
+                    std::fprintf(stderr, ", no Pico beacon yet (%llu messages held back)",
+                                 static_cast<unsigned long long>(n_no_pico.exchange(0)));
+                if (const uint32_t o = n_other_pico.exchange(0)) std::fprintf(stderr, ", %u from another Pico", o);
+            }
+            if (sync_thread.joinable() && a.frames.empty())
+                std::fprintf(stderr, ", %u clock sync replies", n_sync.exchange(0));
             if (imu.running()) {
                 const flow::tm171::Stats is = imu.take_stats();
                 if (linked) {

@@ -227,6 +227,7 @@ static const float_field_t k_onoff[] = {
     FF("sensor_wheel", sensor_wheel),
     FF("eth_fitted", eth_fitted),
     FF("front_imu_backup", front_imu_backup),
+    FF("nmea_usb", nmea_usb),
 };
 
 /* IPv4 addresses as dotted quads, uint8_t[4] in settings_t. */
@@ -288,13 +289,13 @@ static const char *apply_field(settings_t *s, const char *key, const char *val, 
         }
     }
     if (strcmp(key, "rtcm_src") == 0) {
-        for (unsigned m = RTCM_SRC_MODE_AUTO; m <= RTCM_SRC_MODE_BT; m++) {
+        for (unsigned m = RTCM_SRC_MODE_AUTO; m <= RTCM_SRC_MODE_USB; m++) {
             if (strcmp(val, rtcm_src_mode_name(m)) == 0) {
                 s->rtcm_src = (uint8_t)m;
                 return NULL;
             }
         }
-        snprintf(err, cap, "rtcm_src: auto, ethernet or bluetooth");
+        snprintf(err, cap, "rtcm_src: auto, ethernet, bluetooth or usb");
         return err;
     }
     if (strcmp(key, "antenna") == 0) {
@@ -585,6 +586,7 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_num(w, "front_imu_lever_y", (double)s->front_imu_lever_m[1], 3);
     jw_num(w, "front_imu_lever_z", (double)s->front_imu_lever_m[2], 3);
     jw_str(w, "front_imu_backup", s->front_imu_backup ? "on" : "off");
+    jw_str(w, "nmea_usb", s->nmea_usb ? "on" : "off");
     jw_num(w, "cab_roll_centre_m", (double)s->cab_roll_centre_m, 3);
     jw_str(w, "sensor_baro", s->sensor_baro ? "on" : "off");
     jw_str(w, "sensor_mag", s->sensor_mag ? "on" : "off");

@@ -31,6 +31,22 @@
  * the host takes them; when the ring is full, records are dropped and a
  * DROPPED record says how many bytes were lost.
  *
+ * NMEA mode (survey pole, the web setting nmea_usb, or the USB command
+ * "nmea on" / "nmea off" until the next save or reboot): the port carries
+ * only NMEA for SW Maps on a phone on USB, whole sentences from
+ * usb_log_nmea() through the same ring; printf output (the status report,
+ * driver messages) is dropped meanwhile, so the phone gets a clean stream.
+ * The log mode takes precedence while it is on.
+ *
+ * RTCM in: every byte read from the port also goes through an RTCM 3 framer
+ * (rtcm_frame.h); each good frame goes to the rtcm_out callback (the
+ * correction-source arbiter, source "usb"), as SW Maps sends its NTRIP
+ * corrections down the same USB link. Text commands keep working; lines
+ * with binary bytes, or while RTCM is arriving, are not answered as unknown.
+ *
+ * Both need the host to raise DTR: the SDK's stdio USB reads and writes only
+ * then.
+ *
  * Core 0 only.
  */
 #ifndef USB_LOG_H
@@ -39,6 +55,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "eth.h" /* eth_rtcm_out_fn */
 #include "flow_io.h"
 #include "nav_core1.h"
 #include "pulse_in.h"
@@ -70,16 +87,38 @@ typedef struct {
     uint32_t dropped_bytes; /* since log on                        */
     uint32_t dropped_recs;
     uint32_t ring_max;      /* highest ring fill since log on [bytes] */
+    bool     nmea_on;       /* NMEA mode                               */
+    uint32_t nmea_lines;    /* sentences queued in NMEA mode           */
+    uint32_t nmea_dropped;  /* sentences dropped: the ring was full    */
+    uint32_t rtcm_frames;   /* good RTCM frames read from the port     */
+    uint32_t rtcm_crc_errors;
+    uint32_t rtcm_forwarded;
+    uint32_t rtcm_dropped;  /* not selected: another source is active  */
+    uint32_t rtcm_refused;
+    unsigned rtcm_last_type;
+    int32_t  rtcm_age_ms;   /* since the last good frame, -1 = none    */
 } usb_log_status_t;
 
 void usb_log_init(void);
+
+/* Where RTCM frames read from the port go (NULL: dropped). */
+void usb_log_set_rtcm(eth_rtcm_out_fn rtcm_out);
+
+/* NMEA mode on or off (see above). */
+void usb_log_set_nmea(bool on);
+bool usb_log_nmea_on(void);
+
+/* Queues one whole NMEA sentence (with its "\r\n") in NMEA mode; false if
+ * the mode is off, the log is on, no host has DTR up, or the ring is full
+ * (counted). */
+bool usb_log_nmea(const char *line, size_t len);
 
 /* Reads commands from the host, sends what the ring holds, flushes old
  * speed edges. Call on every main-loop pass. Returns true if it did work. */
 bool usb_log_poll(uint64_t now);
 
 bool usb_log_on(void);
-void usb_log_status(usb_log_status_t *out);
+void usb_log_status(usb_log_status_t *out, uint64_t now);
 
 /* Records. Each does nothing while the log is off. */
 void usb_log_imu(const nav_imu_t *n, bool gap);

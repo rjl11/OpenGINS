@@ -4,6 +4,8 @@
 >
 > **The sentence is already sent on USB** (2026-11-16): on the tractor platform, `firmware/app/paogi.c` formats `$PAOGI` as described below and `main.c` sends it on the USB serial port at 10 Hz, between the status report's text lines (readers skip lines that don't start with `$`). The USB command `paogi off` stops it, `paogi on` starts it again, and the USB log mode (`log on`) holds it. The Ethernet channel will reuse the same formatter. Since 2026-11-20 the position is the true ground point when the antenna height is set ("Position point" below). Choices made there: PPP counts as quality 1; roll and pitch are sent whenever the filter has an attitude on a live IMU (also from the AHRS while the INS is not navigating), the heading only from the INS in FULL or COASTING and only while its yaw 1-sigma is at most `APP_PAOGI_HEADING_MAX_SD_DEG` (1°, an estimate; with a single antenna the yaw drifted 4° in a minute standing still in FULL, bench 2026-11-16); the yaw rate is the mean bias-corrected gyro over the 100 ms, turned into the NED yaw rate. Host test: `firmware/tools/test_paogi.c`.
 
+> **Plain Pico 2 (planned 2026-11-26):** on a Pico 2 without the CYW43 the W5500 is required and always on, and the web page is served over it by lwIP on the W5500 in MACRAW mode; the four hardware UDP sockets below then become lwIP UDP PCBs with the same ports and handlers (written 2026-11-26 as `ETH_STACK=lwip`, the default there; the sockets stay the default on a Pico 2 W; not yet run on a W5500). See [pico-variants-and-options.md](pico-variants-and-options.md).
+
 ## Context
 Add a WIZnet W5500 Ethernet module on SPI so the device sends its position over wired UDP to [AgOpenWeb](https://github.com/AgOpenGPS-Official/AgOpenWeb) (and AgOpenGPS/AgIO) on the tractor network. BLE output stays as it is. Ethernet is an extra channel, not a replacement.
 
@@ -95,17 +97,17 @@ The earlier rule sent the antenna and left the roll compensation to AgOpenWeb.
 | RST | GP20 |
 | INT | GP21 |
 
-- These are the same pins as WIZnet's W5500-EVB-Pico, so its examples run without changes.
+- These are the same pins as WIZnet's W5500-EVB-Pico and W5500-EVB-Pico2 (RP2350, Pico 2 pinout), so their examples run without changes, and the W5500-EVB-Pico2 is itself a target for the plain Pico 2 build ([pico-variants-and-options.md](pico-variants-and-options.md)).
 - The BMP581 moves to I2C (e.g. I2C1 on GP2/GP3), so SPI0 is the W5500's alone.
 - SPI clock about 30 MHz.
 - The W5500 draws about 130 mA at 3.3 V when linked. Check the Pico 2 W 3V3 regulator budget, or power the module from its own regulator.
 - Use a module with an integrated RJ45 and magnetics. For a tractor, use a sealed connector (e.g. M12 D-coded) on the enclosure.
 
 ## Software stack
-- The W5500's hardware TCP/IP stack and its 8 sockets, driven by our own register-level driver (`firmware/drivers/w5500`, from the W5500 datasheet v1.1) instead of WIZnet's `ioLibrary_Driver`: only static IPv4, UDP sockets and the PHY link bit are needed, which is about 300 lines. No lwIP is needed for Ethernet.
+- The W5500's hardware TCP/IP stack and its 8 sockets, driven by our own register-level driver (`firmware/drivers/w5500`, from the W5500 datasheet v1.1, `docs/datasheets/W5500_ds_v110e.pdf`) instead of WIZnet's `ioLibrary_Driver`: only static IPv4, UDP sockets and the PHY link bit are needed, which is about 300 lines. No lwIP is needed for Ethernet.
 - Sending does not wait: SEND is issued and the next send on the socket checks that it ended. The ARP retry is set to 100 ms × 3 instead of 200 ms × 8, for a unicast destination later.
 - Everything runs on core 0, as in [rtos-decision.md](rtos-decision.md). The filter stays alone on core 1.
-- The Wi-Fi web server ([web-config-server.md](web-config-server.md)) keeps using lwIP on the CYW43439. The two stacks are independent.
+- The Wi-Fi web server ([web-config-server.md](web-config-server.md)) keeps using lwIP on the CYW43439. The two stacks are independent. Planned (2026-11-26): lwIP on the W5500 in MACRAW mode instead of the hardware sockets, so the page is also served over Ethernet and a plain Pico 2 works without Wi-Fi ([pico-variants-and-options.md](pico-variants-and-options.md)).
 - **Network settings:**
   - Static IP 192.168.5.124 (the AOG GPS-module address), mask /24, gateway 192.168.5.1, configurable from the web config page (`eth_ip`, `eth_mask`, `eth_gw`; the gateway may be 0.0.0.0).
   - Socket 0: UDP, sends `$PAOGI` to 192.168.5.255:9999.

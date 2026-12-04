@@ -30,6 +30,7 @@ _Static_assert(offsetof(settings_t, offset_baro_sd_m) == SETTINGS_V8_SIZE, "vers
 _Static_assert(offsetof(settings_t, eth_fitted) == SETTINGS_V9_SIZE, "version 9 must be a prefix");
 _Static_assert(offsetof(settings_t, front_imu_rpy_deg) == SETTINGS_V10_SIZE, "version 10 must be a prefix");
 _Static_assert(offsetof(settings_t, front_imu_lever_m) == SETTINGS_V11_SIZE, "version 11 must be a prefix");
+_Static_assert(offsetof(settings_t, nmea_usb) == SETTINGS_V12_FIELDS, "version 12's fields must be a prefix");
 _Static_assert(sizeof(settings_t) == 244,"settings_t size changed: bump SETTINGS_VERSION");
 
 static flash_rec_t s_rec;
@@ -93,6 +94,7 @@ void settings_defaults(settings_t *s)
     s->front_imu_lever_m[2] = APP_FRONT_IMU_LEVER_Z_M;
     s->front_imu_backup = APP_FRONT_IMU_BACKUP;
     s->cab_roll_centre_m = APP_CAB_ROLL_CENTRE_M;
+    s->nmea_usb = APP_NMEA_USB;
 }
 
 bool settings_ins_gnss_height(const settings_t *s, unsigned platform)
@@ -143,18 +145,21 @@ bool settings_load(settings_t *s)
     } else {
         /* An older record: its fields over the defaults of the newer ones.
          * The next save writes the current version. Newest first. */
-        static const struct { uint16_t version, size; } k_old[] = {
-            { 11, SETTINGS_V11_SIZE },
-            { 10, SETTINGS_V10_SIZE },
-            { 9, SETTINGS_V9_SIZE },
-            { 8, SETTINGS_V8_SIZE },
-            { 7, SETTINGS_V7_SIZE },
-            { 6, SETTINGS_V6_SIZE },
-            { 5, SETTINGS_V5_SIZE },
-            { 4, SETTINGS_V4_SIZE },
-            { 3, SETTINGS_V3_SIZE },
-            { 2, SETTINGS_V2_SIZE },
-            { 1, SETTINGS_V1_SIZE },
+        /* size: the record as stored; fields: the bytes that hold values
+         * (version 12 is padded to the current size). */
+        static const struct { uint16_t version, size, fields; } k_old[] = {
+            { 12, SETTINGS_V12_SIZE, SETTINGS_V12_FIELDS },
+            { 11, SETTINGS_V11_SIZE, 0 },
+            { 10, SETTINGS_V10_SIZE, 0 },
+            { 9, SETTINGS_V9_SIZE, 0 },
+            { 8, SETTINGS_V8_SIZE, 0 },
+            { 7, SETTINGS_V7_SIZE, 0 },
+            { 6, SETTINGS_V6_SIZE, 0 },
+            { 5, SETTINGS_V5_SIZE, 0 },
+            { 4, SETTINGS_V4_SIZE, 0 },
+            { 3, SETTINGS_V3_SIZE, 0 },
+            { 2, SETTINGS_V2_SIZE, 0 },
+            { 1, SETTINGS_V1_SIZE, 0 },
         };
         settings_t old;
         size_t i;
@@ -169,12 +174,23 @@ bool settings_load(settings_t *s)
             return false;
         }
         settings_defaults(s);
-        memcpy(s, &old, k_old[i].size);
+        memcpy(s, &old, k_old[i].fields != 0 ? k_old[i].fields : k_old[i].size);
         s_loaded_version = k_old[i].version;
     }
     /* Make sure the strings end, whatever is in flash. */
     s->sta_ssid[SETTINGS_SSID_MAX] = '\0';
     s->sta_password[SETTINGS_PW_MAX] = '\0';
+#if !APP_BOARD_HAS_WIFI
+    /* A plain Pico 2 needs the W5500, also with a record saved on a
+     * Pico 2 W with Ethernet off. The Wi-Fi fields stay as they are, so the
+     * record moves back unchanged. No Bluetooth either: a Bluetooth
+     * correction source becomes auto, so the record still passes
+     * settings_validate(). */
+    s->eth_fitted = 1;
+    if (s->rtcm_src == RTCM_SRC_MODE_BT) {
+        s->rtcm_src = RTCM_SRC_MODE_AUTO;
+    }
+#endif
     return true;
 }
 
@@ -191,6 +207,11 @@ static const char *eth_validate(const settings_t *s)
     if (s->eth_fitted > 1) {
         return "Ethernet fitted: on or off";
     }
+#if !APP_BOARD_HAS_WIFI
+    if (s->eth_fitted != 1) {
+        return "Ethernet fitted: always on on this board (no Wi-Fi; the pages are served over it)";
+    }
+#endif
     uint32_t ip = ip_u32(s->eth_ip), mask = ip_u32(s->eth_mask), gw = ip_u32(s->eth_gw);
     /* A contiguous mask, /8 .. /30. */
     if ((~mask & (~mask + 1u)) != 0 || mask < 0xFF000000u || mask > 0xFFFFFFFCu) {
@@ -275,10 +296,18 @@ const char *settings_validate(const settings_t *s)
         return "GNSS position decimation: a whole number 0 .. 100 (0 = INSLIB default, 1)";
     }
     if (rtcm_src_mode_name(s->rtcm_src) == NULL) {
-        return "correction source: auto, ethernet or bluetooth";
+        return "correction source: auto, ethernet, bluetooth or usb";
     }
+#if !APP_BOARD_HAS_WIFI
+    if (s->rtcm_src == RTCM_SRC_MODE_BT) {
+        return "correction source: auto, ethernet or usb (this board has no Bluetooth)";
+    }
+#endif
     if (s->front_imu_backup > 1) {
         return "front unit TM171 backup: on or off";
+    }
+    if (s->nmea_usb > 1) {
+        return "NMEA on USB: on or off";
     }
     const char *eth = eth_validate(s);
     if (eth != NULL) {

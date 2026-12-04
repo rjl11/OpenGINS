@@ -96,7 +96,7 @@ function posCard(p){
     rows.map(([k,v])=>'<i>'+E(k)+' <b>'+E(v)+'</b></i>').join("")+'</div></div>';
 }
 function sensors(d){
-  const o=[],add=(k,x)=>o.push([k,x]),i=d.imu,g=d.gnss,b=d.baro,m=d.mag,s=d.speed,fl=d.flow,w=d.wifi,e=d.eth,pl=d.pole,h=d.heading,c=d.calib;
+  const o=[],add=(k,x)=>o.push([k,x]),i=d.imu,g=d.gnss,b=d.baro,m=d.mag,s=d.speed,fl=d.flow,w=d.wifi,e=d.eth,bt=d.bt,fr=d.front,pl=d.pole,h=d.heading,c=d.calib;
   if(i)add("imu",i.state==="run"&&i.error==="ok"?chip("ok","IMU","OK",i.rate_hz+" Hz"+(has(i.temp_c)?" · "+f(i.temp_c,0,"°C"):"")):
     chip(i.state==="error"||(i.error&&i.error!=="ok")?"bad":"warn","IMU",i.state,i.error!=="ok"?i.error:"starting"));
   else add("imu",chip("bad","IMU","—"));
@@ -117,8 +117,10 @@ function sensors(d){
     w.state==="ap"?(w.ap_clients||0)+" client(s)":has(w.rssi_dbm)?w.rssi_dbm+" dBm":w.ssid||""));
   if(e&&e.state!=="off")add("eth",e.state==="up"?chip(e.paogi_errors>e.paogi_sent/100?"warn":"ok","Ethernet","up",e.ip+(has(e.rtcm_age_ms)&&e.rtcm_age_ms<3000?" · RTCM in":"")):
     chip(e.state==="not_found"?"bad":"warn","Ethernet",e.state==="not_found"?"missing":"no link",e.state==="not_found"?"W5500 not answering":"no cable"));
-  if(e&&has(e.front_age_ms)&&e.front_age_ms<5000&&e.front_from)add("front",'<a class="chip ok" style="color:inherit;text-decoration:none" target="_blank" href="http://'+E(e.front_from)+':8080/">'+
-    '<div class="n">Front camera</div><div class="st">preview ›</div><div class="d num">'+E(e.front_from)+(e.sync_valid?" · synced":"")+' · from Ethernet only</div></a>');
+  if(bt&&bt.on)add("bt",bt.subscribed?chip(bt.nmea_dropped>bt.nmea_sent/100?"warn":"ok","Bluetooth","NMEA on",bt.name+(has(bt.rtcm_age_ms)&&bt.rtcm_age_ms<3000?" · RTCM in":"")):
+    chip(bt.connected?"warn":"off","Bluetooth",bt.connected?"connected":"advertising",bt.connected?"no NMEA subscription yet":bt.name));
+  if(fr&&has(fr.age_ms)&&fr.age_ms<5000&&fr.from)add("front",'<a class="chip ok" style="color:inherit;text-decoration:none" target="_blank" href="http://'+E(fr.from)+':8080/">'+
+    '<div class="n">Front camera</div><div class="st">preview ›</div><div class="d num">'+E(fr.from)+(fr.sync_valid?" · synced":"")+' · '+(fr.via==="wifi"?"Wi-Fi":"Ethernet")+'</div></a>');
   if(pl)add("pole",chip(pl.state==="held"?"ok":pl.state==="planted"?"warn":"off","Pole",pl.state,pl.plants+" plants · "+pl.yaw_fits+" yaw fits"));
   if(c){const k=["gyro_bias","accelerometer","magnetometer","gyro_matrix"],n=k.filter(x=>String(c[x]||"").startsWith("in use")).length;
     add("calib",chip(c.imu_id!=="ok"?"warn":n?"ok":"off","Calibration",n+" / 4 in use",c.imu_id==="ok"?(c.still?"still":"moving"):"IMU id "+c.imu_id));}
@@ -128,10 +130,10 @@ function sensors(d){
     /* The receiver may get RTCM on another of its ports (COM3 from a PC,
      * COM2 from the companion): its own correction age says so. */
     const rx=g&&g.state==="run"&&/^(rtk|dgps|ppp)/.test(g.fix||"")&&has(g.age_s)&&g.age_s>=0;
-    add("corr",a?chip(age!==null&&age<3?"ok":"warn","Corrections",a==="ethernet"?"Ethernet":"Bluetooth",
+    add("corr",a?chip(age!==null&&age<3?"ok":"warn","Corrections",a==="ethernet"?"Ethernet":a==="usb"?"USB":"Bluetooth",
         (age!==null?f(age,1," s ago"):"no frame yet")+" · "+src.frames+" frames"):
       rx?chip(g.age_s<5?"ok":"warn","Corrections","receiver",f(g.age_s,1," s old")+" · on another receiver port, not through this unit"):
-      chip("off","Corrections","none",r.mode==="auto"?"no RTCM from Bluetooth or Ethernet":"no RTCM from "+r.mode));
+      chip("off","Corrections","none",r.mode==="auto"?"no RTCM from Bluetooth, USB or Ethernet":"no RTCM from "+r.mode));
   }
   /* What this platform needs first moves to the top; the rest keeps its order. */
   const pri=CHIP_FIRST[d.platform]||CHIP_DEFAULT,rank=k=>{const x=pri.indexOf(k);return x<0?pri.length:x;};
@@ -141,7 +143,7 @@ function sensors(d){
 /* Card and chip order by the platform in effect since boot ("platform" in
  * /status.json): what the operator looks at first goes on top. */
 const CARDS={pole:["pos","gnss","nav"],multirotor:["nav","gnss","pos"],fixed_wing:["nav","gnss","pos"]};
-const CHIP_FIRST={tractor:["gnssrx","heading","corr","eth","imu"],pole:["pole","gnssrx","corr","imu"],
+const CHIP_FIRST={tractor:["gnssrx","heading","corr","eth","imu"],pole:["pole","gnssrx","corr","bt","imu"],
   multirotor:["imu","baro","gnssrx","corr","flow"],fixed_wing:["imu","baro","gnssrx","corr"]};
 const CHIP_DEFAULT=["imu","gnssrx","heading","corr"];
 /* Warnings the operator must see whichever card they look at. The filter

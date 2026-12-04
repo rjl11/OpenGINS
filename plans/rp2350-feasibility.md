@@ -1,7 +1,7 @@
 # RP2350 feasibility for INSLIB nav_suite (GNSS 20 Hz, IMU 800 Hz, baro 100 Hz, 10 Hz out)
 
 ## Context
-**Target board: Raspberry Pi Pico 2 W** (RP2350 plus an on-board CYW43439 Wi-Fi/Bluetooth chip). The question is whether an RP2350 (2x Cortex-M33 at 150 MHz, single-precision FPU, double-precision coprocessor, 520 KB SRAM) can run INSLIB's `nav_suite` at these sensor rates.
+**Target board: Raspberry Pi Pico 2 W** (RP2350 plus an on-board CYW43439 Wi-Fi/Bluetooth chip). A plain Pico 2 (same RP2350, no radio) is planned as a build option, with the W5500 required for the web page and outputs ([pico-variants-and-options.md](pico-variants-and-options.md), 2026-11-26); the CPU budget below holds for both. The question is whether an RP2350 (2x Cortex-M33 at 150 MHz, single-precision FPU, double-precision coprocessor, 520 KB SRAM) can run INSLIB's `nav_suite` at these sensor rates.
 
 ## Answer: yes, with a large margin (estimate, not yet measured)
 What INSLIB says about itself:

@@ -84,6 +84,13 @@ static void test_src(void)
     CHECK(rtcm_src_active(&r, 101 * S) == -1);
     CHECK(rtcm_src_accept(&r, RTCM_SRC_BT, 102 * S));
     CHECK(!rtcm_src_accept(&r, RTCM_SRC_N, 102 * S));
+    /* Fixed to USB (SW Maps on the USB port): the others are dropped. */
+    rtcm_src_set_mode(&r, RTCM_SRC_MODE_USB);
+    CHECK(rtcm_src_active(&r, 103 * S) == RTCM_SRC_USB);
+    CHECK(!rtcm_src_accept(&r, RTCM_SRC_BT, 103 * S));
+    CHECK(rtcm_src_accept(&r, RTCM_SRC_USB, 104 * S));
+    CHECK(strcmp(rtcm_src_name(RTCM_SRC_USB), "usb") == 0);
+    CHECK(strcmp(rtcm_src_mode_name(RTCM_SRC_MODE_USB), "usb") == 0);
 
     CHECK(strcmp(rtcm_src_mode_name(RTCM_SRC_MODE_BT), "bluetooth") == 0);
     CHECK(rtcm_src_mode_name(9) == NULL);

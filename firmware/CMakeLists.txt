@@ -1,4 +1,4 @@
-# OpenGINS firmware: sensor bring-up + INSLIB nav_suite demo (Pico 2 W, bare metal).
+# OpenGINS firmware: sensor bring-up + INSLIB nav_suite demo (Pico 2 W or Pico 2, bare metal).
 #
 # Build (PICO_SDK_PATH set; options, flashing and small build hosts in BUILDING.md):
 #   cmake -S firmware -B firmware/build -G Ninja
@@ -7,7 +7,18 @@
 
 cmake_minimum_required(VERSION 3.13)
 
-set(PICO_BOARD pico2_w CACHE STRING "Board type")
+# Board (plans/pico-variants-and-options.md): pico2_w (CYW43439: Wi-Fi web
+# page, Bluetooth) or pico2 (no radio: the W5500 is required and always
+# on). The SDK reads PICO_BOARD in pico_sdk_init().
+set(PICO_BOARD pico2_w CACHE STRING "Board: pico2_w or pico2")
+set_property(CACHE PICO_BOARD PROPERTY STRINGS pico2_w pico2)
+if(PICO_BOARD STREQUAL "pico2_w")
+    set(APP_BOARD_HAS_WIFI 1)
+elseif(PICO_BOARD STREQUAL "pico2")
+    set(APP_BOARD_HAS_WIFI 0)
+else()
+    message(FATAL_ERROR "PICO_BOARD must be pico2_w or pico2, not '${PICO_BOARD}'")
+endif()
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -26,8 +37,8 @@ pico_sdk_init()
 # the CPU load meter follow it. Set for the whole project, not only app,
 # because the driver libraries compile their own copies of SDK sources.
 # PLL: 12 MHz x 133 = 1596 MHz VCO (limit 1600), / 6 / 1 = 266 MHz. The core
-# voltage is raised from 1.10 V to 1.20 V first. The CYW43 PIO SPI divider goes from 2 to 3, so the Wi-Fi chip's
-# clock stays at 44 MHz (its limit is 50 MHz; 2 would give 66.5 MHz). USB and
+# voltage is raised from 1.10 V to 1.20 V first. On the Pico 2 W the CYW43 PIO SPI divider goes from 2 to 3, so the
+# Wi-Fi chip's clock stays at 44 MHz (its limit is 50 MHz; 2 would give 66.5 MHz). USB and
 # the ADC run from the USB PLL and the timer from clk_ref, so they don't move.
 add_compile_definitions(
     SYS_CLK_MHZ=266
@@ -36,8 +47,10 @@ add_compile_definitions(
     PLL_SYS_POSTDIV2=1
     SYS_CLK_VREG_VOLTAGE_AUTO_ADJUST=1
     SYS_CLK_VREG_VOLTAGE_MIN=VREG_VOLTAGE_1_20
-    CYW43_PIO_CLOCK_DIV_INT=3
 )
+if(APP_BOARD_HAS_WIFI)
+    add_compile_definitions(CYW43_PIO_CLOCK_DIV_INT=3)
+endif()
 
 add_subdirectory(drivers/uart_dma)
 add_subdirectory(drivers/bmp581)
@@ -72,11 +85,13 @@ add_executable(app
     app/pole_mount_fit.c
     app/usb_log.c
     app/paogi.c
+    app/nmea_out.c
     app/eth.c
     app/rtcm_frame.c
     app/rtcm_src.c
     app/aog_pgn.c
     app/clock_sync.c
+    app/front_link.c
     app/reset_reason.c
 )
 
@@ -95,6 +110,11 @@ target_sources(app PRIVATE ${FW_VERSION_C})
 add_dependencies(app fw_version)
 
 target_compile_options(app PRIVATE -Wall -Wextra)
+
+# The board, for the status and the settings (app/app_config.h).
+target_compile_definitions(app PRIVATE
+    APP_BOARD_HAS_WIFI=${APP_BOARD_HAS_WIFI}
+    "APP_BOARD_NAME=\"${PICO_BOARD}\"")
 
 # GNSS antenna mode default: single (UM980, or UM982 with the slave antenna
 # off) or dual (UM982 with heading). See app/app_config.h.
@@ -129,6 +149,10 @@ endif()
 # always: Wi-Fi and the web server from boot (the development default).
 # switch: only when GPIO22 is pulled to GND at boot (production).
 # off: no Wi-Fi code linked in.
+# On a pico2 there is no Wi-Fi: always serves the pages over the W5500 (lwIP
+# on MACRAW, needs ETH_STACK=lwip, plans/pico-variants-and-options.md), off
+# builds no page (a test build: the unit then can't be configured); switch
+# is refused, since there is no radio to keep off.
 set(WEB_MODE always CACHE STRING "Web server: always, switch or off")
 set_property(CACHE WEB_MODE PROPERTY STRINGS always switch off)
 set(WIFI_STA_SSID "MyWiFi" CACHE STRING "Wi-Fi network to join")
@@ -146,27 +170,33 @@ elseif(WIFI_MODE STREQUAL "ap")
 else()
     message(FATAL_ERROR "WIFI_MODE must be auto, sta or ap, not '${WIFI_MODE}'")
 endif()
+if(NOT APP_BOARD_HAS_WIFI AND WEB_MODE STREQUAL "switch")
+    message(FATAL_ERROR "PICO_BOARD=pico2 has no Wi-Fi to switch: WEB_MODE must be always (the pages on the W5500) or off")
+endif()
 if(WEB_MODE STREQUAL "always" OR WEB_MODE STREQUAL "switch")
     if(WEB_MODE STREQUAL "always")
         set(APP_WEB_MODE_VALUE 1)
     else()
         set(APP_WEB_MODE_VALUE 2)
     endif()
-    add_subdirectory(drivers/ap_servers)
     target_sources(app PRIVATE app/web/web.c app/web/jsonw.c app/web/config_web.c)
-    target_link_libraries(app PRIVATE ap_servers)
     target_compile_definitions(app PRIVATE
         APP_WEB_MODE=${APP_WEB_MODE_VALUE}
         APP_WIFI_MODE=${APP_WIFI_MODE_VALUE}
         "APP_WIFI_STA_SSID=\"${WIFI_STA_SSID}\""
         "APP_WIFI_STA_PASSWORD=\"${WIFI_STA_PASSWORD}\""
-        "CYW43_HOST_NAME=\"opengins\""
     )
     target_link_libraries(app PRIVATE
-        pico_cyw43_arch_lwip_threadsafe_background
         pico_lwip_http
         pico_lwip_mdns
     )
+    if(APP_BOARD_HAS_WIFI)
+        # The station / AP on the CYW43439, with the AP's DHCP and DNS.
+        add_subdirectory(drivers/ap_servers)
+        target_sources(app PRIVATE app/web/front_wifi.c)  # the front unit on Wi-Fi
+        target_link_libraries(app PRIVATE ap_servers pico_cyw43_arch_lwip_threadsafe_background)
+        target_compile_definitions(app PRIVATE "CYW43_HOST_NAME=\"opengins\"")
+    endif()
     pico_set_lwip_httpd_content(app PRIVATE
         ${CMAKE_CURRENT_LIST_DIR}/app/web/www/index.html
         ${CMAKE_CURRENT_LIST_DIR}/app/web/www/status.html
@@ -178,6 +208,74 @@ elseif(WEB_MODE STREQUAL "off")
     target_compile_definitions(app PRIVATE APP_WEB_MODE=0)
 else()
     message(FATAL_ERROR "WEB_MODE must be always, switch or off, not '${WEB_MODE}'")
+endif()
+
+# How the W5500 is driven (plans/pico-variants-and-options.md, "The web page
+# over the W5500"). sockets: the chip's own UDP sockets (eth.c, as before).
+# lwip: socket 0 in MACRAW as an lwIP netif (eth_netif.c): ARP, ping and,
+# on a pico2, the web pages; the UDP channels follow. lwip is the default on
+# a pico2 (required there for the pages) and can't yet share lwIP with the
+# CYW43's (the Wi-Fi web page on a pico2_w).
+if(APP_BOARD_HAS_WIFI)
+    set(ETH_STACK_DEFAULT sockets)
+else()
+    set(ETH_STACK_DEFAULT lwip)
+endif()
+set(ETH_STACK ${ETH_STACK_DEFAULT} CACHE STRING "W5500 driven as: sockets or lwip")
+set_property(CACHE ETH_STACK PROPERTY STRINGS sockets lwip)
+if(NOT APP_BOARD_HAS_WIFI AND NOT WEB_MODE STREQUAL "off" AND NOT ETH_STACK STREQUAL "lwip")
+    message(FATAL_ERROR "PICO_BOARD=pico2 serves its pages on the W5500 through lwIP: ETH_STACK must be lwip (or WEB_MODE off)")
+endif()
+if(ETH_STACK STREQUAL "lwip")
+    if(APP_BOARD_HAS_WIFI AND NOT WEB_MODE STREQUAL "off")
+        message(FATAL_ERROR "ETH_STACK=lwip on a pico2_w needs WEB_MODE=off for now: lwIP on both the W5500 and the CYW43 is not written yet")
+    endif()
+    target_sources(app PRIVATE app/eth_netif.c)
+    target_compile_definitions(app PRIVATE APP_ETH_LWIP=1)
+    target_link_libraries(app PRIVATE pico_lwip_nosys)
+elseif(ETH_STACK STREQUAL "sockets")
+    target_compile_definitions(app PRIVATE APP_ETH_LWIP=0)
+else()
+    message(FATAL_ERROR "ETH_STACK must be sockets or lwip, not '${ETH_STACK}'")
+endif()
+
+# Bluetooth LE to SW Maps on the survey pole (plans/rtcm-over-bluetooth.md):
+# the Nordic UART Service through BTstack on the CYW43439, NMEA out and RTCM
+# in. Built by default on a pico2_w and started at boot when the pole is the
+# platform; impossible on a pico2 (no radio).
+if(APP_BOARD_HAS_WIFI)
+    set(BLUETOOTH_DEFAULT on)
+else()
+    set(BLUETOOTH_DEFAULT off)
+endif()
+set(BLUETOOTH ${BLUETOOTH_DEFAULT} CACHE STRING "Bluetooth LE to SW Maps: on or off")
+set_property(CACHE BLUETOOTH PROPERTY STRINGS on off)
+if(BLUETOOTH STREQUAL "on")
+    if(NOT APP_BOARD_HAS_WIFI)
+        message(FATAL_ERROR "PICO_BOARD=pico2 has no radio: BLUETOOTH must be off")
+    endif()
+    target_sources(app PRIVATE app/bt/bt_nus.c)
+    target_include_directories(app PRIVATE app/bt) # btstack_config.h
+    target_compile_definitions(app PRIVATE APP_BT_BUILT=1
+        # BTstack's TLV flash bank: two sectors below the firmware's own
+        # records (settings -2, IMU calibration -4, pole mount -6), not the
+        # SDK default (the last two, where the settings are).
+        "PICO_FLASH_BANK_STORAGE_OFFSET=(PICO_FLASH_SIZE_BYTES - 8u * 4096u)")
+    target_link_libraries(app PRIVATE pico_btstack_ble pico_btstack_cyw43)
+    if(WEB_MODE STREQUAL "off")
+        # No web server: the radio for Bluetooth alone, without lwIP on the
+        # CYW43 (CYW43_LWIP=0; still the threadsafe background context).
+        target_link_libraries(app PRIVATE pico_cyw43_arch_none)
+    endif()
+    pico_btstack_make_gatt_header(app PRIVATE ${CMAKE_CURRENT_LIST_DIR}/app/bt/opengins.gatt)
+elseif(BLUETOOTH STREQUAL "off")
+    target_compile_definitions(app PRIVATE APP_BT_BUILT=0)
+else()
+    message(FATAL_ERROR "BLUETOOTH must be on or off, not '${BLUETOOTH}'")
+endif()
+# The one CYW43439 start shared by Wi-Fi and Bluetooth (app/radio.h).
+if(APP_BOARD_HAS_WIFI AND (BLUETOOTH STREQUAL "on" OR NOT WEB_MODE STREQUAL "off"))
+    target_sources(app PRIVATE app/radio.c)
 endif()
 
 target_link_libraries(app PRIVATE
@@ -216,8 +314,10 @@ pico_enable_stdio_usb(app 1)
 pico_enable_stdio_uart(app 0)
 
 # USB log mode (app/usb_log.h): a larger CDC transmit FIFO than the SDK's 64
-# bytes, so the 50-70 kB/s field-test stream leaves in bigger pieces.
-target_compile_definitions(app PRIVATE CFG_TUD_CDC_TX_BUFSIZE=2048)
+# bytes, so the 50-70 kB/s field-test stream leaves in bigger pieces. 4 KB
+# also holds the whole 1 Hz status text (about 3.2 KB), which with 2 KB
+# waited for the host for up to 1.5 ms.
+target_compile_definitions(app PRIVATE CFG_TUD_CDC_TX_BUFSIZE=4096)
 
 # Shared IRQ handler slots: the SDK default (6 with stdio_usb) is used up by
 # USB, CYW43 and the GPIO raw handlers (PPS, BMP581 INT, the speed inputs,

@@ -6,7 +6,7 @@ Runs on a Raspberry Pi with the INNO-MAKER CAM-MIPI9281RAW-V2 (OV9281, mono, glo
 - Link protocol: [common/flow_link.h](../../common/flow_link.h), used directly by the C++ program and mirrored in `python/flow_link.py`
 - Camera manual and trigger tools: `external/CAM-OV9281RAW-V2` (submodule; the Pi does not need it, copy `ov9281_libcamera/` over)
 
-Status: the C++ program builds against Debian 13's libcamera 0.4.0 and OpenCV 4.10, and its tests pass on dietpi with synthetic frames. On a ROCK 4SE (below) `flow --v4l2` runs on the live camera: 100 and 300 fps, 100 % valid with the camera standing still. Nothing has run on a Raspberry Pi with the camera yet, nor with the camera moving.
+Status: the C++ program builds against Debian 13's libcamera 0.4.0 and OpenCV 4.10, and its tests pass on dietpi with synthetic frames. It also builds on a Raspberry Pi 5 with Raspberry Pi OS (Debian 13) and its libcamera 0.8.0, whose headers need C++20 (set for the `flow` target), and the tests pass there (2026-11-27). On that Pi 5 the libcamera capture runs on the live camera (`dtoverlay=ov9281,cam0`, dry run, camera standing still, 320×200 processing, 16 s per rate): 100 % valid with no frames dropped, flow 0.84–0.96 ms per frame, and the rate as asked: 100.0 msg/s at `--fps 100` (median dt 10000 µs), 199.9 at 200, 289.9 at 290. The sensor mode must be asked for as 8-bit: without it the Pi 5 picked the 10-bit mode, whose limit is 247.83 fps, and no frames came at all above that. The ov9282 driver's line time is 4.2 % short in the 8-bit mode (it reports a 200 MHz pixel rate; the sensor runs at about 192 MHz, 1.2 times its 10-bit rate), so libcamera's frame duration and exposure came out 4.2 % long (95.9 msg/s at `--fps 100`, and the same with `rpicam-vid`); `flow` measures the frame period over the first 100 frames and corrects both once (it prints `timing scaled by 1.042`), as the V4L2 capture does on the ROCK 4SE (below). The Pi 5 stops delivering frames with under about 30 lines of vertical blanking, though the driver allows 22 (`rpicam-vid` stalls the same way at 304 fps and above), so `flow` asks for no shorter frame than that: the top rate is 290.5 fps, and a higher `--fps` runs at that with a warning. On a ROCK 4SE (below) `flow --v4l2` runs on the live camera: 100 and 300 fps, 100 % valid with the camera standing still. Nothing has run with the camera moving yet.
 
 ## Layout
 
@@ -15,12 +15,14 @@ Status: the C++ program builds against Debian 13's libcamera 0.4.0 and OpenCV 4.
 | `src/main.cpp` | Capture → flow → link loop; `--dry-run` prints, `--frames DIR` reads PNGs instead of the camera; stats on stderr every 5 s |
 | `src/frame_source.hpp` | The frame, the camera options and the interface both captures implement |
 | `src/v4l2_camera.cpp` | V4L2 capture (`--v4l2`) for boards libcamera can't drive (ROCK 4SE): 8-bit raw from the capture node scaled to the processing size, exposure, gain and frame rate through the sensor's controls, the line time corrected once from the measured frame period, drops counted from the buffer sequence. Always built |
-| `src/camera.cpp` | libcamera capture: the 640×400 sensor mode (full view), scaled by the ISP to the processing size, fixed exposure and gain, sensor timestamps. Built only when libcamera is found |
+| `src/camera.cpp` | libcamera capture: the 640×400 8-bit sensor mode (full view), scaled by the ISP to the processing size, fixed exposure and gain, sensor timestamps. Built only when libcamera is found |
 | `src/flow_lk.cpp` | Lucas-Kanade flow that keeps its features between frames, outlier rejection against the median, undistortion, median displacement and its 1-sigma; phase correlation on the image centre when too few features are left (below) |
 | `src/preview_http.cpp` | The camera preview web page on port 8080, for aiming and focusing the camera (below, "Camera preview page") |
 | `src/preview_metrics.cpp` | The page's focus figure (variance of the Laplacian) and exposure figures |
 | `src/interval_watch.hpp` | Marks the frame after the Pico's left-out trigger (`FLOW_F_AFTER_GAP`) and frames lost on the Pi (`FLOW_F_DROPPED`) |
 | `src/serial.cpp` | Raw 8N1 serial port |
+| `src/udp.cpp` | The UDP link to the Pico (`--udp`): a fixed address, or `auto`, listening on port 5800 for the Pico's beacon; kernel receive timestamps for the clock sync |
+| `src/peer_pick.hpp` | Which Pico `--udp auto` talks to: the first beacon, another one only after 5 s of silence. No OS calls (tested in `test_flow`) |
 | `src/tfluna.cpp` | TF-Luna lidar protocol: data frames and command replies, the commands, the I2C register decode, the validity rules, and the buffer that picks the range at each frame. No OS calls (below, "TF-Luna rangefinder") |
 | `src/tfluna_reader.cpp` | The TF-Luna on a serial port or on I2C: set up at start, read in its own thread, a CSV log; used by `flow --lidar` / `--lidar-i2c` |
 | `src/i2c_gpio.cpp` | Linux I2C register reads and writes, and a GPIO input's rising edges with kernel timestamps (the TF-Luna's data-ready pin) |
@@ -28,6 +30,7 @@ Status: the C++ program builds against Debian 13's libcamera 0.4.0 and OpenCV 4.
 | `src/tm171.cpp` | TM171 IMU: the EasyProfile codec, its Setting target and layout guard, the clock map onto `CLOCK_MONOTONIC`, the gyro history and the de-rotation (the model of the Pico's `flow_nav.c`). No OS calls (below, "TM171 IMU") |
 | `src/tm171_reader.cpp` | The TM171 on its USB port: settings checked (and fixed) at start, read in its own thread; used by `flow --tm171` |
 | `src/tm171_main.cpp` | `tm171`, the TM171 alone: the setup (`--save` to flash), then one line a second |
+| `systemd/` | The service that starts `flow` at boot, its command line and the installer (below, "Autostart") |
 | `rock4se/` | Camera setup on a Radxa ROCK 4SE: device-tree overlay and `setup.sh` (ISP module build, pipeline, status) |
 | `tests/test_flow.cpp` | Synthetic shifts, a moving sequence, the link example frame, the interval rules, and a speed run |
 | `tests/test_tfluna.cpp` | TF-Luna commands against the manual's examples, frame parsing through junk, split reads and bad sums, replies, sample times, the range buffer. Needs no OpenCV |
@@ -128,13 +131,40 @@ Bench test with the Pico on the Pi's USB instead of the link UART (no trigger or
 pi/flow/build/flow --usb --port /dev/ttyACM0 --v4l2 --fps 100 --exposure-us 2000 > pico.txt
 ```
 
-To the Pico's Ethernet (W5500, the front camera unit, `plans/front-camera-unit.md`): each frame is one UDP datagram to port 5800. The program answers the Pico's clock sync requests on the same socket, and once the sync is valid the Pico times the frames by their sensor timestamps instead of their arrival (not with `--frames`, whose timestamps are made up). "Ethernet fitted" must be on in the Pico's web config. `tools/clock_sync_loopback.py` plays the Pico on one host to check the responder:
+To the Pico over the network (the front camera unit, `plans/front-camera-unit.md`): each frame is one UDP datagram to port 5800, on the Pico's Ethernet (W5500, "Ethernet fitted" on in its web config) or on a Pico 2 W's Wi-Fi (its station network or its AP `OpenGINS`). The program answers the Pico's clock sync requests on the same socket, and once the sync is valid the Pico times the frames by their sensor timestamps instead of their arrival (not with `--frames`, whose timestamps are made up). `tools/clock_sync_loopback.py` plays the Pico on one host to check the responder.
+
+`--udp auto` finds the Pico by itself, so it works on a DHCP network where neither side knows the other's address. The program listens on port 5800 on every interface; while the Pico has no unit it broadcasts its settings for the unit there once a second (the beacon), and the sender of the first one becomes the Pico. Nothing is sent before that (the 5 s line says "no Pico beacon yet"). A second Pico on the same network is ignored while the first one sends; once the first has been silent for 5 s (it rebooted with a new address, say) the next beacon is taken. The 5 s line shows the Pico's address. `--udp HOST[:PORT]` sends to a fixed address instead:
 
 ```bash
+pi/flow/build/flow --udp auto --v4l2 --fps 100 --exposure-us 2000
 pi/flow/build/flow --udp 192.168.5.124 --v4l2 --fps 100 --exposure-us 2000
 ```
 
-Options: `--size WxH` (processing size, default 320×200), `--fps` (free-running rate, default 100), `--exposure-us`, `--gain`, `--camera N`, `--triggered`, `--v4l2` (with `--video DEV`, `--subdev DEV`: capture through V4L2, see the ROCK 4SE section), `--calib FILE.json`, `--corners N` (default 60), `--baud`, `--usb` and `--udp HOST[:PORT]` (above), `--threads N` (OpenCV threads, default 1: OpenCV's own default spread the flow over 2.6 cores and made it slower), `--loop` and `--realtime` (replay `--frames` endlessly from memory at `--fps`, for soak tests), `--preview` / `--no-preview` / `--preview-port N` (below), `--lidar DEV` (or `--lidar-i2c DEV --lidar-drdy CHIP:LINE`) with `--lidar-baud`, `--lidar-rate`, `--lidar-cm`, `--lidar-device-filter`, `--lidar-log FILE.csv` (below, "TF-Luna rangefinder").
+On Wi-Fi, turn the Pi's Wi-Fi power save off, or the first frames after a quiet spell and the clock sync replies wait for the radio to wake: `sudo iw dev wlan0 set power_save off` (until reboot), or for good with NetworkManager, `sudo nmcli connection modify <connection> 802-11-wireless.powersave 2`. The Pico runs its own Wi-Fi without power save.
+
+Options: `--size WxH` (processing size, default 320×200), `--fps` (free-running rate, default 100), `--exposure-us`, `--gain`, `--camera N`, `--triggered`, `--v4l2` (with `--video DEV`, `--subdev DEV`: capture through V4L2, see the ROCK 4SE section), `--calib FILE.json`, `--corners N` (default 60), `--baud`, `--usb` and `--udp auto[:PORT]` / `--udp HOST[:PORT]` (above), `--threads N` (OpenCV threads, default 1: OpenCV's own default spread the flow over 2.6 cores and made it slower), `--loop` and `--realtime` (replay `--frames` endlessly from memory at `--fps`, for soak tests), `--preview` / `--no-preview` / `--preview-port N` (below), `--lidar DEV` (or `--lidar-i2c DEV --lidar-drdy CHIP:LINE`) with `--lidar-baud`, `--lidar-rate`, `--lidar-cm`, `--lidar-device-filter`, `--lidar-log FILE.csv` (below, "TF-Luna rangefinder").
+
+## Autostart
+
+On the front camera unit `flow` runs as a systemd service, `flow.service` (`systemd/`), started at boot once the network is up and again 3 s after any exit (no camera yet, the link's address not set up). It runs as the user who owns the clone. After building:
+
+```bash
+sh pi/flow/systemd/install.sh
+```
+
+The script fills that user and the repo path into the unit, copies `systemd/flow.default` to `/etc/default/flow` unless that file is already there (local changes are kept), enables the service and starts it. The command line is `FLOW_ARGS` in `/etc/default/flow`, by default `--udp auto --fps 100 --exposure-us 2000 --gain 4` (the Pico found by its beacon on Ethernet or Wi-Fi, the preview page on port 8080; before 2026-11-27 it was `--udp 192.168.5.124`, which an existing `/etc/default/flow` keeps until edited). Add `--tm171` and `--lidar` there once those sensors are fitted. After a change, or a rebuild:
+
+```bash
+sudo systemctl restart flow
+```
+
+The stats line every 5 s, and any error, go to the journal:
+
+```bash
+journalctl -u flow -f
+```
+
+Stop it (`sudo systemctl stop flow`) before running `flow` by hand, because the camera can have only one user. `sudo systemctl disable --now flow` turns the autostart off. Checked 2026-11-27 on a Pi 5: after a reboot it started once, with no restart, and ran at 100 msg/s, 100 % valid.
 
 ## TF-Luna rangefinder
 

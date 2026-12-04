@@ -4,10 +4,21 @@
 // and the ISP scales it to the processing size; the Y plane of the YUV420
 // output is the grey frame. Built only when libcamera is found.
 //
-// Not yet checked on the camera: that the Raw stream size selects the
-// 640x400 sensor mode, the rates reached, and trigger mode (frames only
-// arrive when the Pico pulses TRIG; libcamera's own timeout must be raised,
-// see README).
+// Timing: libcamera turns frame duration and exposure into sensor lines with
+// the driver's line time ((width + hblank) / pixel_rate). In the RAW8 mode
+// the ov9282 driver reports a pixel rate of 200 MHz, but the sensor runs at
+// about 192 MHz (1.2 times its 10-bit rate, not 1.25), so every frame and
+// exposure came out 4.2 % long (measured on a Pi 5, 2026-11-27; the same
+// error as on the ROCK 4SE, see v4l2_camera.hpp). The frame period is
+// measured over the first 100 frames from the sensor timestamps, and if it is
+// off by more than 0.2 % the frame duration and exposure are sent once more,
+// divided by the ratio, and the reported exposure multiplied by it. Not in
+// trigger mode, where the Pico sets the rate. No frame shorter than
+// kMinFrameUs is asked for (camera.cpp): below about 30 lines of vertical
+// blanking a Pi 5 delivers no frames at all, so the top rate is about 290 fps.
+//
+// Not yet checked on the camera: trigger mode (frames only arrive when the
+// Pico pulses TRIG; libcamera's own timeout must be raised, see README).
 #pragma once
 
 #include <condition_variable>
@@ -51,6 +62,7 @@ public:
 private:
     void on_complete(libcamera::Request* req);
     void requeue(libcamera::Request* req);
+    void check_timing(int64_t sensor_ns);
 
     CameraParams                                      p_;
     std::unique_ptr<libcamera::CameraManager>         cm_;
@@ -67,6 +79,13 @@ private:
     std::deque<libcamera::Request*>  done_;
     bool                             running_ = false;
     uint64_t                         n_dropped_ = 0;
+
+    // Timing correction (above), all under mu_.
+    bool                             timing_checked_ = false;
+    bool                             fix_pending_ = false;
+    double                           timing_scale_ = 1.0;  // real / driver's line time
+    int64_t                          t_last_ns_ = 0;
+    std::vector<int64_t>             dts_;
 };
 
 }  // namespace flow

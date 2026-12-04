@@ -3,15 +3,33 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "pico/cyw43_arch.h"
+#include "pico/time.h"
 
 #include "lwip/apps/fs.h"
 #include "lwip/apps/httpd.h"
 #include "lwip/apps/mdns.h"
 #include "lwip/netif.h"
 
+#include "app_config.h"
+
+#if APP_BOARD_HAS_WIFI
+/* Pico 2 W: lwIP on the CYW43439, run in the background by
+ * pico_cyw43_arch_lwip_threadsafe_background, so shared data is taken under
+ * its lock. */
+#include "pico/cyw43_arch.h"
+
 #include "dhcpserver.h"
+#include "radio.h"
 #include "dnsserver.h"
+#define WEB_LOCK()   cyw43_arch_lwip_begin()
+#define WEB_UNLOCK() cyw43_arch_lwip_end()
+#else
+/* Plain Pico 2: lwIP on the W5500 (app/eth_netif.h), polled from the main
+ * loop, so httpd and the POST handler run in the main loop too: no lock. */
+#include "eth_netif.h"
+#define WEB_LOCK()   ((void)0)
+#define WEB_UNLOCK() ((void)0)
+#endif
 
 #define POLL_PERIOD_US      50000u
 #define JOIN_TIMEOUT_US     30000000u  /* association plus DHCP */
@@ -29,12 +47,17 @@
 static web_config_t s_cfg;
 static bool s_started;
 static web_info_t s_info;
-static uint64_t s_next_poll, s_join_t0, s_retry_at, s_next_rssi, s_next_led;
+static uint64_t s_next_poll;
+#if APP_BOARD_HAS_WIFI
+static uint64_t s_join_t0, s_retry_at, s_next_rssi, s_next_led;
 static uint32_t s_backoff_us = RETRY_FIRST_US;
 static bool s_led;
 static uint64_t s_ap_deadline;     /* AUTO: start the AP if not joined by then */
 static dhcp_server_t s_dhcp;
 static dns_server_t s_dns;
+#else
+static bool s_mdns_eth;            /* mDNS added to the W5500's netif */
+#endif
 
 /* JSON documents: the main loop writes them under the lwIP lock; each request
  * gets its own copy, so a transfer in progress never sees a half-new text. */
@@ -56,8 +79,10 @@ static bool s_post_overflow;
 static char s_post_reply[POST_REPLY_MAX];
 static size_t s_post_reply_len;
 
+#if APP_BOARD_HAS_WIFI
 static struct netif *sta_netif(void) { return &cyw43_state.netif[CYW43_ITF_STA]; }
 static struct netif *ap_netif(void) { return &cyw43_state.netif[CYW43_ITF_AP]; }
+#endif
 
 /* ---- httpd custom file (lwIP context) ----------------------------------- */
 
@@ -154,11 +179,11 @@ void web_set_post_handler(web_post_fn fn) { s_post_fn = fn; }
 void web_locked(void (*fn)(void *), void *arg)
 {
     if (s_started) {
-        cyw43_arch_lwip_begin();
+        WEB_LOCK();
     }
     fn(arg);
     if (s_started) {
-        cyw43_arch_lwip_end();
+        WEB_UNLOCK();
     }
 }
 
@@ -179,6 +204,7 @@ static void mdns_txt(struct mdns_service *service, void *userdata)
     mdns_resp_add_service_txtitem(service, "path=/", 6);
 }
 
+#if APP_BOARD_HAS_WIFI
 /* ---- Station ------------------------------------------------------------- */
 
 static void start_join(uint64_t now)
@@ -250,7 +276,7 @@ static void start_ap(uint64_t now, const char *why)
 bool web_init(const web_config_t *cfg)
 {
     s_cfg = *cfg;
-    if (cyw43_arch_init() != 0) {
+    if (!radio_init()) { /* shared with Bluetooth (radio.h) */
         printf("[web] CYW43439 init failed, running without Wi-Fi\n");
         return false;
     }
@@ -331,6 +357,12 @@ void web_poll(uint64_t now)
             s_info.ip = netif_ip4_addr(sta_netif())->addr;
             mdns_resp_announce(sta_netif());
             cyw43_arch_lwip_end();
+            /* No power save: the default (CYW43_PERFORMANCE_PM) dozes after
+             * 200 ms without traffic and then holds frames until the next
+             * AP beacon, which would stretch the front unit's first frames
+             * and the clock sync's round trips (app/web/front_wifi.h).
+             * Costs some current. */
+            cyw43_wifi_pm(&cyw43_state, CYW43_NONE_PM);
             s_info.state = WEB_WIFI_UP;
             s_info.joins++;
             s_backoff_us = RETRY_FIRST_US;
@@ -373,6 +405,40 @@ void web_poll(uint64_t now)
     }
 }
 
+#else /* !APP_BOARD_HAS_WIFI: the page on the W5500 */
+
+bool web_init(const web_config_t *cfg)
+{
+    s_cfg = *cfg;
+    eth_netif_init(); /* lwip_init(), before httpd; eth.c adds the netif later */
+    httpd_init();
+    mdns_resp_init();
+    for (int d = 0; d < WEB_DOC_COUNT; d++) {
+        web_set_doc((web_doc_t)d, "{}", 2);
+    }
+    s_started = true;
+    printf("[web] pages on Ethernet (lwIP on the W5500), port 80\n");
+    return true;
+}
+
+void web_poll(uint64_t now)
+{
+    if (!s_started || now < s_next_poll) {
+        return;
+    }
+    s_next_poll = now + POLL_PERIOD_US;
+    struct netif *nif = eth_netif_get();
+    if (nif != NULL && !s_mdns_eth) {
+        /* Announced again by lwIP on link and address changes. */
+        mdns_resp_add_netif(nif, s_cfg.hostname);
+        mdns_resp_add_service(nif, s_cfg.hostname, "_http", DNSSD_PROTO_TCP, 80, mdns_txt, NULL);
+        s_mdns_eth = true;
+        printf("[web] mDNS %s.local on Ethernet\n", s_cfg.hostname);
+    }
+}
+
+#endif /* APP_BOARD_HAS_WIFI */
+
 void web_set_doc(web_doc_t doc, const char *json, size_t len)
 {
     if ((unsigned)doc >= WEB_DOC_COUNT) {
@@ -386,12 +452,12 @@ void web_set_doc(web_doc_t doc, const char *json, size_t len)
         len = sizeof k_err - 1;
     }
     if (s_started) {
-        cyw43_arch_lwip_begin();
+        WEB_LOCK();
     }
     memcpy(s_doc[doc], json, len);
     s_doc_len[doc] = len;
     if (s_started) {
-        cyw43_arch_lwip_end();
+        WEB_UNLOCK();
     }
 }
 
@@ -399,10 +465,12 @@ void web_get_info(web_info_t *out)
 {
     *out = s_info;
     out->http_busy = s_http_busy;
+#if APP_BOARD_HAS_WIFI
     if (s_info.state == WEB_WIFI_WAIT_RETRY) {
         uint64_t now = time_us_64();
         out->retry_in_s = s_retry_at > now ? (uint32_t)((s_retry_at - now + 999999u) / 1000000u) : 0;
     }
+#endif
 }
 
 const char *web_state_name(web_wifi_state_t s)
@@ -419,5 +487,9 @@ const char *web_state_name(web_wifi_state_t s)
 
 const char *web_ssid(void)
 {
+#if APP_BOARD_HAS_WIFI
     return s_info.state == WEB_WIFI_AP ? s_cfg.ap_ssid : s_cfg.ssid;
+#else
+    return ""; /* no Wi-Fi on this board */
+#endif
 }

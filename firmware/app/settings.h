@@ -33,10 +33,11 @@
  * offset filter), version 8 (192 bytes, up to the GNSS position
  * decimation), version 9 (196 bytes, up to the offset barometer sigma),
  * version 10 (212 bytes, up to the correction source) and version 11 (224
- * bytes, up to the front TM171 mounting) are read with the newer fields at
+ * bytes, up to the front TM171 mounting) and version 12 (244 bytes, the same
+ * size as now: nmea_usb took tail padding) are read with the newer fields at
  * their defaults.
  * (platform_p1 was added without a bump: see there.) */
-#define SETTINGS_VERSION    12
+#define SETTINGS_VERSION    13
 #define SETTINGS_V1_SIZE    140u
 #define SETTINGS_V2_SIZE    160u
 #define SETTINGS_V3_SIZE    164u
@@ -48,6 +49,8 @@
 #define SETTINGS_V9_SIZE    196u
 #define SETTINGS_V10_SIZE   212u
 #define SETTINGS_V11_SIZE   224u
+#define SETTINGS_V12_SIZE   244u
+#define SETTINGS_V12_FIELDS 241u /* where nmea_usb starts: v12's bytes past it are padding */
 
 /* settings_t.height_src: where the INS takes its height from. */
 #define SETTINGS_HEIGHT_AUTO 0 /* by platform: GNSS on a survey pole, else the barometer */
@@ -139,7 +142,7 @@ typedef struct {
     uint8_t eth_gw[4];
     /* Which RTCM source feeds the receiver (app/rtcm_src.h,
      * RTCM_SRC_MODE_*): 0 auto (the first to deliver, until it goes
-     * silent), 1 Ethernet only, 2 Bluetooth only. Applied live. */
+     * silent), 1 Ethernet only, 2 Bluetooth only, 3 USB only. Applied live. */
     uint8_t rtcm_src;
 
     /* Version 11. The front camera unit's TM171 against the vehicle body
@@ -163,6 +166,13 @@ typedef struct {
      * APP_CAB_ROLL_CENTRE_M. */
     float cab_roll_centre_m;
     uint8_t front_imu_backup;
+
+    /* Version 13. Survey pole: the USB port carries only NMEA for SW Maps
+     * on a phone (GGA, RMC, GST at 10 Hz; the receiver's GSA and GSV at
+     * 1 Hz), and no status text (usb_log.h, NMEA mode); 1 = on. Ignored on
+     * the other platforms. Applied live. Default APP_NMEA_USB. It sits in
+     * what was version 12's tail padding, so the record size is unchanged. */
+    uint8_t nmea_usb;
 } settings_t;
 
 /* The platform (APP_PLATFORM_*) the settings ask for. */

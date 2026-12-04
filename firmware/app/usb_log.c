@@ -12,6 +12,7 @@
 #include "field_io.h"
 #include "flow_link.h"
 #include "paogi.h"
+#include "rtcm_frame.h"
 
 #define RING_BITS        15 /* 32 KB: about 0.6 s of the full stream */
 #define RING_SIZE        (1u << RING_BITS)
@@ -31,6 +32,19 @@ static uint32_t s_drop_total, s_drop_recs_total;
 static uint32_t s_ring_max;
 static uint32_t s_sent, s_sent_prev, s_bps;
 static uint64_t s_next_sec, s_disc_since, s_last_send;
+
+/* NMEA mode (usb_log.h): the ring carries raw sentences instead of records. */
+static bool s_nmea;
+static uint32_t s_nmea_lines, s_nmea_dropped;
+
+/* RTCM read from the port. */
+#define RTCM_QUIET_US 2000000u /* no "unknown command" this long after a frame */
+static eth_rtcm_out_fn s_rtcm_out;
+static rtcm_frame_t s_rtcm;
+static uint32_t s_rtcm_fwd, s_rtcm_other, s_rtcm_refused;
+static unsigned s_rtcm_last_type;
+static uint64_t s_rtcm_last_us;
+static bool s_cmd_bin; /* the line being read has a non-text byte */
 
 /* Holds "flow " and the hex of the longest link frame. */
 static char s_cmd[8u + 2u * (FLOW_LINK_HEADER_LEN + FLOW_LINK_MAX_PAYLOAD + FLOW_LINK_CRC_LEN)];
@@ -131,6 +145,12 @@ typedef struct {
 } pk_t;
 #define PK(p, v) do { __typeof__(v) _v = (v); memcpy(&(p)->b[(p)->n], &_v, sizeof _v); (p)->n += sizeof _v; } while (0)
 
+/* printf on the USB port only while neither the log nor NMEA mode is on. */
+static void stdio_usb_apply(void)
+{
+    stdio_set_driver_enabled(&stdio_usb, !s_on && !s_nmea);
+}
+
 /* ---- text: printf while the log is on ----------------------------------- */
 
 static void text_out(const char *buf, int len)
@@ -185,7 +205,7 @@ static void log_set(bool on)
         stdio_set_driver_enabled(&s_text_driver, false);
         s_on = false;
         s_wr = s_rd = 0; /* what was not sent yet is dropped */
-        stdio_set_driver_enabled(&stdio_usb, true);
+        stdio_usb_apply(); /* stays off in NMEA mode */
         printf("[log] off (%lu bytes dropped in %lu records)\n", (unsigned long)s_drop_total,
                (unsigned long)s_drop_recs_total);
     }
@@ -214,7 +234,56 @@ static void flow_line(const char *hex, uint64_t t)
     field_io_usb_flow(b, n, t);
 }
 
-static void command(const char *c, uint64_t t)
+void usb_log_set_nmea(bool on)
+{
+    if (on == s_nmea) return;
+    if (on) {
+        printf("[nmea] USB now carries only NMEA for SW Maps; send 'nmea off' for this text\n");
+        stdio_flush();
+        s_nmea = true;
+    } else {
+        s_nmea = false;
+    }
+    if (!s_on) s_wr = s_rd = 0; /* the other mode's bytes */
+    stdio_usb_apply();
+    if (!on) printf("[nmea] off: the status text is back on USB\n");
+}
+
+bool usb_log_nmea_on(void) { return s_nmea; }
+
+bool usb_log_nmea(const char *line, size_t len)
+{
+    if (!s_nmea || s_on || !stdio_usb_connected()) return false;
+    if (RING_SIZE - ring_used() < len) {
+        s_nmea_dropped++;
+        return false;
+    }
+    ring_put((const uint8_t *)line, (uint32_t)len);
+    s_nmea_lines++;
+    return true;
+}
+
+void usb_log_set_rtcm(eth_rtcm_out_fn rtcm_out)
+{
+    s_rtcm_out = rtcm_out;
+}
+
+static void on_rtcm_frame(void *ctx, const uint8_t *f, size_t len)
+{
+    (void)ctx;
+    s_rtcm_last_us = time_us_64();
+    s_rtcm_last_type = rtcm_frame_msg_type(f, len);
+    const eth_rtcm_result_t r = s_rtcm_out != NULL ? s_rtcm_out(f, len) : ETH_RTCM_NOT_SELECTED;
+    if (r == ETH_RTCM_FORWARDED) {
+        s_rtcm_fwd++;
+    } else if (r == ETH_RTCM_REFUSED) {
+        s_rtcm_refused++;
+    } else {
+        s_rtcm_other++;
+    }
+}
+
+static void command(const char *c, uint64_t t, bool quiet)
 {
     if (strncmp(c, "flow ", 5) == 0) {
         flow_line(c + 5, t);
@@ -226,8 +295,11 @@ static void command(const char *c, uint64_t t)
         /* $PAOGI on the tractor platform (paogi.h, main.c). */
         paogi_set_enabled(c[7] == 'n');
         printf("[paogi] %s\n", paogi_enabled() ? "on (sent on the tractor platform only)" : "off");
-    } else if (c[0] != '\0') {
-        printf("[log] unknown command '%s' (log on | log off | paogi on | paogi off)\n", c);
+    } else if (strcmp(c, "nmea on") == 0 || strcmp(c, "nmea off") == 0) {
+        /* NMEA mode until the next settings save or reboot. */
+        usb_log_set_nmea(c[6] == 'n');
+    } else if (c[0] != '\0' && !quiet) {
+        printf("[log] unknown command '%s' (log on | log off | paogi on | paogi off | nmea on | nmea off)\n", c);
     }
 }
 
@@ -243,14 +315,20 @@ static bool read_commands(void)
             return any;
         }
         any = true;
+        /* RTCM from SW Maps, mixed in with any text commands. */
+        rtcm_frame_push(&s_rtcm, (const uint8_t *)buf, (size_t)n, on_rtcm_frame, NULL);
         for (int i = 0; i < n; i++) {
             char ch = buf[i];
             if (ch == '\r' || ch == '\n') {
+                uint64_t t = time_us_64();
                 s_cmd[s_cmd_n] = '\0';
-                command(s_cmd, time_us_64());
+                bool quiet = s_cmd_bin || (s_rtcm_last_us != 0 && t - s_rtcm_last_us < RTCM_QUIET_US);
+                command(s_cmd, t, quiet);
                 s_cmd_n = 0;
-            } else if (s_cmd_n < sizeof s_cmd - 1u) {
-                s_cmd[s_cmd_n++] = ch;
+                s_cmd_bin = false;
+            } else {
+                if ((uint8_t)ch < 0x20 ? ch != '\t' : (uint8_t)ch > 0x7E) s_cmd_bin = true;
+                if (s_cmd_n < sizeof s_cmd - 1u) s_cmd[s_cmd_n++] = ch;
             }
         }
     }
@@ -262,7 +340,7 @@ static bool read_commands(void)
  * the ring goes out in pieces, not record by record. */
 static bool send(uint64_t now)
 {
-    if (!s_on || ring_used() == 0) {
+    if ((!s_on && !s_nmea) || ring_used() == 0) {
         s_last_send = now;
         return false;
     }
@@ -295,6 +373,7 @@ static bool send(uint64_t now)
 void usb_log_init(void)
 {
     crc_init();
+    rtcm_frame_init(&s_rtcm);
     s_next_sec = time_us_64() + 1000000u;
 }
 
@@ -324,6 +403,8 @@ bool usb_log_poll(uint64_t now)
             edges_flush();
         }
         worked |= send(now);
+    } else if (s_nmea) {
+        worked |= send(now);
     }
     if (now >= s_next_sec) {
         s_bps = s_sent - s_sent_prev;
@@ -335,9 +416,24 @@ bool usb_log_poll(uint64_t now)
 
 bool usb_log_on(void) { return s_on; }
 
-void usb_log_status(usb_log_status_t *out)
+void usb_log_status(usb_log_status_t *out, uint64_t now)
 {
     out->on = s_on;
+    out->nmea_on = s_nmea;
+    out->nmea_lines = s_nmea_lines;
+    out->nmea_dropped = s_nmea_dropped;
+    out->rtcm_frames = s_rtcm.frames;
+    out->rtcm_crc_errors = s_rtcm.crc_errors;
+    out->rtcm_forwarded = s_rtcm_fwd;
+    out->rtcm_dropped = s_rtcm_other;
+    out->rtcm_refused = s_rtcm_refused;
+    out->rtcm_last_type = s_rtcm_last_type;
+    if (s_rtcm_last_us == 0) {
+        out->rtcm_age_ms = -1;
+    } else {
+        uint64_t ms = now > s_rtcm_last_us ? (now - s_rtcm_last_us) / 1000u : 0u;
+        out->rtcm_age_ms = ms > INT32_MAX ? INT32_MAX : (int32_t)ms;
+    }
     out->bytes_per_s = s_bps;
     out->dropped_bytes = s_drop_total;
     out->dropped_recs = s_drop_recs_total;

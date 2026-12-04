@@ -44,9 +44,12 @@ Pass them on the `cmake -S` line with `-D<option>=<value>`. Change one by runnin
 
 | Option | Values (default first) | Meaning |
 |---|---|---|
+| `PICO_BOARD` | `pico2_w`, `pico2` | The board: Pico 2 W, or a plain Pico 2 with no radio. On `pico2` the W5500 is required and always on, and the web pages are served over it (`WEB_MODE=always`, with `ETH_STACK=lwip`); `WEB_MODE=switch` is refused there, and `off` builds a unit that can't be configured (`plans/pico-variants-and-options.md`). Use a build folder per board, e.g. `-B firmware/build-pico2`: a folder keeps its cached options |
+| `ETH_STACK` | `sockets` on `pico2_w`, `lwip` on `pico2` | How the W5500 is driven: its own UDP sockets, or socket 0 in MACRAW as an lwIP interface (`app/eth_netif.c`). `lwip` carries the same UDP channels (`$PAOGI`, RTCM, front unit, AgIO) and also ARP, ping and, on a `pico2`, the web pages. On a `pico2_w` it needs `WEB_MODE=off` |
 | `GNSS_ANTENNA_MODE` | `single`, `dual` | One antenna, or two for a UM982 with GNSS heading. The web page can override it (applied at reboot) |
 | `PLATFORM` | `pole`, `tractor`, `multirotor`, `fixed_wing` | When the GNSS course counts as a heading for the magnetometer calibration. `pole` also sets an antenna height of 2 m. The web page can override it (applied at reboot) |
 | `WEB_MODE` | `always`, `switch`, `off` | Wi-Fi and the web page always on; only when GPIO22 is pulled to GND at boot; or built without Wi-Fi |
+| `BLUETOOTH` | `on` on `pico2_w`, `off` on `pico2` | Bluetooth LE to SW Maps (the Nordic UART Service: `$GNGGA` / `$GNRMC` / `$GNGST` out at 10 Hz and the receiver's GSA / GSV at 1 Hz, RTCM in; `app/bt/bt_nus.c`, `plans/rtcm-over-bluetooth.md`). Built in, it starts at boot only when the survey pole is the platform, with or without Wi-Fi. Refused on `pico2` (no radio) |
 | `WIFI_MODE` | `auto`, `sta`, `ap` | Join a network and fall back to the open access point `OpenGINS` (192.168.4.1) if it hasn't joined within 30 s; station only; or the access point from boot |
 | `WIFI_STA_SSID` | see `firmware/CMakeLists.txt` | Network to join |
 | `WIFI_STA_PASSWORD` | empty (open network) | Password for that network |
@@ -69,7 +72,7 @@ It must report nothing in flash that is reachable from core 1 or the ISRs. If co
 
 ### Continuous integration
 
-`.github/workflows/build.yml` runs on every push to `main`, on pull requests and by hand. It builds the firmware in a Debian 13 container (`arm-none-eabi-gcc` 14.2, Pico SDK 2.3.1) in five configurations (`pole`; `tractor`; `tractor` with `dual`; `multirotor` with `WEB_MODE=switch`; `WEB_MODE=off`) and runs `check_ram_path.py` on each. It also runs the host tests below. Each configuration's `app.uf2` and `app.elf` can be downloaded from the run's artifacts.
+`.github/workflows/build.yml` runs on every push to `main`, on pull requests and by hand. It builds the firmware in a Debian 13 container (`arm-none-eabi-gcc` 14.2, Pico SDK 2.3.1) in six configurations (`pole`; `tractor`; `tractor` with `dual`; `multirotor` with `WEB_MODE=switch`; `WEB_MODE=off`; `tractor` on `PICO_BOARD=pico2`) and runs `check_ram_path.py` on each. It also runs the host tests below. Each configuration's `app.uf2` and `app.elf` can be downloaded from the run's artifacts.
 
 `.github/workflows/release.yml` makes a release from a version tag: push a tag such as `v0.1.0` (`git tag v0.1.0 && git push origin v0.1.0`). It runs the same build and tests, then publishes a GitHub release with a single file, `opengins-<tag>-AOG.uf2`. That is the `tractor` build for AgOpenGPS / AgOpenWeb, with a single antenna and the other options at their defaults. Only the two newest releases are kept. Older releases are deleted, but their tags stay.
 
@@ -163,9 +166,12 @@ gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_pole_aid.c firmware/ap
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_pole_mount.c firmware/app/pole_aid.c firmware/app/pole_mount_fit.c firmware/app/imu_calib_lsq.c -lm -o temp/test_pole_mount && temp/test_pole_mount
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_ground_point.c firmware/app/ground_point.c -lm -o temp/test_ground_point && temp/test_ground_point
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_paogi.c firmware/app/paogi.c -lm -o temp/test_paogi && temp/test_paogi
+gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_nmea_out.c firmware/app/nmea_out.c firmware/app/paogi.c -lm -o temp/test_nmea_out && temp/test_nmea_out
+gcc -O2 -Wall -Wextra -I firmware/app/web firmware/tools/test_jsonw.c firmware/app/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_rtcm_frame.c firmware/app/rtcm_frame.c -o temp/test_rtcm_frame && temp/test_rtcm_frame
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_aog_pgn.c firmware/app/aog_pgn.c firmware/app/rtcm_src.c -o temp/test_aog_pgn && temp/test_aog_pgn
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_clock_sync.c firmware/app/clock_sync.c -lm -o temp/test_clock_sync && temp/test_clock_sync
+gcc -O2 -Wall -Wextra -I firmware/app -I common firmware/tools/test_front_link.c firmware/app/front_link.c firmware/app/clock_sync.c -lm -o temp/test_front_link && temp/test_front_link
 gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/flow_io -I common firmware/app/flow_nav.c firmware/tools/test_flow_nav.c -lm -o temp/test_flow_nav && temp/test_flow_nav
 gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/flow_io -I common firmware/app/front_imu.c firmware/tools/test_front_imu.c -lm -o temp/test_front_imu && temp/test_front_imu
 gcc -O2 -Wall -Wextra -I common firmware/tools/test_flow_link.c -o temp/test_flow_link && temp/test_flow_link

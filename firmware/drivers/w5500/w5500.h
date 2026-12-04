@@ -1,12 +1,17 @@
 /*
- * WIZnet W5500 Ethernet controller on SPI, UDP sockets only
- * (plans/ethernet-w5500-agopenweb.md).
+ * WIZnet W5500 Ethernet controller on SPI: UDP sockets, or raw Ethernet
+ * frames on socket 0 (MACRAW) for a host IP stack such as lwIP
+ * (plans/ethernet-w5500-agopenweb.md, plans/pico-variants-and-options.md).
  *
  * A small register-level driver in place of WIZnet's ioLibrary: the W5500
  * runs the TCP/IP stack itself, and this firmware needs only static IP
  * settings, UDP sockets and the PHY link bit. Register map and SPI frame
- * format: W5500 datasheet v1.1, sections 2 (SPI frame), 4.1 (common
- * registers) and 4.2 (socket registers).
+ * format: W5500 datasheet v1.1 (docs/datasheets/W5500_ds_v110e.pdf),
+ * sections 2 (SPI frame), 4.1 (common registers) and 4.2 (socket
+ * registers). The MACRAW frame layout (a 2-byte length that counts itself,
+ * no FCS on receive, the FCS added by the chip on send) is not in the
+ * datasheet; it is taken from WIZnet's ioLibrary, Ethernet/socket.c
+ * (external/ioLibrary_Driver).
  *
  *  - SPI frame: 16-bit offset, control byte (block select, read/write,
  *    variable-length mode with CS framing), then the data.
@@ -40,6 +45,11 @@ extern "C" {
 #define W5500_E_TOO_BIG    (-104) /* more than the socket's free TX space    */
 #define W5500_E_TIMEOUT    (-105) /* a command did not finish                */
 #define W5500_E_SEND_FAIL  (-106) /* the previous send ended in TIMEOUT      */
+#define W5500_E_FRAME      (-107) /* a MACRAW frame length out of range       */
+
+/* Largest Ethernet frame in MACRAW, without the FCS: 14-byte header and a
+ * 1500-byte payload. */
+#define W5500_FRAME_MAX    1514u
 
 #define W5500_SOCKETS      8
 
@@ -70,6 +80,11 @@ typedef struct {
     uint8_t  dst_ip[W5500_SOCKETS][4];
     uint16_t dst_port[W5500_SOCKETS];
     bool     dst_set[W5500_SOCKETS];
+    /* MACRAW on socket 0: time_us_64() just before the last frame was read
+     * out of the chip (it arrived at most one poll interval earlier), and
+     * the frames dropped as malformed. */
+    uint64_t rx_us;
+    uint32_t raw_bad;
 } w5500_t;
 
 typedef struct {
@@ -113,6 +128,25 @@ int w5500_udp_send(w5500_t *w, unsigned sock, const uint8_t ip[4], uint16_t port
  * the rest discarded), 0 when there is none, or a negative error. ip and
  * port, if not NULL, get the sender. */
 int w5500_udp_recv(w5500_t *w, unsigned sock, uint8_t ip[4], uint16_t *port, void *buf, size_t cap);
+
+/* Opens socket 0 in MACRAW: every Ethernet frame on the wire is received
+ * (MAC filter off, so multicast such as mDNS gets through; broadcast on;
+ * IPv6 blocked), and frames are sent as they are. Give socket 0 all of the
+ * chip's buffer (tx_kb / rx_kb 16 for socket 0, 0 for the others) and open
+ * no other socket. Set the MAC with w5500_set_net() first; leave the
+ * chip's own IP at 0.0.0.0 so it doesn't answer for the host stack. */
+int w5500_macraw_open(w5500_t *w);
+
+/* Sends one frame (14 to W5500_FRAME_MAX bytes, without the FCS, which the
+ * chip adds). Waits up to about 2 ms for the previous frame to leave.
+ * Returns W5500_OK or a negative error (W5500_E_BUSY when the previous one
+ * still hasn't left; nothing is sent). */
+int w5500_macraw_send(w5500_t *w, const void *frame, size_t len);
+
+/* Next received frame into buf. Returns its length (copied up to cap, the
+ * rest discarded), 0 when there is none, or a negative error. rx_us is set
+ * before the read. */
+int w5500_macraw_recv(w5500_t *w, void *buf, size_t cap);
 
 const char *w5500_strerror(int rc);
 

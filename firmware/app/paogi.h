@@ -40,6 +40,17 @@ typedef struct {
     float    roll_deg;     /* positive right side down                      */
     float    pitch_deg;    /* positive nose up                              */
     float    yaw_rate_dps; /* positive clockwise; always sent               */
+
+    /* For the GGA / RMC sentences on Bluetooth (nmea_out.h), not $PAOGI. */
+    bool     date_valid;   /* UTC date of utc_ms                            */
+    uint16_t year;
+    uint8_t  month, day;
+    bool     geoid_sep_valid;
+    float    geoid_sep_m;  /* geoid above the ellipsoid (GGA field 11)      */
+    bool     course_valid; /* the direction of travel, only while moving    */
+    float    course_deg;   /* clockwise from true north                     */
+    bool     sd_valid;     /* position 1-sigma, for GST                     */
+    float    sd_lat_m, sd_lon_m, sd_alt_m;
 } paogi_fix_t;
 
 /* What main.c knows when a sentence is due, turned into the fields by
@@ -54,9 +65,13 @@ typedef struct {
     double   lat_deg, lon_deg, h_ell_m;
     bool     have_undulation;
     float    undulation_m;   /* the receiver's, for the height above MSL     */
+    bool     have_sd;        /* 1-sigma of that position (the filter's, or
+                                the receiver's), north, east, down [m]      */
+    float    sd_n_m, sd_e_m, sd_d_m;
 
     /* The receiver's last epoch. */
     bool     have_nav;
+    uint16_t week;           /* GPS week, for the date (0: no date)          */
     uint32_t tow_ms;         /* GPS time of week                             */
     int      leap_s;         /* GPS - UTC                                    */
     int64_t  ins_dt_ms;      /* filter output time - epoch time, added to the
@@ -73,6 +88,7 @@ typedef struct {
     float    vel_n_mps, vel_e_mps;
     bool     rx_speed_valid; /* fresh                                        */
     float    rx_speed_mps;
+    float    rx_track_deg;   /* the receiver's course over ground            */
 
     /* Attitude: the filter's best source on a live IMU (roll, pitch), and
      * whether its yaw is the INS's in FULL or COASTING (the heading). */
@@ -90,11 +106,17 @@ typedef struct {
     float    gyr_bias[3];
 } paogi_in_t;
 
+/* Below this speed the course is left empty (a standing pole's velocity
+ * noise points anywhere). */
+#define PAOGI_COURSE_MIN_MPS 0.3f
+
 /* The fields from the inputs: quality 0 without a position; the receiver's
  * quality while it is the source or fresh; 6 while the filter runs on with
  * no fresh receiver position; the heading only with heading_ok while the
  * filter navigates and its yaw 1-sigma is known and at most
- * heading_max_sd_deg; the yaw rate as the NED yaw rate, clockwise positive. */
+ * heading_max_sd_deg; the yaw rate as the NED yaw rate, clockwise positive;
+ * the course from the same velocity as the speed, from PAOGI_COURSE_MIN_MPS
+ * on; the date from the GPS week (with the time). */
 void paogi_fill(const paogi_in_t *in, paogi_fix_t *f);
 
 /* Writes the sentence with its checksum and "\r\n" into buf, NUL-terminated.

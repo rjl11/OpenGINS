@@ -265,7 +265,7 @@ def schedule(seed, cycles):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dev", default="/dev/ttyUSB0")
-    ap.add_argument("--rtcm-host", default="198.51.100.47")
+    ap.add_argument("--rtcm-host", default="198.51.100.98")
     ap.add_argument("--rtcm-port", type=int, default=5016)
     ap.add_argument("--block-min", type=float, default=45.0)
     ap.add_argument("--nav-period", default="0.2", help="BESTNAVA period [s]")

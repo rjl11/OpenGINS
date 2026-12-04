@@ -1,8 +1,13 @@
 /*
  * Wi-Fi station and web server (plans/web-config-server.md, Phase 2).
  *
- * Core 0 only. lwIP runs in the background (pico_cyw43_arch_lwip_threadsafe_
- * background); this module never blocks the main loop except in web_init().
+ * Core 0 only. On a Pico 2 W lwIP runs in the background on the CYW43439
+ * (pico_cyw43_arch_lwip_threadsafe_background); this module never blocks the
+ * main loop except in web_init(). On a plain Pico 2 (APP_BOARD_HAS_WIFI 0)
+ * the same pages are served over the W5500 by lwIP polled from the main
+ * loop (app/eth_netif.h, plans/pico-variants-and-options.md); there is no
+ * Wi-Fi state (WEB_WIFI_OFF, empty SSID) and the POST handler runs in the
+ * main loop.
  *
  * Pages: / (index.html, compiled into flash) and /status.json, which serves
  * the last JSON text handed in with web_set_status_json().
@@ -74,8 +79,10 @@ typedef enum {
 /* Largest document. /status.json is about 3.1 KB with everything on (the
  * ground point's fields took it past the old 3072 on 2026-11-16, and the
  * cut-off text froze the pages). Each step costs six buffers: one per doc
- * and one per transfer slot. */
-#define WEB_DOC_MAX  4096
+ * and one per transfer slot. 3.4 KB on 2026-11-25 with the UM980 running;
+ * raised to 5 KB for the "front" object (front unit on Wi-Fi or Ethernet,
+ * up to about 0.5 KB), 2026-11-27. */
+#define WEB_DOC_MAX  5120
 
 /* The text served for doc until the next call. Copied. Main loop only. */
 void web_set_doc(web_doc_t doc, const char *json, size_t len);

@@ -1,0 +1,10 @@
+# Command line of the flow service (flow.service), one line, no quotes.
+# Copied to /etc/default/flow by install.sh only if that file doesn't exist,
+# so local changes are kept. After a change: sudo systemctl restart flow
+#
+# --udp auto: the Pico is found by its beacon on UDP port 5800 (its settings,
+# broadcast once a second while it has no unit), on Wi-Fi or Ethernet, DHCP
+# or not. A fixed address instead: --udp 192.168.5.124 (the W5500's default).
+# Add --tm171 DEV and --lidar DEV (or --lidar-i2c DEV --lidar-drdy CHIP:LINE)
+# once those sensors are fitted; options in pi/flow/README.md, "Run".
+FLOW_ARGS=--udp auto --fps 100 --exposure-us 2000 --gain 4

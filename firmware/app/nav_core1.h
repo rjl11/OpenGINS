@@ -93,6 +93,8 @@ typedef struct {
     float    rpy_rad[3];   /* best source: INS, else AHRS, else ARS         */
     bool     pos_valid;
     double   llh[3];       /* lat [rad], lon [rad], ellipsoid height [m]    */
+    bool     pos_sd_valid;
+    float    pos_sd_ned[3]; /* the INS position 1-sigma, north east down [m] */
     bool     vel_valid;
     float    vel_ned[3];
     bool     height_valid;

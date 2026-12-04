@@ -445,7 +445,7 @@ void field_io_print_status(void)
     print_flow();
 
     usb_log_status_t ls;
-    usb_log_status(&ls);
+    usb_log_status(&ls, time_us_64());
     if (ls.on) {
         printf("LOG   on  %lu B/s  dropped %lu B in %lu records  ring max %lu B\n", (unsigned long)ls.bytes_per_s,
                (unsigned long)ls.dropped_bytes, (unsigned long)ls.dropped_recs, (unsigned long)ls.ring_max);
@@ -528,7 +528,7 @@ void field_io_json(jw_t *w)
     jw_end(w, '}');
 
     usb_log_status_t ls;
-    usb_log_status(&ls);
+    usb_log_status(&ls, time_us_64());
     jw_obj(w, "usb_log");
     jw_bool(w, "on", ls.on);
     jw_int(w, "bytes_per_s", ls.bytes_per_s);

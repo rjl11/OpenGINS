@@ -70,6 +70,9 @@ if(LIBCAMERA_FOUND)
   target_sources(flow PRIVATE src/camera.cpp)
   target_compile_definitions(flow PRIVATE FLOW_WITH_LIBCAMERA)
   target_link_libraries(flow PRIVATE PkgConfig::LIBCAMERA)
+  # Raspberry Pi OS's libcamera (0.8) uses std::span in its headers, so the
+  # target that includes them is C++20; the rest stays C++17.
+  target_compile_features(flow PRIVATE cxx_std_20)
   message(STATUS "flow: libcamera ${LIBCAMERA_VERSION}, camera capture built")
 else()
   message(WARNING "flow: libcamera not found, camera capture through V4L2 only")

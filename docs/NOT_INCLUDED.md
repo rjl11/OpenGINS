@@ -23,6 +23,7 @@ plans to work. The bench records are not published.
 - `docs/datasheets/TransducerM_TM210_Datasheet_EN_V126-R.pdf`
 - `docs/datasheets/UM980_Datasheet.pdf`
 - `docs/datasheets/UM980_User Manual_EN_R1.10.pdf`
+- `docs/datasheets/W5500_ds_v110e.pdf`
 - `docs/datasheets/adis16465.pdf`
 - `docs/datasheets/bst-bmp581-ds004.pdf`
 - `docs/datasheets/um982-user-manual-en-r1-1.pdf`
