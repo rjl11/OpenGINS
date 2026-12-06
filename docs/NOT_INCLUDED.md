@@ -49,5 +49,6 @@ plans to work. The bench records are not published.
 - `docs/ublox/ZED-F9P_IntegrationManual_UBX-18010802.pdf`
 - `docs/ublox/u-blox-F9-HPG-1.13_InterfaceDescription_UBX-21023318.pdf`
 - `docs/ublox/u-blox-F9-HPG-1.32_InterfaceDescription_UBX-22008968.pdf`
+- `docs/ublox/u-blox-F9-HPG-1.50_InterfaceDescription_UBXDOC-963802114-12815.pdf`
 - `docs/ublox/u-blox-F9-HPG-1.51_InterfaceDescription_UBXDOC-963802114-13124.pdf`
 - `docs/ublox/u-center_Userguide_UBX-13005250.pdf`

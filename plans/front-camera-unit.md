@@ -119,6 +119,8 @@ That replaces one roll over the whole antenna height. At 3 m, 1° of cab sway ta
 - **Bench checks:** with the antenna height 0 in AgOpenWeb, the shown position must not move when the unit is rolled; whatever else AgOpenWeb uses the roll for (display, a roll correction for steering) still works.
 
 ## Rangefinder: TF-Luna
+
+The survey pole uses the same part on the Pico's own I2C1 to measure its length without a rod ([rodless-pole.md](rodless-pole.md)).
 Bought 2026-11-20 (Waveshare's [TF-Luna wiki](https://www.waveshare.com/wiki/TF-Luna_LiDAR_Range_Sensor)). Figures below are from Benewake's product manual, `docs/datasheets/SJ-PM-TF-Luna_A05_Product_Manual.pdf`, and its two-page datasheet, `docs/datasheets/SJ-GU-TF-Luna_A05_Datasheet.pdf`; none measured here yet. The datasheet adds: the 0.2–8 m / 0.2–2.5 m ranges hold outdoors at 90 klux too (both at 25 °C on a white board); output 1–250 Hz (500/n); ≤ 0.35 W; I2C slave up to 400 kbit/s at default address 0x10 (0x08–0x77); storage −20 to 75 °C. It gives the height as 12.5 mm where its own drawing, the manual and Waveshare's wiki show 13.5 mm over the lens rims (12 mm body); the housing uses the drawing.
 
 What Waveshare's wiki adds to Benewake's documents (read 2026-11-25; its spec table repeats the datasheet):

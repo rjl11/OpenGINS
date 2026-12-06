@@ -54,6 +54,7 @@ endif()
 
 add_subdirectory(drivers/uart_dma)
 add_subdirectory(drivers/bmp581)
+add_subdirectory(drivers/tfluna)
 add_subdirectory(drivers/tm210)
 add_subdirectory(drivers/um980)
 add_subdirectory(drivers/ublox_f9p)
@@ -74,6 +75,7 @@ add_executable(app
     app/imu_calib_acc.c
     app/imu_calib_lsq.c
     app/imu_calib_mag.c
+    app/imu_calib_magchk.c
     app/imu_calib_rot.c
     app/field_io.c
     app/speed_ppm.c
@@ -82,6 +84,7 @@ add_executable(app
     app/geoid.c
     app/geoid_grid.c
     app/ground_point.c
+    app/lidar_range.c
     app/pole_aid.c
     app/pole_mount.c
     app/pole_mount_fit.c
@@ -293,6 +296,7 @@ target_link_libraries(app PRIVATE
     hardware_adc
     uart_dma
     bmp581
+    tfluna
     tm210
     um980
     ublox_f9p
@@ -321,6 +325,14 @@ pico_enable_stdio_uart(app 0)
 # also holds the whole 1 Hz status text (about 3.2 KB), which with 2 KB
 # waited for the host for up to 1.5 ms.
 target_compile_definitions(app PRIVATE CFG_TUD_CDC_TX_BUFSIZE=4096)
+
+# How long printf on USB waits for room before dropping the text: 1 ms instead
+# of the SDK's 500 ms. A host that keeps the port open without reading (a
+# stopped `cat`, a paused script) otherwise blocked core 0 for 500 ms, longer
+# than the 8 KB IMU ring holds (about 146 ms), so the ring overflowed and
+# core 1 went without IMU samples. The wait counts from the last time there
+# was room, so a stalled host costs 1 ms once, not per call.
+target_compile_definitions(app PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=1000)
 
 # Shared IRQ handler slots: the SDK default (6 with stdio_usb) is used up by
 # USB, CYW43 and the GPIO raw handlers (PPS, BMP581 INT, the speed inputs,

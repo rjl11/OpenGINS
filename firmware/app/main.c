@@ -37,6 +37,7 @@
 #include "geoid.h"
 #include "ground_point.h"
 #include "imu_calib.h"
+#include "lidar_range.h"
 #include "nav_core1.h"
 #include "nav_suite.h"
 #include "nmea_out.h"
@@ -44,6 +45,7 @@
 #include "pole_mount.h"
 #include "reset_reason.h"
 #include "settings.h"
+#include "tfluna.h"
 #include "tm210.h"
 #include "uart_dma.h"
 #include "gnss_rx.h"
@@ -84,6 +86,16 @@ static uart_dma_t s_imu_port, s_gnss_port;
 static tm210_t s_imu;
 static bmp581_t s_baro;
 static bool s_baro_ok;
+
+/* Rodless survey pole (plans/rodless-pole.md): the TF-Luna on I2C1 beside
+ * the BMP581, polled only while settings_rodless(); its readings in a short
+ * median window (lidar_range.h) set the pole length in best_position(). */
+static tfluna_t s_lidar;
+static bool s_lidar_ok;
+static lidar_range_t s_lidar_rng;
+static tfluna_sample_t s_last_lidar;
+static bool s_have_lidar;
+static uint32_t s_lidar_hz; /* readings in the last status second */
 
 static tm210_sample_t s_last_imu;
 
@@ -343,7 +355,9 @@ static void nav_params_from_settings(nav_params_t *p, const settings_t *s)
     /* Zeroed first: apply_live() compares two of these with memcmp, and the
      * bools leave padding. */
     memset(p, 0, sizeof *p);
-    p->use_mag = s->sensor_mag != 0;
+    /* Withheld while a new magnetometer set is learned after a move
+     * (imu_calib.h, Phase 6): a wrong one is worse than none. */
+    p->use_mag = s->sensor_mag != 0 && !imu_calib_mag_withheld();
     p->use_baro = s->sensor_baro != 0;
     for (int i = 0; i < 3; i++) {
         p->leverarm_m[i] = s->leverarm_m[i];
@@ -371,8 +385,10 @@ static void nav_params_from_settings(nav_params_t *p, const settings_t *s)
     p->offset_rw_mps = s->offset_rw_mps;
     p->offset_baro_sd_m = s->offset_baro_sd_m;
     /* Pole aiding: the tip is the antenna height below the antenna, along
-     * the pole axis (body down, or the learned axis, pole_mount.h). */
-    float h_ant = settings_ant_height(s, plat);
+     * the pole axis (body down, or the learned axis, pole_mount.h). Not
+     * while rodless: a hand-held unit has no planted tip, and the lidar's
+     * moving range must never reach the tip constraint on core 1. */
+    float h_ant = settings_rodless(s, plat) ? 0.0f : settings_ant_height(s, plat);
     p->pole_aid = plat == APP_PLATFORM_POLE && h_ant > 0.0f;
     float u[3];
     pole_mount_axis(u);
@@ -413,6 +429,43 @@ static bool baro_start(void)
         return false;
     }
     printf("[bmp581] running at 0x%02x\n", s_baro.cfg.addr);
+    return true;
+}
+
+/* The rodless pole's TF-Luna on I2C1. The bus is the BMP581's: set up (and
+ * a held SDA clocked free) here only while the barometer isn't running (off,
+ * or not found); while it runs, a held bus stalls it too, and its own
+ * re-init recovers the bus. */
+static bool lidar_start(void)
+{
+    tfluna_config_t cfg;
+    tfluna_default_config(&cfg);
+    cfg.i2c = PIN_TFLUNA_I2C;
+    if (!s_baro_ok) {
+        cfg.sda_pin = PIN_TFLUNA_SDA;
+        cfg.scl_pin = PIN_TFLUNA_SCL;
+    }
+    cfg.baud_hz = TFLUNA_I2C_HZ;
+    cfg.addr = TFLUNA_I2C_ADDR;
+    cfg.rate_hz = APP_LIDAR_RATE_HZ;
+    lidar_range_reset(&s_lidar_rng);
+    /* tfluna_init() clears the counters: keep them across a lost and found
+     * sensor, so the status rate (samples per second) never steps back and
+     * the error counts add up. */
+    const tfluna_stats_t keep = s_lidar.stats;
+    int rc = tfluna_init(&s_lidar, &cfg);
+    _Static_assert(sizeof keep % sizeof(uint32_t) == 0, "tfluna_stats_t: all uint32_t");
+    for (size_t i = 0; i < sizeof keep / sizeof(uint32_t); i++) {
+        ((uint32_t *)&s_lidar.stats)[i] += ((const uint32_t *)&keep)[i];
+    }
+    if (rc != TFLUNA_OK) {
+        static int s_last_rc = 1;
+        if (rc != s_last_rc) printf("[tfluna] init failed: %s (%d), retrying\n", tfluna_strerror(rc), rc);
+        s_last_rc = rc;
+        return false;
+    }
+    printf("[tfluna] running at 0x%02x, firmware %u.%u.%u, %u Hz\n", cfg.addr, s_lidar.version[0],
+           s_lidar.version[1], s_lidar.version[2], (unsigned)cfg.rate_hz);
     return true;
 }
 
@@ -622,11 +675,16 @@ static void print_calib_mag(const imu_calib_status_t *c)
 {
     printf("CALIB mag   %s  %s\n", c->mag_applied ? "applied" : "not applied",
            c->mag_state ? c->mag_state : "");
-    printf("      samples %lu/54 (this boot %lu, outliers %lu)  coverage %.3f"
+    printf("      samples %lu/54 (this boot %lu, outliers %lu, dropped by the fit %lu)  coverage %.3f"
            "  reference %lu (this boot %lu, yaw from %s)\n",
            (unsigned long)c->mag_bins, (unsigned long)c->mag_groups_boot,
-           (unsigned long)c->mag_outliers, (double)c->mag_coverage, (unsigned long)c->mag_n_ref,
+           (unsigned long)c->mag_outliers, (unsigned long)c->mag_dropped, (double)c->mag_coverage, (unsigned long)c->mag_n_ref,
            (unsigned long)c->mag_ref_boot, c->mag_ref_source ? c->mag_ref_source : "no GNSS heading");
+    printf("      check    %s  (bad %d dirs %.0f s, good %d dirs %.0f s, heading bad %.0f good %.0f s)"
+           "  periods %lu\n",
+           c->mag_check ? c->mag_check : "", c->mag_chk.bad_dirs, (double)c->mag_chk.bad_s,
+           c->mag_chk.good_dirs, (double)c->mag_chk.good_s, (double)c->mag_chk.hdg_bad_s,
+           (double)c->mag_chk.hdg_good_s, (unsigned long)c->mag_periods);
     if (c->mag_applied) {
         print_mag_cal("in use ", &c->mag_use);
         printf("\n");
@@ -745,6 +803,13 @@ typedef struct {
     float       tilt_deg;  /* body down axis from the vertical, if an attitude */
     float       axis_sd_deg; /* its 1-sigma from the INS, -1 = no INS attitude */
     double      ant_lat_deg, ant_lon_deg, ant_h_ell_m;
+    /* Rodless pole (settings_rodless()): ant_height_m is the lidar's range
+     * plus its offset, range_sd_m the range's 1-sigma. hold names why there
+     * is no position although the antenna has one ("no range", "no
+     * attitude"), else NULL. */
+    bool        rodless;
+    float       range_sd_m;
+    const char *hold;
 } best_pos_t;
 
 /* now - t, 0 if t is later: the caller's now may be from before the
@@ -775,6 +840,7 @@ static void best_position(const nav_output_t *o, uint64_t now, best_pos_t *b)
      * (APP_GROUND_TILT_MAX_SD_DEG), else straight down, as for a levelled
      * pole: the AHRS / ARS attitudes have no uncertainty to check, and a
      * wrong yaw would throw a leaning pole's tip the wrong way. */
+    const bool rodless = settings_rodless(&s_settings, settings_platform(&s_boot_settings));
     float h_ant = settings_ant_height(&s_settings, settings_platform(&s_boot_settings));
     if (b->source[0] == 'n') return;
     bool ins = b->source[0] == 'i';
@@ -797,6 +863,19 @@ static void best_position(const nav_output_t *o, uint64_t now, best_pos_t *b)
         b->ant_lon_deg = b->lon_deg;
         b->ant_h_ell_m = b->h_ell_m;
     }
+    if (rodless) {
+        /* The pole length from the lidar. Without a good range there is no
+         * position at all: never the antenna, never the rod's length. */
+        b->rodless = true;
+        lidar_range_out_t lr;
+        if (!s_lidar_ok || !lidar_range_get(&s_lidar_rng, now, &lr)) {
+            b->hold = "no range";
+            b->source = "none";
+            return;
+        }
+        h_ant = lidar_rodless_height(lr.range_m, s_settings.lidar_offset_m);
+        b->range_sd_m = lr.sd_m;
+    }
     if (!(h_ant > 0.0f)) return; /* no ground point: lat/lon/h stay the output */
     /* The pole axis in the body frame (pole_mount.h): the body down axis
      * unless a learned one is in use. */
@@ -813,6 +892,14 @@ static void best_position(const nav_output_t *o, uint64_t now, best_pos_t *b)
             b->axis_sd_deg = (float)(ground_axis_sd(rpy, o->rpy_sd_rad) * DEG);
             if (b->axis_sd_deg <= APP_GROUND_TILT_MAX_SD_DEG) att = rpy;
         }
+    }
+    /* Rodless: a hand-held unit is not levelled, so straight down would put
+     * the point range * sin(tilt) off (26 cm at 1.5 m and 10 deg). No
+     * attitude passing the gate, no position. */
+    if (rodless && att == NULL) {
+        b->hold = "no attitude";
+        b->source = "none";
+        return;
     }
     /* From the antenna, along the axis with an attitude; straight down
      * without one: a levelled pole's axis is the true vertical, not the
@@ -1011,21 +1098,27 @@ static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth, 
     /* 1-sigma for GST: the filter's, with the tilt's share at the pole tip
      * (the antenna height times the pole axis' 1-sigma), or the receiver's. */
     if (ins && o->pos_sd_valid) {
-        float n = o->pos_sd_ned[0], e = o->pos_sd_ned[1];
-        if (bp.ground && bp.tilted && bp.axis_sd_deg > 0.0f) {
-            float t = bp.ant_height_m * bp.axis_sd_deg * 0.017453293f;
-            n = sqrtf(n * n + t * t);
-            e = sqrtf(e * e + t * t);
-        }
         in.have_sd = true;
-        in.sd_n_m = n;
-        in.sd_e_m = e;
+        in.sd_n_m = o->pos_sd_ned[0];
+        in.sd_e_m = o->pos_sd_ned[1];
         in.sd_d_m = o->pos_sd_ned[2];
     } else if (!ins && bp.source[0] == 'g') {
         in.have_sd = true;
         in.sd_n_m = s_last_nav.sd_lat_m;
         in.sd_e_m = s_last_nav.sd_lon_m;
         in.sd_d_m = s_last_nav.sd_hgt_m;
+    }
+    if (in.have_sd && bp.ground) {
+        /* The ground point's own share, whichever source the antenna came
+         * from: the antenna height times the pole axis' 1-sigma, and
+         * rodless the range's error, mostly along the (near vertical) pole
+         * axis. */
+        if (bp.tilted && bp.axis_sd_deg > 0.0f) {
+            float t = bp.ant_height_m * bp.axis_sd_deg * 0.017453293f;
+            in.sd_n_m = sqrtf(in.sd_n_m * in.sd_n_m + t * t);
+            in.sd_e_m = sqrtf(in.sd_e_m * in.sd_e_m + t * t);
+        }
+        if (bp.rodless) in.sd_d_m = sqrtf(in.sd_d_m * in.sd_d_m + bp.range_sd_m * bp.range_sd_m);
     }
 
     in.have_nav = s_have_nav;
@@ -1419,6 +1512,24 @@ static void print_status(uint64_t now, uint32_t baro_hz)
         printf("BARO  not found\n");
     }
 
+    if (settings_rodless(&s_settings, settings_platform(&s_boot_settings))) {
+        const tfluna_stats_t *ls = &s_lidar.stats;
+        lidar_range_out_t lr;
+        bool ok = s_lidar_ok && lidar_range_get(&s_lidar_rng, now, &lr);
+        if (!s_lidar_ok) {
+            printf("LIDAR not found (TF-Luna on I2C1 at 0x%02x; rodless: no position)\n", TFLUNA_I2C_ADDR);
+        } else {
+            printf("LIDAR %-15s %4lu Hz  range %.2f m sd %.3f (%d/%d good)  last %s %.2f m amp %u"
+                   "  weak %lu  overload %lu  out of range %lu  i2c errors %lu  settings refused %lu  reinits %lu\n",
+                   ok ? "run" : "no range", (unsigned long)s_lidar_hz, ok ? (double)lr.range_m : 0.0,
+                   ok ? (double)lr.sd_m : 0.0, lr.n_ok, lr.n,
+                   s_have_lidar ? tfluna_status_name(s_last_lidar.status) : "-", (double)s_last_lidar.range_m,
+                   (unsigned)s_last_lidar.amp, (unsigned long)ls->low_amp, (unsigned long)ls->overload,
+                   (unsigned long)ls->out_of_range, (unsigned long)ls->i2c_errors,
+                   (unsigned long)ls->config_errors, (unsigned long)ls->reinits);
+        }
+    }
+
     field_io_print_status();
 
     const cpu_load_result_t *c0 = &s_load0_res, *c1 = &o.load;
@@ -1469,6 +1580,9 @@ static void print_status(uint64_t now, uint32_t baro_hz)
             printf("last fusion %ld ms ago", (long)o.mag_fusion_age_ms);
         }
         printf("  north %s\n", mag_north_name(&o));
+        if (imu_calib_mag_withheld()) {
+            printf("      withheld: re-learning the magnetometer calibration after a move (calib.html)\n");
+        }
         print_pole(&o.pole);
         if (o.pos_valid) {
             printf("      lat %.8f  lon %.8f  h %.3f m\n", o.llh[0] * DEG, o.llh[1] * DEG, o.llh[2]);
@@ -1497,7 +1611,10 @@ static void print_status(uint64_t now, uint32_t baro_hz)
 
     best_pos_t bp;
     best_position(&o, now, &bp);
-    if (bp.source[0] == 'n') {
+    if (bp.source[0] == 'n' && bp.hold) {
+        printf("POS   none (rodless: %s; the antenna is at lat %.8f  lon %.8f  h %.3f m)\n", bp.hold,
+               bp.ant_lat_deg, bp.ant_lon_deg, bp.ant_h_ell_m);
+    } else if (bp.source[0] == 'n') {
         printf("POS   none (no filter solution, no recent receiver fix)\n");
     } else {
         printf("POS   from %s%s%s%s  lat %.8f  lon %.8f  h %.3f m (ellipsoid)\n",
@@ -1509,8 +1626,8 @@ static void print_status(uint64_t now, uint32_t baro_hz)
             printf("      h %.3f m above the geoid (%s)\n", bp.h_ell_m - (double)n, model);
         }
         if (bp.ground) {
-            printf("      ground point %.3f m below the antenna, %s", (double)bp.ant_height_m,
-                   bp.tilted ? "along the body down axis" : "straight down");
+            printf("      ground point %.3f m below the antenna%s, %s", (double)bp.ant_height_m,
+                   bp.rodless ? " (lidar)" : "", bp.tilted ? "along the body down axis" : "straight down");
             if (bp.axis_sd_deg >= 0.0f) {
                 printf(" (tilt %.1f deg, axis sd %.2f deg, gate %.1f)", (double)bp.tilt_deg,
                        (double)bp.axis_sd_deg, (double)APP_GROUND_TILT_MAX_SD_DEG);
@@ -1600,7 +1717,7 @@ static void jw_load(jw_t *w, const char *key, const cpu_load_result_t *r)
 /* The same data as print_status(), as JSON for /status.json. */
 static void publish_status_json(uint64_t now, uint32_t baro_hz)
 {
-    static char buf[WEB_DOC_MAX];
+    char *const buf = web_json_scratch(); /* shared: web.h */
     const tm210_stats_t *is = tm210_stats(&s_imu);
     gnss_rx_stats_t gs_s;
     gnss_rx_stats(&gs_s);
@@ -1612,7 +1729,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
 
     nav_get_output(&o);
     web_get_info(&wi);
-    jw_init(&w, buf, sizeof buf);
+    jw_init(&w, buf, WEB_DOC_MAX);
     jw_obj(&w, NULL);
     jw_str(&w, "fw", app_fw_version);
     jw_str(&w, "fw_date", app_fw_date);
@@ -1919,6 +2036,41 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     }
     jw_end(&w, '}');
 
+    /* The rodless pole's TF-Luna (plans/rodless-pole.md). */
+    jw_obj(&w, "lidar");
+    {
+        bool rodless = settings_rodless(&s_settings, settings_platform(&s_boot_settings));
+        jw_bool(&w, "rodless", rodless);
+        if (rodless) {
+            jw_bool(&w, "found", s_lidar_ok);
+            lidar_range_out_t lr;
+            bool ok = s_lidar_ok && lidar_range_get(&s_lidar_rng, now, &lr);
+            jw_bool(&w, "valid", ok);
+            if (s_lidar_ok) {
+                const tfluna_stats_t *ls = &s_lidar.stats;
+                jw_int(&w, "rate_hz", s_lidar_hz);
+                if (ok) {
+                    jw_num(&w, "range_m", (double)lr.range_m, 3);
+                    jw_num(&w, "sd_m", (double)lr.sd_m, 3);
+                }
+                jw_int(&w, "n_good", lr.n_ok);
+                jw_int(&w, "n", lr.n);
+                if (lr.n_ok) jw_num(&w, "age_ms", (double)lr.age_us * 1e-3, 0);
+                if (s_have_lidar) {
+                    jw_str(&w, "last", tfluna_status_name(s_last_lidar.status));
+                    jw_int(&w, "amp", s_last_lidar.amp);
+                }
+                jw_int(&w, "low_amp", ls->low_amp);
+                jw_int(&w, "overload", ls->overload);
+                jw_int(&w, "out_of_range", ls->out_of_range);
+                jw_int(&w, "i2c_errors", ls->i2c_errors);
+                jw_int(&w, "config_errors", ls->config_errors);
+                jw_int(&w, "reinits", ls->reinits);
+            }
+        }
+    }
+    jw_end(&w, '}');
+
     field_io_json(&w);
 
     jw_obj(&w, "cpu");
@@ -2005,6 +2157,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_obj(&w, "position");
     jw_str(&w, "source", bp.source);
     if (bp.fix) jw_str(&w, "fix", bp.fix);
+    if (bp.hold) jw_str(&w, "hold", bp.hold);
     if (bp.source[0] != 'n') {
         jw_num(&w, "lat_deg", bp.lat_deg, 8);
         jw_num(&w, "lon_deg", bp.lon_deg, 8);
@@ -2013,6 +2166,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         jw_str(&w, "point", bp.ground ? "ground" : "antenna");
         if (bp.ground) {
             jw_num(&w, "ant_height_m", (double)bp.ant_height_m, 3);
+            if (bp.rodless) jw_num(&w, "range_sd_m", (double)bp.range_sd_m, 3);
             jw_bool(&w, "tilted", bp.tilted);
             jw_bool(&w, "cab_roll", bp.cab);
             if (bp.cab) {
@@ -2038,9 +2192,14 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     if (o.t_us != 0) {
         /* "withheld": the pole's trust gate keeps the magnetometer from the
          * filer, so the AHRS can be off for that reason alone. */
-        const bool gated = o.pole.active && !o.pole.mag_trusted;
+        const bool relearn = imu_calib_mag_withheld();
+        const bool gated = relearn || (o.pole.active && !o.pole.mag_trusted);
         char why[160];
-        mag_reason(&o.pole, why, sizeof why);
+        if (relearn) {
+            snprintf(why, sizeof why, "re-learning the calibration after a move");
+        } else {
+            mag_reason(&o.pole, why, sizeof why);
+        }
         jw_obj(&w, "mag");
         jw_str(&w, "state", o.ahrs_valid ? "run" : (gated ? "withheld" : "off"));
         jw_int(&w, "samples_hz", s_mag_hz);
@@ -2127,11 +2286,11 @@ static void calib_group_head(jw_t *w, const imu_calib_status_t *c, int g, bool a
 /* /calib.json: every calibration group in detail (imu_calib.h). */
 static void publish_calib_json(void)
 {
-    static char buf[WEB_DOC_MAX];
+    char *const buf = web_json_scratch(); /* shared: web.h */
     imu_calib_status_t c;
     imu_calib_status(&c);
     jw_t w;
-    jw_init(&w, buf, sizeof buf);
+    jw_init(&w, buf, WEB_DOC_MAX);
     jw_obj(&w, NULL);
     jw_int(&w, "record", c.rec_seq);
     jw_str(&w, "imu_id", calib_id_name(c.id_state));
@@ -2223,6 +2382,7 @@ static void publish_calib_json(void)
     jw_int(&w, "samples", c.mag_bins);
     jw_int(&w, "samples_boot", c.mag_groups_boot);
     jw_int(&w, "outliers", c.mag_outliers);
+    jw_int(&w, "dropped", c.mag_dropped);
     jw_num(&w, "coverage", (double)c.mag_coverage, 3);
     jw_int(&w, "reference", c.mag_n_ref);
     jw_int(&w, "reference_boot", c.mag_ref_boot);
@@ -2232,6 +2392,19 @@ static void publish_calib_json(void)
         jw_num(&w, "rms_before_ut", (double)c.mag_ell.rms_before, 2);
         jw_num(&w, "rms_after_ut", (double)c.mag_ell.rms_after, 2);
     }
+    jw_end(&w, '}');
+    /* Phase 6: does the set in use still fit (the unit moved)? */
+    jw_obj(&w, "check");
+    jw_str(&w, "says", c.mag_check ? c.mag_check : "");
+    jw_bool(&w, "relearn", c.mag_relearn);
+    jw_bool(&w, "withheld", c.mag_withheld);
+    jw_int(&w, "periods", c.mag_periods);
+    jw_int(&w, "bad_dirs", c.mag_chk.bad_dirs);
+    jw_num(&w, "bad_s", (double)c.mag_chk.bad_s, 0);
+    jw_int(&w, "good_dirs", c.mag_chk.good_dirs);
+    jw_num(&w, "good_s", (double)c.mag_chk.good_s, 0);
+    jw_num(&w, "heading_bad_s", (double)c.mag_chk.hdg_bad_s, 0);
+    jw_num(&w, "heading_good_s", (double)c.mag_chk.hdg_good_s, 0);
     jw_end(&w, '}');
     jw_end(&w, '}');
 
@@ -2394,6 +2567,13 @@ static void apply_live(const settings_t *s)
     }
     imu_calib_set_psd(s->gyr_psd, s->acc_psd);
     pole_mount_set_height(s->ant_height_m);
+    {
+        /* The same condition as at boot (main()): the learned axis also
+         * when the antenna height or rodless is switched on live. */
+        unsigned plat = settings_platform(&s_boot_settings);
+        pole_mount_set_active(plat == APP_PLATFORM_POLE &&
+                              (settings_ant_height(s, plat) > 0.0f || settings_rodless(s, plat)));
+    }
     field_io_apply_settings(io_settings(s));
     eth_apply_settings(io_settings(s));
     front_cfg_apply(io_settings(s));
@@ -2520,6 +2700,10 @@ int main(void)
     printf("[settings] antenna height over ground %.3f m%s\n", (double)s_settings.ant_height_m,
            settings_ant_height(&s_settings, settings_platform(&s_boot_settings)) > 0.0f ? " (output is the ground point)"
            : (s_settings.ant_height_m > 0.0f ? " (not used on this platform)" : " (output is the antenna)"));
+    if (settings_rodless(&s_settings, settings_platform(&s_boot_settings))) {
+        printf("[settings] pole length from the lidar (rodless), offset %.3f m below the antenna; "
+               "the antenna height is not used\n", (double)s_settings.lidar_offset_m);
+    }
     printf("[settings] sensors: baro %s  mag %s  flow %s  wheel %s%s\n", s_settings.sensor_baro ? "on" : "off",
            s_settings.sensor_mag ? "on" : "off", io_settings(&s_settings)->sensor_flow ? "on" : "off",
            io_settings(&s_settings)->sensor_wheel ? "on" : "off",
@@ -2564,7 +2748,10 @@ int main(void)
     {
         unsigned plat = settings_platform(&s_boot_settings);
         float h = settings_ant_height(&s_settings, plat);
-        pole_mount_init(plat == APP_PLATFORM_POLE && h > 0.0f, s_settings.ant_height_m);
+        /* Rodless keeps the learned axis (the lidar looks down it); no
+         * planted episodes come then, so nothing new is learned. */
+        pole_mount_init(plat == APP_PLATFORM_POLE && (h > 0.0f || settings_rodless(&s_settings, plat)),
+                        s_settings.ant_height_m);
         pole_mount_status_t ps;
         pole_mount_status(&ps);
         printf("[calib] pole axis: %s (record %lu)", ps.note, (unsigned long)ps.rec_seq);
@@ -2674,6 +2861,7 @@ int main(void)
     /* Off in the settings: not started; switching it on later starts it
      * through the retry below. */
     s_baro_ok = s_settings.sensor_baro ? baro_start() : false;
+    lidar_range_init(&s_lidar_rng, APP_LIDAR_WINDOW_US, APP_LIDAR_MAX_AGE_US);
     field_io_init();
     field_io_apply_settings(io_settings(&s_settings));
     rtcm_src_init(&s_rtcm_src, (uint64_t)APP_RTCM_SRC_HOLD_S * 1000000u);
@@ -2706,6 +2894,7 @@ int main(void)
 
     uint64_t next_status = time_us_64() + STATUS_PERIOD_US;
     uint64_t next_baro_try = time_us_64() + BARO_RETRY_US;
+    uint64_t next_lidar_try = 0; /* started from the loop, at once when rodless */
     cpu_load_init(&s_load0, clock_get_hz(clk_sys));
     die_temp_init();
     s_die_c = die_temp_read();
@@ -2812,6 +3001,35 @@ int main(void)
             next_baro_try = now + BARO_RETRY_US;
         }
 
+        /* The rodless pole's lidar: polled only while rodless (a running
+         * TF-Luna keeps ranging on its own, unread). */
+        if (!settings_rodless(&s_settings, settings_platform(&s_boot_settings))) {
+            /* not used */
+        } else if (s_lidar_ok) {
+            tfluna_sample_t ls;
+            if (tfluna_poll(&s_lidar, now, &ls)) {
+                lidar_range_push(&s_lidar_rng, ls.t_us, ls.range_m, ls.status == TFLUNA_OK_RANGE);
+                usb_log_lidar(ls.t_us, ls.range_m, ls.amp, (uint8_t)ls.status);
+                s_last_lidar = ls;
+                s_have_lidar = true;
+                worked = true;
+            } else if (tfluna_stuck(&s_lidar, now) && now >= next_lidar_try) {
+                /* Settings refused (verify()) or reads failing: say which. */
+                static uint32_t s_cfg_err_seen;
+                bool refused = s_lidar.stats.config_errors != s_cfg_err_seen;
+                s_cfg_err_seen = s_lidar.stats.config_errors;
+                int rc = tfluna_reinit(&s_lidar);
+                printf("[tfluna] %s: re-init %s\n",
+                       refused ? "mode / enable / rate not taken (read back wrong)" : "reads failing",
+                       rc == TFLUNA_OK ? "written, checked at the next poll" : tfluna_strerror(rc));
+                if (rc != TFLUNA_OK) s_lidar_ok = false;
+                next_lidar_try = time_us_64() + APP_LIDAR_RETRY_US;
+            }
+        } else if (now >= next_lidar_try) {
+            s_lidar_ok = lidar_start();
+            next_lidar_try = time_us_64() + APP_LIDAR_RETRY_US;
+        }
+
         /* Wheel-speed edges and the flow link (field_io.h), then the USB
          * log: the filter output when core 1 published, commands, sending. */
         worked |= field_io_poll(now);
@@ -2884,6 +3102,9 @@ int main(void)
             static uint32_t s_baro_prev;
             s_status_baro_hz = bmp581_stats(&s_baro)->samples - s_baro_prev;
             s_baro_prev = bmp581_stats(&s_baro)->samples;
+            static uint32_t s_lidar_prev;
+            s_lidar_hz = s_lidar.stats.samples - s_lidar_prev;
+            s_lidar_prev = s_lidar.stats.samples;
 
             cpu_load_take(&s_load0, now, &s_load0_res);
             s_die_c = die_temp_read();

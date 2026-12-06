@@ -22,6 +22,13 @@
  *   fix for the WMM field. When the INS yaw comes from a GNSS heading (dual
  *   antenna, or the course on platforms where it is the heading), the WMM
  *   vector in the body frame adds reference samples at 1 Hz.
+ * - Phase 6 (imu_calib_magchk.h): each group and reference sample also
+ *   checks the set in use. When it stops fitting (the unit moved to another
+ *   vehicle) in mode auto, a learning period starts: the fit takes this
+ *   boot's bins on, the magnetometer is withheld from INSLIB
+ *   (imu_calib_mag_withheld(), switched only while still or not
+ *   navigating), and the new set is applied by itself at a standstill once
+ *   it passes.
  * - The gyro fit is imu_calib_fit.h. Its statistics are kept in their own flash
  *   record (flash_rec.h, the two sectors below the settings), tied to the
  *   TM210 node ID.
@@ -47,6 +54,7 @@
 #include "imu_calib_acc.h"
 #include "imu_calib_fit.h"
 #include "imu_calib_mag.h"
+#include "imu_calib_magchk.h"
 #include "imu_calib_rot.h"
 #include "tm210.h"
 
@@ -118,9 +126,16 @@ typedef struct {
     float         mag_coverage;
     uint32_t      mag_groups_boot;
     uint32_t      mag_outliers; /* groups not stored: far off the fit        */
+    uint32_t      mag_dropped;  /* bins erased by the robust fit (Phase 6)   */
     uint32_t      mag_n_ref;    /* reference samples in the statistics       */
     uint32_t      mag_ref_boot;
     const char   *mag_ref_source; /* what gives the INS yaw now, NULL = nothing usable */
+    /* Phase 6: the set in use checked against the WMM and GNSS headings. */
+    bool          mag_relearn;  /* a learning period after a move runs       */
+    bool          mag_withheld; /* the magnetometer is kept from INSLIB now  */
+    uint32_t      mag_periods;  /* learning periods started                  */
+    const char   *mag_check;    /* what the check says now                   */
+    mchk_summary_t mag_chk;
 
     /* Gyro scale and misalignment (Phase 4). */
     bool          gyr_m_applied; /* a learned matrix is in use (not identity) */
@@ -156,6 +171,12 @@ void imu_calib_set_position(double lat_rad, double lon_rad, float h_m, float yea
  * accelerometer. */
 void imu_calib_mag_calibration(float m_colmajor[9], float bias[3]);
 
+/* True while the magnetometer is withheld from INSLIB (Phase 6): the set
+ * in use no longer fits and a new one is being learned. nav_params_t's
+ * use_mag must then be false; imu_calib_poll() and imu_calib_action()
+ * say when this changes. */
+bool imu_calib_mag_withheld(void);
+
 /* This boot's gyro misalignment / scale matrix for nav_params_t (column-major,
  * explicit identity when nothing is learned). */
 void imu_calib_gyr_misalignment(float m_colmajor[9]);
@@ -181,13 +202,15 @@ void imu_calib_correct(float gyr[3], const tm210_stats_t *st);
 void imu_calib_push(const tm210_sample_t *s, const tm210_stats_t *st);
 
 /* Once per main loop. Checks the TM210 identity once it runs; returns true
- * if this boot's correction was dropped (another IMU), so the caller must
- * restart the filter without it. Also saves the record when due. */
+ * if this boot's correction was dropped (another IMU), or the magnetometer
+ * set or imu_calib_mag_withheld() changed, so the caller must hand the
+ * filter new parameters. Also saves the record when due. */
 bool imu_calib_poll(uint64_t now_us, const tm210_t *imu);
 
 /* A web page action on group g (IMU_CALIB_GROUPS = all, factory only) and
  * saves the record. Returns 1 when the correction in use changed (the
- * caller restarts the filter with it), 0 when it did not, -1 when refused;
+ * caller restarts the filter with it, also when imu_calib_mag_withheld()
+ * changed), 0 when it did not, -1 when refused;
  * msg gets the outcome ("refused: ..." when refused). Accept and factory
  * need the unit still. */
 int imu_calib_action(int g, int op, char *msg, size_t cap);

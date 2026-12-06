@@ -217,6 +217,7 @@ static const float_field_t k_floats[] = {
     FF("front_imu_lever_z", front_imu_lever_m[2]),
     FF("cab_roll_centre_m", cab_roll_centre_m),
     FF("ant_height_m", ant_height_m),
+    FF("lidar_offset_m", lidar_offset_m),
 };
 
 /* Sensors fitted: "on" / "off", uint8_t in settings_t. */
@@ -314,6 +315,12 @@ static const char *apply_field(settings_t *s, const char *key, const char *val, 
         }
         snprintf(err, cap, "platform: tractor, pole, multirotor or fixed_wing");
         return err;
+    }
+    if (strcmp(key, "pole_len_src") == 0) {
+        if (strcmp(val, "fixed") == 0) s->pole_len_src = SETTINGS_POLE_LEN_FIXED;
+        else if (strcmp(val, "lidar") == 0) s->pole_len_src = SETTINGS_POLE_LEN_LIDAR;
+        else { snprintf(err, cap, "pole length: fixed or lidar"); return err; }
+        return NULL;
     }
     if (strcmp(key, "height_src") == 0) {
         for (unsigned h = SETTINGS_HEIGHT_AUTO; h <= SETTINGS_HEIGHT_GNSS; h++) {
@@ -606,6 +613,8 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_str(w, "antenna", s->antenna_dual ? "dual" : "single");
     jw_str(w, "platform", settings_platform_name(settings_platform(s)));
     jw_num(w, "ant_height_m", (double)s->ant_height_m, 3);
+    jw_str(w, "pole_len_src", s->pole_len_src == SETTINGS_POLE_LEN_LIDAR ? "lidar" : "fixed");
+    jw_num(w, "lidar_offset_m", (double)s->lidar_offset_m, 3);
     jw_str(w, "wifi_mode", wifi_mode_name(s->wifi_mode));
     jw_str(w, "sta_ssid", s->sta_ssid);
     jw_bool(w, "sta_password_set", s->sta_password[0] != '\0');
@@ -615,7 +624,7 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
 void config_web_publish(const settings_t *cur, const settings_t *boot, bool from_flash,
                         const char *result)
 {
-    static char buf[WEB_DOC_MAX];
+    char *const buf = web_json_scratch(); /* shared: web.h */
     static settings_t defaults;
     jw_t w;
 
@@ -626,7 +635,7 @@ void config_web_publish(const settings_t *cur, const settings_t *boot, bool from
     web_locked(publish_locked, &pa);
     settings_defaults(&defaults);
 
-    jw_init(&w, buf, sizeof buf);
+    jw_init(&w, buf, WEB_DOC_MAX);
     jw_obj(&w, NULL);
     jw_str(&w, "source", from_flash ? "flash" : "defaults");
     jw_int(&w, "seq", settings_seq());

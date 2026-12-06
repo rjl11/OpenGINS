@@ -34,10 +34,10 @@
  * decimation), version 9 (196 bytes, up to the offset barometer sigma),
  * version 10 (212 bytes, up to the correction source) and version 11 (224
  * bytes, up to the front TM171 mounting) and version 12 (244 bytes, the same
- * size as now: nmea_usb took tail padding) are read with the newer fields at
- * their defaults.
+ * size as version 13: nmea_usb took tail padding) and version 13 (244 bytes,
+ * up to nmea_usb) are read with the newer fields at their defaults.
  * (platform_p1 was added without a bump: see there.) */
-#define SETTINGS_VERSION    13
+#define SETTINGS_VERSION    14
 #define SETTINGS_V1_SIZE    140u
 #define SETTINGS_V2_SIZE    160u
 #define SETTINGS_V3_SIZE    164u
@@ -51,6 +51,12 @@
 #define SETTINGS_V11_SIZE   224u
 #define SETTINGS_V12_SIZE   244u
 #define SETTINGS_V12_FIELDS 241u /* where nmea_usb starts: v12's bytes past it are padding */
+#define SETTINGS_V13_SIZE   244u
+#define SETTINGS_V13_FIELDS 242u /* where pole_len_src starts: v13's bytes past it are padding */
+
+/* settings_t.pole_len_src */
+#define SETTINGS_POLE_LEN_FIXED 0 /* the rod: ant_height_m                   */
+#define SETTINGS_POLE_LEN_LIDAR 1 /* rodless: the TF-Luna's range, plans/rodless-pole.md */
 
 /* settings_t.height_src: where the INS takes its height from. */
 #define SETTINGS_HEIGHT_AUTO 0 /* by platform: GNSS on a survey pole, else the barometer */
@@ -173,6 +179,16 @@ typedef struct {
      * the other platforms. Applied live. Default APP_NMEA_USB. It sits in
      * what was version 12's tail padding, so the record size is unchanged. */
     uint8_t nmea_usb;
+
+    /* Version 14. Survey pole only: where the pole length comes from,
+     * SETTINGS_POLE_LEN_*: the fixed rod (ant_height_m), or rodless, the
+     * TF-Luna's range plus lidar_offset_m (plans/rodless-pole.md). Use
+     * settings_rodless(). Applied live: the lidar is started or left
+     * alone, and the pole aiding follows (the filter re-initialises).
+     * Defaults APP_POLE_LEN_SRC, APP_LIDAR_OFFSET_M. pole_len_src sits in
+     * version 13's tail padding. */
+    uint8_t pole_len_src;
+    float lidar_offset_m;        /* lidar zero point below the antenna, along the pole axis [m] */
 } settings_t;
 
 /* The platform (APP_PLATFORM_*) the settings ask for. */
@@ -182,6 +198,10 @@ unsigned settings_platform(const settings_t *s);
  * pole, else 0. The caller passes the platform in effect, which changes
  * only at a reboot. */
 float settings_ant_height(const settings_t *s, unsigned platform);
+/* True when the pole length comes from the lidar: pole_len_src is lidar
+ * and platform (the one in effect) is the survey pole. ant_height_m is
+ * then not used for the output or the pole aiding. */
+bool settings_rodless(const settings_t *s, unsigned platform);
 const char *settings_platform_name(unsigned platform);
 
 /* True when the INS should keep the GNSS height (INSLIB

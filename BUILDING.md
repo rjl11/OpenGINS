@@ -152,6 +152,14 @@ sh firmware/tools/inslib_replay.sh log.bin
 python firmware/tools/inslib_replay_plot.py temp/replay.png temp/replay/log_gnss.csv=gnss temp/replay/log_baro.csv=baro
 ```
 
+### Bluetooth throughput
+
+`ble_bench.py` measures the Bluetooth LE link (the Nordic UART Service, survey pole platform) from a Linux host with BlueZ and bleak (`sudo apt install bluez python3-bleak`), standing in for SW Maps: the MTU, the notification rate out (average and inside the GSA / GSV bursts), and writes in, with and without response and as long writes. With `--url` it reads the unit's own `bt` counters from `/status.json`, which is what counts for writes without response, since BlueZ queues those far faster than the link carries them. Each result is a JSON line; run `sudo btmon` alongside it for the connection interval and data length.
+
+```bash
+python3 firmware/tools/ble_bench.py --url http://<unit address> --secs 20
+```
+
 ## Host tests
 
 The calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, AgOpenGPS PGN, clock sync, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code is plain C that also builds on a PC. Each test exits with 0 when all checks pass. From the repo root (`temp/` is git-ignored):
@@ -161,10 +169,12 @@ mkdir -p temp
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_fit.c firmware/app/imu_calib_fit.c -lm -o temp/test_imu_calib_fit && temp/test_imu_calib_fit
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_acc.c firmware/app/imu_calib_acc.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_acc && temp/test_imu_calib_acc
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_mag.c firmware/app/imu_calib_mag.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_mag && temp/test_imu_calib_mag
+gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_magchk.c firmware/app/imu_calib_magchk.c -lm -o temp/test_imu_calib_magchk && temp/test_imu_calib_magchk
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_rot.c firmware/app/imu_calib_rot.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_rot && temp/test_imu_calib_rot
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_pole_aid.c firmware/app/pole_aid.c -lm -o temp/test_pole_aid && temp/test_pole_aid
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_pole_mount.c firmware/app/pole_aid.c firmware/app/pole_mount_fit.c firmware/app/imu_calib_lsq.c -lm -o temp/test_pole_mount && temp/test_pole_mount
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_ground_point.c firmware/app/ground_point.c -lm -o temp/test_ground_point && temp/test_ground_point
+gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_lidar_range.c firmware/app/lidar_range.c -lm -o temp/test_lidar_range && temp/test_lidar_range
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_paogi.c firmware/app/paogi.c -lm -o temp/test_paogi && temp/test_paogi
 gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_nmea_out.c firmware/app/nmea_out.c firmware/app/paogi.c -lm -o temp/test_nmea_out && temp/test_nmea_out
 gcc -O2 -Wall -Wextra -I firmware/app/web firmware/tools/test_jsonw.c firmware/app/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw
@@ -212,6 +222,21 @@ python firmware/tools/ubx_valget_decode.py --keys docs/ublox/u-blox-F9-HPG-1.13_
 python3 ubx_cfg.py /dev/ttyACM0 dump --layer flash -o f9p_flash.txt
 python3 ubx_cfg.py /dev/ttyACM0 apply
 python3 ubx_cfg.py /dev/ttyACM0 log -t 600 --rtcm <caster>:<port> --msm-fix --csv run.csv
+```
+
+`firmware/tools/f9p_rate_test.py` (next to `ubx_cfg.py`, which it imports) benchmarks rate and constellation settings: for each configuration in its list it sets the rate and systems in RAM, restarts GNSS, and logs for a fixed time with RTCM, one CSV per run; `f9p_rate_ana.py` turns the CSVs into a table (rate, gaps, time to float and fix, satellites, spread, the receiver's CPU load, latency). A hardware reset afterwards brings back the saved configuration. Method and results: [docs/gnss.md](docs/gnss.md#benchmarking).
+
+```bash
+python3 f9p_rate_test.py /dev/ttyACM0 <caster>:<port> 480 A_3sys_10Hz B_4sys_8Hz
+python3 f9p_rate_ana.py A_3sys_10Hz.csv B_4sys_8Hz.csv
+python3 ubx_cfg.py /dev/ttyACM0 reset
+```
+
+`firmware/tools/um98x_sky.py` does the same for a UM980 / UM982 on its USB-C (COM3): it logs `OBSVMB` (signals per system and band, carrier lock, C/N0) and `BESTNAVB` at the chosen rate with RTCM, prints a signal table, and with `--csv` writes the epochs in `f9p_rate_ana.py`'s format, so both receivers come out in one table. `--reset` reboots the receiver first and `--cmd` sends RAM settings after it; the run ends with a `RESET`, and COM3 is held at 115200 without `SAVECONFIG`.
+
+```bash
+python3 um98x_sky.py /dev/ttyUSB0 --rtcm <caster>:<port> -t 300 --rate 20 --reset     --cmd "MODE ROVER SURVEY" --cmd "CONFIG RTK MMPL 1" --csv um982_20Hz.csv
+python3 f9p_rate_ana.py um982_20Hz.csv
 ```
 
 ## Geoid table for another area

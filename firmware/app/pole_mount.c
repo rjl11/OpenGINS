@@ -85,6 +85,8 @@ static void store(const float u[3])
     s_p.use_valid = 1;
 }
 
+static void pick(void);
+
 void pole_mount_init(bool active, float h_m)
 {
     memset(&s_st, 0, sizeof s_st);
@@ -108,6 +110,26 @@ void pole_mount_init(bool active, float h_m)
         s_st.stored = s_p.use_valid;
         return;
     }
+    pick();
+}
+
+void pole_mount_set_active(bool active)
+{
+    if (active == s_st.active) return;
+    s_st.active = active;
+    if (!active) {
+        s_st.note = "not on a pole with an antenna height: body down axis";
+        return;
+    }
+    s_st.note = NULL;
+    solve();
+    pick();
+}
+
+/* The axis to use while active: the learned one when it passes, else the
+ * stored set, else the body down axis. */
+static void pick(void)
+{
     if (!s_p.hold && s_st.accept_why == NULL) {
         use(s_st.learned.u);
         if (!s_p.use_valid || memcmp(s_p.use_u, s_st.learned.u, sizeof s_p.use_u) != 0) {

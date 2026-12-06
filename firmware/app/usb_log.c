@@ -535,6 +535,17 @@ void usb_log_baro(uint64_t t_us, float pressure_pa, float temperature_c)
     record(USB_LOG_BARO, p.b, p.n);
 }
 
+void usb_log_lidar(uint64_t t_us, float range_m, uint16_t amp, uint8_t status)
+{
+    if (!s_on) return;
+    pk_t p = { .n = 0 };
+    PK(&p, t_us);
+    PK(&p, range_m);
+    PK(&p, amp);
+    PK(&p, status);
+    record(USB_LOG_LIDAR, p.b, p.n);
+}
+
 /* NAV: u64 t, u8 mode, u8 att_source, u8 flags (1 rpy, 2 pos, 4 vel,
  * 8 bias, 16 standing still, 32 height), f32 rpy_rad[3], f64 llh[3]
  * (rad, rad, m), f32 vel_ned[3], f32 gyr_bias[3], f32 acc_bias[3],

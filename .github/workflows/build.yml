@@ -102,10 +102,12 @@ jobs:
           $CC -I firmware/app firmware/tools/test_imu_calib_fit.c firmware/app/imu_calib_fit.c -lm -o temp/test_imu_calib_fit && temp/test_imu_calib_fit
           $CC -I firmware/app firmware/tools/test_imu_calib_acc.c firmware/app/imu_calib_acc.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_acc && temp/test_imu_calib_acc
           $CC -I firmware/app firmware/tools/test_imu_calib_mag.c firmware/app/imu_calib_mag.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_mag && temp/test_imu_calib_mag
+          $CC -I firmware/app firmware/tools/test_imu_calib_magchk.c firmware/app/imu_calib_magchk.c -lm -o temp/test_imu_calib_magchk && temp/test_imu_calib_magchk
           $CC -I firmware/app firmware/tools/test_imu_calib_rot.c firmware/app/imu_calib_rot.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_rot && temp/test_imu_calib_rot
           $CC -I firmware/app firmware/tools/test_pole_aid.c firmware/app/pole_aid.c -lm -o temp/test_pole_aid && temp/test_pole_aid
           $CC -I firmware/app firmware/tools/test_pole_mount.c firmware/app/pole_aid.c firmware/app/pole_mount_fit.c firmware/app/imu_calib_lsq.c -lm -o temp/test_pole_mount && temp/test_pole_mount
           $CC -I firmware/app firmware/tools/test_ground_point.c firmware/app/ground_point.c -lm -o temp/test_ground_point && temp/test_ground_point
+          $CC -I firmware/app firmware/tools/test_lidar_range.c firmware/app/lidar_range.c -lm -o temp/test_lidar_range && temp/test_lidar_range
           $CC -I firmware/app firmware/tools/test_paogi.c firmware/app/paogi.c -lm -o temp/test_paogi && temp/test_paogi
           $CC -I firmware/app firmware/tools/test_nmea_out.c firmware/app/nmea_out.c firmware/app/paogi.c -lm -o temp/test_nmea_out && temp/test_nmea_out
           $CC -I firmware/app/web firmware/tools/test_jsonw.c firmware/app/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw

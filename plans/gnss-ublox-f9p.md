@@ -1,7 +1,7 @@
 # GNSS: u-blox ZED-F9P (ArduSimple simpleRTK2B Budget) as a second receiver, single antenna
 
 ## Context
-The firmware talks to a Unicore UM980 or UM982 ([gnss-um98x-config.md](gnss-um98x-config.md)). The ArduSimple simpleRTK2B Budget, a board with the u-blox ZED-F9P, is the receiver most AgOpenGPS users already own. Supporting it next to the UM98x lets those users fit the unit without buying a new receiver. This plan collects what the documents and the AgOpenGPS reference firmware say, and what the firmware needs. Nothing is written yet and no board is on the bench; status: documents filed (2026-12-04), driver not started.
+The firmware was written for a Unicore UM980 or UM982 ([gnss-um98x-config.md](gnss-um98x-config.md)). The ArduSimple simpleRTK2B Budget, a board with the u-blox ZED-F9P, is the receiver most AgOpenGPS users already own. Supporting it next to the UM98x lets those users fit the unit without buying a new receiver. This plan collects what the documents and the AgOpenGPS reference firmware say, and what the firmware needs. Status (2026-12-04): driver written, host-tested and in the firmware; run on the Pico through a USB bridge to UART1 (found, configured, RTK fixed, INSLIB in FULL, "Driver status"). Still to do: the board on UART1 itself with its time pulse, and the sigmas outdoors ("Verification").
 
 The goal is a second receiver type, detected at boot like the UM980 / UM982 model is today, not a replacement. **Single antenna only** (decided 2026-12-04): one F9P, one antenna. Heading comes from INSLIB as it does with a UM980; GNSS heading stays the UM982's job. The two-receiver moving-base setup AgOpenGPS also uses is out of scope. The rule from the UM98x plan still holds: the MCU configures the receiver itself at boot and never locks a port.
 
@@ -11,6 +11,7 @@ Sources (all in this repo):
 - `docs/ublox/ZED-F9P_IntegrationManual_UBX-18010802.pdf`: hardware and configuration guide.
 - `docs/ublox/u-blox-F9-HPG-1.51_InterfaceDescription_UBXDOC-963802114-13124.pdf`: the UBX, NMEA and RTCM interface and every configuration key for the current firmware. The HPG 1.32 (`UBX-22008968`) and HPG 1.13 (`UBX-21023318`) editions are kept because the AgOpenGPS configuration dumps are HPG 1.13 and the AiO v26 parser cites HPG 1.32.
 - `docs/ublox/ZED-F9P-FW100HPG151_RN_UBXDOC-963802114-13110.pdf`: release note of firmware HPG 1.51 (UBX protocol 27.50).
+- `docs/ublox/u-blox-F9-HPG-1.50_InterfaceDescription_UBXDOC-963802114-12815.pdf`: the HPG 1.50 edition (protocol 27.50, like 1.51). Its configuration keys and UBX messages are the same as 1.51's (compared 2026-12-05). Against HPG 1.13, the 1.50 / 1.51 editions add `NAV-PL` (protection levels), `SEC-SIG` / `SEC-SIGLOG` (jamming and spoofing), `SEC-OSNMA`, `NAV-TIMETRUSTED`, `MON-SYS` and the SPARTN / QZSS L6 messages; they drop `NAV-EELL` and `CFG-ITFM` (jamming detection moves to `CFG-SEC-JAMDET_*`) and `CFG-NAVSPG-USE_USERDAT`. All 68 keys of our target list exist in 1.13, 1.50 and 1.51.
 - `docs/ublox/ZED-F9P-MovingBase_AppNote_UBX-19009093.pdf`: dual-receiver heading (moving base); kept for reference, not used by this plan.
 - `docs/ublox/F9-Galileo-Configuration_AppNote_UBX-21000979.pdf`: Galileo settings.
 - `docs/ublox/u-center_Userguide_UBX-13005250.pdf`: u-blox's PC tool, the F9P's equivalent of UPrecise.
@@ -20,7 +21,7 @@ From the simpleRTK2B Budget datasheet (revision `-NH-03`: USB-C, more socket pow
 - **Pins at 3.3 V:** `TX1` / `RX1` (ZED-F9P UART1), `TX2` / `RX2` (UART2, shared with the XBee socket), `TPS` (time pulse), `EXTINT` (event input), `FENCE` (geofence output), `SDA` / `SCL` (I2C, pulled up to 3.3 V). `IOREF` is set by an on-board switch (3.3 V or 5 V); keep it at 3.3 V for the Pico.
 - **Power:** `5V_IN` 4.5–5.5 V, or USB-C. One more USB-C goes to the module's USB for a PC with u-center (the counterpart of the UM98x module's COM3).
 - **XBee socket** for ArduSimple plug-ins (radio, Bluetooth, Wi-Fi, …); it sits on UART2. We leave it empty.
-- The photo in the pinout shows a module labelled `ZED-F9P-05B`; the datasheet we have is for the `-02B`. Which one a board carries decides the update rates (below); read it from `UBX-MON-VER` on the first board.
+- The photo in the pinout shows a module labelled `ZED-F9P-05B`; the datasheet we have is for the `-02B`. Which one a board carries decides the update rates (below); `UBX-MON-VER` doesn't tell, the label does. Our bench board carries a `-02B` (label, 2026-12-05), so the `-02B` datasheet and its rates apply.
 
 ## Datasheet comparison with the UM980 / UM982
 | | ZED-F9P-02B | UM980 / UM982 |
@@ -100,7 +101,7 @@ Points to take:
 ## Bench results (2026-12-04)
 A simpleRTK2B Budget on a build host's USB, the antenna indoors behind a west-facing window (half the sky blocked, multipath from the wall and glass), RTCM from our own base (MSM7 at 1 Hz, station 1, about 3 m away), with `firmware/tools/ubx_cfg.py` (`BUILDING.md`, "u-blox configuration dumps").
 
-- **Identity:** `MOD=ZED-F9P`, `FWVER=HPG 1.13`, `PROTVER=27.12`. `MON-VER` doesn't say `-02B` or `-05B`.
+- **Identity:** `MOD=ZED-F9P`, `FWVER=HPG 1.13`, `PROTVER=27.12`. `MON-VER` doesn't say `-02B` or `-05B`; the label says `-02B`.
 - **As received** it held the AgOpenGPS single-antenna configuration plus seven NMEA messages on USB. All four layers are saved in `docs/receiver-configs/f9p-as-received-2026-12-04/` with a README on how to go back.
 - **Our target configuration** (the list in "Firmware impact", 68 keys, dynamic model automotive, `--dynmodel 4`) was written to RAM + BBR + flash with `CFG-VALSET`, read back equal in all three layers, and still equal after a hardware reset (`CFG-RST`).
 - **`CFG-VALGET` quirks on HPG 1.13**, which the driver must respect:
@@ -121,11 +122,40 @@ What this means for the firmware:
 - **Driver reads:** RAM layer only, key lists of at most 64, wait for data and ACK.
 - **`lastCorrectionAge` in `NAV-PVT` stays 0** ("not available") on HPG 1.13 even with diffSoln set, through all of run 3. The driver can't take the correction age from it; use the arrival time of the last RTCM frame forwarded instead.
 
+## Firmware update to HPG 1.51 (2026-12-05)
+The bench board (`-02B`) on the PC's USB (COM17), with `ubxfwupdate.exe` from u-center 25.06 and the image `UBX_F9_100_HPG151_ZED_F9P.6c43b30ccfed539322eccedfb96ad933.bin` (MD5 equal to the hash in its name and in the release note):
+`ubxfwupdate.exe -p \\.\COM17 -b 9600:9600:115200 -s 1 -t 1 -F flash.xml <image>`. Safeboot, 26 s of download, CRC check passed, reboot; the warning "FIS not accepted by receiver" changed nothing. `MON-VER` afterwards: `EXT CORE 1.00 (9e1716)`, `HPG 1.51`, `PROTVER=27.50`.
+- **The configuration was lost:** BBR and flash came back empty and RAM at the defaults (NMEA on USB), although the tool keeps "high value" flash data by default (`--flashret 1`). Our 68 keys written again with `ubx_cfg.py apply --dynmodel 3` (pole) to RAM + BBR + flash: 68 of 68 in each layer, and again in RAM and flash after a hardware reset. The as-of-1.13 RAM and BBR layers were saved first on miniPi (`~/f9p/hpg113_before151_*.txt`). A user who updates gets the same blank receiver; the driver's boot check writes our keys again, so nothing else is needed.
+- **Flash reads no longer reset it:** RAM, BBR and flash read back to back without a reset, where HPG 1.13 reset on every flash-layer read that day (even alone, after a pause).
+- On Windows `ubx_cfg.py` ran through a shim with pyserial in place of termios (not kept).
+
+## Update rate and constellations (HPG 1.51, 2026-12-05)
+The bench board on miniPi's USB, the same window antenna as "Bench results", RTCM from our base (MSM7 1077 … 1137 and 1230 at 1 Hz). Per configuration: rate and systems set in RAM, a GNSS-only reset (hot start, RTK starts over), then 8 min of `NAV-PVT` / `NAV-HPPOSLLH` and `MON-SYS` at 1 Hz, with `MsmFix` unless noted. The runs followed each other from 20:48 to 21:44, one run per configuration (`firmware/tools/f9p_rate_test.py` and `f9p_rate_ana.py`; the CSVs in `~/f9p/rate151` on miniPi). Spreads are of the fixed epochs about their median; latency is host arrival time minus the epoch's GPS time (USB, NTP clock).
+
+| Run | Rate | Epoch gaps | diffSoln / float / fixed after reset | SV used | Spread sd N / E / U | Max N / E / U | `hAcc` / `vAcc` | Receiver CPU median / max | Latency median / p95 |
+|---|---|---|---|---|---|---|---|---|---|
+| A GPS+GLO+GAL, 100 ms | 10.0 Hz | 0 | 5.8 / 7.7 / 50 s | 21 | 2.2 / 1.6 / 17.1 cm | 5.5 / 3.7 / 39.8 cm | 1.4 / 1.0 cm | 78 / 85 % | 68 / 81 ms |
+| B GPS+GLO+GAL+BDS, 125 ms | 8.0 Hz | 0 | 5.9 / 7.4 / 34 s | 29 | 0.7 / 0.3 / 1.8 cm | 1.9 / 1.2 / 6.7 cm | 1.4 / 1.5 cm | 84 / 88 % | 89 / 101 ms |
+| C GPS+GLO+GAL+BDS, 100 ms | 8.5 Hz | 726 of 100 ms missing | 4.8 / 6.0 / 197 s | 32 | 0.7 / 0.2 / 1.1 cm | 2.4 / 0.7 / 3.5 cm | 1.4 / 1.5 cm | 91 / 96 % | 97 / 123 ms |
+| D GPS+GAL, 67 ms | 14.9 Hz | 0 | 4.7 / 6.0 / never held | 17 | float only (`hAcc` 5.9 cm) | | | 83 / 87 % | 52 / 60 ms |
+| E GPS+GAL, 100 ms | 10.0 Hz | 0 | 3.8 / 4.7 / 160 s | 17 | 1.8 / 0.8 / 14.7 cm | 4.5 / 2.4 / 32.8 cm | 1.4 / 1.0 cm | 65 / 68 % | 51 / 58 ms |
+| F GPS+GLO+GAL+BDS, 200 ms | 5.0 Hz | 1 | 3.9 / 4.7 / 79 s | 32 | 1.1 / 0.4 / 1.6 cm | 2.7 / 1.1 / 4.8 cm | 1.4 / 1.7 cm | 72 / 76 % | 97 / 116 ms |
+| G as A, without `MsmFix` | 10.0 Hz | 2 | 3.4 / 5.3 / 34 s | 24 | 2.7 / 0.8 / 2.9 cm | 6.9 / 2.5 / 11.1 cm | 1.4 / 1.0 cm | 85 / 90 % | 76 / 85 ms |
+
+- **Four systems at 10 Hz is beyond the receiver**, as the datasheet says (8 Hz with four): every fourth or fifth epoch is skipped (8.5 Hz on average, gaps of 200 ms), the CPU sits at 91–96 %, and the fix came last. Four systems at 8 Hz runs clean.
+- **More systems, steadier fix:** the three runs with BeiDou had 29–32 satellites and a vertical spread of 1–2 cm; the 3-system runs 3–17 cm, GPS+GAL 15 cm. Runs A and G have the same configuration and differ by 6× in the vertical, so time of day and the window antenna move these figures as much as the configuration does; a single run each is not enough to rank A against B, only to say BeiDou did not hurt.
+- **15 Hz didn't fix:** at 67 ms the epochs never fall on the whole second the base's 1 Hz corrections are for, which may be why (1000 ms has no 15 Hz divisor). Not a test of 15 Hz RTK as such; not needed by INSLIB.
+- **Latency grows with load:** 51–68 ms at 10 Hz with two or three systems, about 90 ms with four. INSLIB takes the measurement time, not the arrival time, so this matters only for the 10 Hz outputs' age.
+- **`hAcc` / `vAcc` don't follow the conditions:** 1.4 cm horizontally in every fixed run, 1.0 cm vertically without BeiDou and 1.5–1.7 cm with it, whatever the spread (up to 17 cm sd). The floors for INSLIB stand.
+- **HPG 1.51 needs no `MsmFix`:** run G got corrections in 3.4 s and fixed in 34 s with the base's NavIC MSMs passed through unchanged; HPG 1.13 never used an epoch without it ("Bench results"). The driver keeps the fix for 1.13 boards; on 1.51 it only drops messages the receiver doesn't use.
+- **`lastCorrectionAge` is filled on 1.51** (code 1, under 1 s, in every run with diffSoln); on 1.13 it stayed 0.
+- Both receiver figures (`MON-SYS` CPU load, latency) are new on 1.50 / 1.51; `MON-SYS` came about once a second at 10 Hz.
+
 ## Driver status (2026-12-04)
-`firmware/drivers/ublox_f9p/` is written and built into the firmware through `firmware/app/gnss_rx.c` (below), but not yet run against a receiver on UART1:
+`firmware/drivers/ublox_f9p/` is written and built into the firmware through `firmware/app/gnss_rx.c` (below). It has run against a receiver only through a USB bridge to UART1 ("On the Pico" below), not yet with the board wired to UART1:
 - `ubx.c`: framing, `NAV-PVT` + `NAV-HPPOSLLH` joined per epoch, the GPS week and leap seconds from the UTC date (`NAV-PVT` carries no week), `MON-VER`, `CFG-VALSET` / `CFG-VALGET`, the target list (equal to `ubx_cfg.py`'s). Host test `firmware/tools/test_ubx.c`; replaying run 3's raw log through it gives the same 6002 epochs, all fixed, week 2447, 18 leap seconds.
 - `rtcm_msm.c`: the NavIC MSM fix on whole frames. Host test `firmware/tools/test_rtcm_msm.c`; on 12 epochs captured from our base its output is byte for byte the same as `ubx_cfg.py --msm-fix`'s, which got the fix on the bench.
-- `ublox_f9p.c`: PPS time tags, the state machine (detect the baud with `MON-VER` at 460800, 38400, 115200, 230400, 921600, 9600; check the 68 keys in RAM; write them to RAM + BBR + flash, the baud rate last on its own, then check again; at most two writes, then it runs as it is with an error), RTCM through the MSM fix. Not yet run against a receiver.
+- `ublox_f9p.c`: PPS time tags, the state machine (detect the baud with `MON-VER` at 460800, 38400, 115200, 230400, 921600, 9600; check the 68 keys in RAM; write them to RAM + BBR + flash, the baud rate last on its own, then check again; at most two writes, then it runs as it is with an error), RTCM through the MSM fix. Run through the USB bridge; not yet with the time pulse.
 
 `firmware/app/gnss_rx.c` owns both drivers. At boot the `um980` baud search and the F9P's `MON-VER` probe take turns until one answers (the `um980` first, so a Unicore unit boots as before), and that driver keeps UART1 until reboot. F9P epochs go to the existing paths as `um980_nav_t`:
 - fix type: RTK fixed / float from carrSoln, DGNSS from diffSoln, else single, so the sigma floors (`APP_GNSS_FLOOR_*`) and the GGA quality work as for the UM98x;
@@ -146,10 +176,9 @@ The F9P's USB on the build host bridged to the Debug Probe's UART, which is wire
 Next: the board on UART1 itself with its time pulse on GP6 (TX1 / RX1 / TPS to GP5 / GP4 / GP6, see "Verification"), and the sigmas outdoors.
 
 ## Open questions
-- Which module the board carries (`-02B` or `-05B`, on its label; the bench board runs HPG 1.13); whether to update to HPG 1.51 with u-center first (as the UM98x firmware is flashed with UPrecise, never from the Pico).
-- 10 Hz with three systems or 8 Hz with four, for the filter.
+- 10 Hz with three systems or 8 Hz with four, for the filter. Both run clean on HPG 1.51 (10 Hz with four does not); four systems gave the steadier fix in one run each, indoors ("Update rate and constellations"). Repeat outdoors, alternating the two, before changing the target from 10 Hz with three.
 - Whether `hAcc` / `vAcc` are honest enough for INSLIB, or `NAV-COV` is needed. The bench runs say optimistic, about 3× horizontally and 8× vertically ("Bench results"); repeat outdoors on a clear-sky spot. The UM980 bench test showed its sigmas are not honest indoors ([gnss-um98x-config.md](gnss-um98x-config.md)); repeat that test.
-- HPG 1.13 (what AgOpenGPS runs, and the only firmware AOGConfigOMatic accepts) or 1.51 (current, has the OSNMA fixes). Our configuration is ours, so 1.13 is not required.
+- HPG 1.13 (what AgOpenGPS runs, and the only firmware AOGConfigOMatic accepts) or 1.51 for users' boards. The bench board runs 1.51 since 2026-12-05 ("Firmware update to HPG 1.51"); the driver must still work on 1.13, so test it on both. On 1.51 `lastCorrectionAge` is filled and the NavIC MSM fix is not needed ("Update rate and constellations").
 - Dynamic model: AgOpenGPS's portable, or automotive on the tractor.
 
 ## Verification

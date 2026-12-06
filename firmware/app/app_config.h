@@ -148,6 +148,31 @@
 #define APP_CALIB_MAG_GROUPS_PER_UNSAVED 20
 #define APP_CALIB_MAG_REFS_PER_UNSAVED   60
 
+/* Does the set in use still fit? (plans/imu-auto-calibration.md, Phase 6:
+ * the unit moved to another vehicle.) A group is bad when its corrected
+ * field strength is NORM_TOL off the WMM's or its dip DIP_TOL; a GNSS
+ * heading epoch when the magnetometer's heading is HDG_TOL off. The set
+ * no longer fits (or fits again) when that side outweighs the other RATIO
+ * times and: MIN_DIRS bins have DIR_MIN_S each, MULTI_MIN_S in all; or
+ * SINGLE_MIN_S in all in any bins (a unit standing still); or HDG_MIN_S of
+ * heading epochs. Sums decay with TAU_S. Estimates, to check in the field. */
+#define APP_CALIB_MAG_CHK_NORM_TOL       0.15f
+#define APP_CALIB_MAG_CHK_DIP_TOL_DEG    6.0f
+#define APP_CALIB_MAG_CHK_HDG_TOL_DEG    10.0f
+#define APP_CALIB_MAG_CHK_DIR_MIN_S      10.0f
+#define APP_CALIB_MAG_CHK_MIN_DIRS       3
+#define APP_CALIB_MAG_CHK_MULTI_MIN_S    60.0f
+#define APP_CALIB_MAG_CHK_SINGLE_MIN_S   900.0f
+#define APP_CALIB_MAG_CHK_HDG_MIN_S      30.0f
+#define APP_CALIB_MAG_CHK_RATIO          4.0f
+#define APP_CALIB_MAG_CHK_TAU_S          1800.0f
+/* A new set learned after such a move is applied by itself (at a
+ * standstill) once it passes the range check and either covers enough
+ * directions (pole, UAV on the ground) or has enough reference samples
+ * (a tractor's level turns with a GNSS heading). */
+#define APP_CALIB_MAG_RELEARN_MIN_COV    0.05f
+#define APP_CALIB_MAG_RELEARN_MIN_REF    120
+
 /* Gyro scale and misalignment (plans/imu-auto-calibration.md, Phase 4).
  * Rotations between still poses (at least POSE_MIN_S each): turned by at
  * least ROT_MIN_ANGLE within ROT_MAX_S; SD is the sigma per component of the
@@ -257,6 +282,21 @@
  * the Leica GS18 T uses (docs/survey-pole/TS04E_luo_schaufler_et_al_9407.pdf,
  * section 3.2); at 2 m it is about 7 cm of tip error, 1-sigma. */
 #define APP_GROUND_TILT_MAX_SD_DEG  2.0f
+
+/* Rodless survey pole (plans/rodless-pole.md): a TF-Luna under the antenna,
+ * looking down the pole axis, sets the pole length. Web setting
+ * pole_len_src: 0 the fixed rod (ant_height_m), 1 the lidar. The lidar's
+ * zero point below the antenna phase centre along the pole axis [m] (web
+ * setting lidar_offset_m; measure it on the mount). Its ranging rate, the
+ * median window, and the longest the newest good reading may be old before
+ * the output stops. */
+#define APP_POLE_LEN_SRC            0
+#define APP_LIDAR_OFFSET_M          0.05f
+#define APP_LIDAR_RATE_HZ           100u
+#define APP_LIDAR_WINDOW_US         100000u
+#define APP_LIDAR_MAX_AGE_US        200000u
+/* Retry a missing or silent TF-Luna this often [us]. */
+#define APP_LIDAR_RETRY_US          1000000u
 
 /* $PAOGI (app/paogi.h) sends the INS heading only while the INS's own yaw
  * 1-sigma is at most this [deg]; the field stays empty otherwise, and
@@ -554,7 +594,9 @@
 #define APP_SPEED_PPM_HOLD_S        10.0f
 #define APP_SPEED_ISO11786_PPM      130.0f
 
-/* Core 1 stack. nav_suite_update() needs about 13 KB worst case. */
-#define APP_CORE1_STACK_BYTES       (32 * 1024)
+/* Core 1 stack. nav_suite_update() needs about 13 KB worst case; the live
+ * high-water was 10.0 KB on the pole with everything on (2026-12-05, when
+ * this came down from 32 KB to free SRAM). nav.stack_used_b shows it. */
+#define APP_CORE1_STACK_BYTES       (20 * 1024)
 
 #endif /* APP_CONFIG_H */

@@ -85,6 +85,7 @@ Core 0, as its own module with queues to the rest ("Core split" in `CLAUDE.md`).
 3. **Magnetometer:** ellipsoid fit, then the reference fit with a GNSS heading.
 4. **Gyro scale and misalignment:** pre-integrated rotations (pole), GNSS heading turns (gyro Z, tractor and UAV).
 5. **Web page** with the accept / reject / reset actions.
+6. **Magnetometer moved:** notice when the magnetometer set in use no longer fits (the unit moved to another vehicle or platform, or its surroundings changed), hold the magnetometer back from INSLIB, re-learn from new data only, and apply the new set by itself once it passes ("Phase 6", below).
 
 ### Phase 1 as built (2026-11-15, bench-tested on dietpi the same day)
 Code: `firmware/app/imu_calib.c/.h` (core 0 module), `imu_calib_fit.c/.h` (the math, plain C, host test `firmware/tools/test_imu_calib_fit.c`), `flash_rec.c/.h` (the two-sector record store, now shared with `settings.c`). Constants are `APP_CALIB_*` in `firmware/app/app_config.h`.
@@ -248,6 +249,92 @@ Code: `imu_calib_action()` and the per-group status in `firmware/app/imu_calib.c
   - Accelerometer: accept of the one-pose set put it in use at once (INSLIB re-initialised); hold, clear, reboot gave "held set applied"; auto, clear, reboot gave "no usable data: the stored set is applied"; factory dropped it at once.
   - Gyro: accept of the first 60 s chunk put b0 in use at once; the factory reset of every group then left no correction.
 - **Not checked:** an accept or factory refused while moving (the bench unit doesn't move), and accepting a magnetometer or gyro matrix set (none was fitted on the bench).
+
+### Phase 6: the magnetometer moved (planned and built 2026-12-06)
+**Why (seen 2026-12-06):** the Pico 2 W that had been on miniPi's bench went onto flow's bench with the UM982 wired to it. Its magnetometer fit then stayed "fit rejected: fit did not converge": 32 of 54 bins, coverage 0.000, a learned hard iron of 574 / 58 / −1017 µT. The bins held samples from the old bench and a few directions from the new one, with different hard iron around the unit, and the unit stood still, so no ellipsoid could be fitted through them. The raw |B| was 27 µT against the WMM's 51.4 µT. Nothing in Phases 3–5 notices this: bins live until a newer sample takes their place, the outlier gate only works once a fit is accepted, and the stored set stays in use. A user can move the whole box (IMU, Pico, receiver) to another vehicle without changing any setting, so the firmware has to notice by itself.
+
+**What stays valid after a move:** the gyro bias, the accelerometer set and the gyro matrix belong to the TM210 and travel with it. The magnetometer's hard and soft iron belong to the vehicle around it. Only the magnetometer group does anything here.
+
+**Decisions (user, 2026-12-06):** automatic, with no setting to change and no button to press, in mode auto. Mode hold only reports.
+
+**The check of the set in use** (`firmware/app/imu_calib_magchk.c/.h`, plain C, host test `firmware/tools/test_imu_calib_magchk.c`; constants `APP_CALIB_MAG_CHK_*` in `app_config.h`):
+- Each magnetometer group (the 8-sample groups of Phase 3) is corrected with the set in use, `v = M (raw − b)`, and judged against the WMM at the stored position:
+  - **field strength:** bad if `| |v| − F | > 15 %` of F;
+  - **dip:** with a down direction, bad if the angle between v and the horizontal differs from the WMM inclination by more than 6°;
+  - else good.
+- **Heading:** each reference epoch of Phase 3 (INS yaw from a dual-antenna heading or, on a tractor or fixed wing, the course) compares the horizontal part of v with the WMM vector turned into the body frame. Bad if they differ by more than 10°.
+- The time of good and bad samples is summed per direction bin (the same 54 bins) and for the heading, and decays with a 30 min time constant, so an old judgement fades.
+- **The set no longer fits** when bad outweighs good four to one and one of these holds:
+  - bad in 3 or more directions, each for 10 s or more, 60 s in all (the unit turned: a new vehicle or a pole turned by hand);
+  - bad for 15 min in all, in any directions (a unit that stands still: a steel shed or another bench is told apart from a move only by time);
+  - the heading bad for 30 epochs (30 s).
+- **The set fits again** under the same rules with good and bad swapped.
+
+**What the unit does** (`imu_calib.c`):
+- **Mode auto, the set doesn't fit:** a new learning period starts.
+  - The bins from earlier boots are left out of the fit (record field `mag_from_boot`). They aren't erased, so they come back if the set turns out to fit after all. The reference statistics are erased, since they can't be split by time.
+  - The magnetometer is held back from INSLIB (`imu_calib_mag_withheld()`: `use_mag` off in `nav_params_t`, which restarts the filter). The restart waits until the unit is still, or the filter isn't navigating (not FULL), so a tractor at work or a UAV in flight doesn't lose its solution mid-run. A wrong magnetometer is worse than none: on a tractor the course gives the heading while driving, and on a pole the yaw goes unknown instead of wrong.
+  - The period is stored in the record (`mag_relearn`), so a reboot before it ends keeps the magnetometer held back.
+- **During the period**, the fit runs on this period's bins only. The new set is applied by itself, at a standstill, once:
+  - it passes `mcal_validate()`;
+  - it has the minimum 12 bins;
+  - either the coverage is 0.05 or more (turned through enough directions: a pole or a UAV on the ground), or there are 120 reference samples (a tractor's level turns with a GNSS heading, where the coverage stays near 0).
+  Then the old bins are erased, the set is stored and put in use, the filter restarts with the magnetometer, and the period ends. A reboot during the period applies the new fit at boot under the same conditions.
+- **The old set fits again during the period** (the unit came back, or a false alarm): the period ends, the old bins count again, and the magnetometer goes back into INSLIB.
+- **Mode hold:** the check runs and reports ("the held set does not fit here"), and nothing else happens.
+- **Web page actions:** accept during the period ends it with the learned set; clear erases the bins and keeps the period; factory ends it.
+- **Output:** the `CALIB mag` lines get a `check` line (what the check says, the good and bad directions and seconds), and `/calib.json` gets `relearn`, `periods` and `check`. The `MAG` line and `mag` in `/status.json` say "withheld: re-learning" while the magnetometer is held back.
+- **Storage:** record version 6 (`mag_relearn`, `mag_from_boot`, `mag_periods` appended); a version 5 record is migrated, not dropped.
+- **Not built:**
+  - The weaker "moved" hints that would only shorten the wait: the resting tilt changed, or the first fix far from the stored position.
+  - A UAV in flight: its magnetometer changes with the throttle (above), so a UAV is checked only while its groups pass, which they do on the ground.
+- **Checked (2026-12-06):**
+  - Builds with no new warnings; `check_ram_path.py` finds nothing in flash. Host test `test_imu_calib_magchk.c`, run on flow:
+    - the judgement of strength, dip and heading;
+    - a yaw-rotated set that passes strength and dip but not heading;
+    - a move seen within 150 s while tumbling and within 200 s driving circles;
+    - back on the old vehicle;
+    - no verdict for 10 min standing still, then the time rule;
+    - 20 s of steel among good turning raises no alarm.
+  - **Bench on flow** (the Pico 2 W of the case above, standing still, UM982 single antenna, flashed over USB with the 1200 baud BOOTSEL touch and a UF2 copy, since flow has no picotool or OpenOCD):
+    - The version 5 record (768) was migrated: 4377 gyro chunks, 6 poses and the magnetometer set in use were kept.
+    - At boot, Phase 3's rule already erased the 32 mixed bins ("out of range, starting anew").
+    - The check judged the set in use bad in the one direction it saw, with no good time. The time rule decided 21 min after boot: the decay makes 900 s of bad take that long. A learning period started (periods 1), and the magnetometer was withheld at once, since the unit was still.
+    - The filter restarted and was back in FULL. The `MAG` line read "AHRS off ... withheld: re-learning", and `/status.json` read `"state": "withheld"`.
+  - **Not yet on hardware:**
+    - the new set applied by itself, which needs the unit turned through many directions;
+    - the "fits again" path;
+    - the heading rule, which needs a dual-antenna heading or a tractor's course.
+- **Rotated on flow's bench, then the robust fit (2026-12-06):**
+  - **What happened:** the unit was turned by hand through 29 directions during the learning period, and the new set was still not applied ("fit did not converge", hard iron near 1 mT).
+  - **The bins:** read over SWD with OpenOCD's `dump_image`, which leaves the target running.
+    - Their raw strength ran from 10 to 110 µT, where one calibration keeps it roughly constant.
+    - Their dip, measured against the best sphere's centre, ran from −49° to +24°, against the WMM's +72.6°.
+    - None of the 48 axis orders and sign sets of the magnetometer conversion made them consistent: each left 20–26 % strength scatter and a dip spread over 13°. So the field around the bench is not uniform (steel desk, Pi 5, receiver), and no calibration explains these samples.
+  - **The robust fit** (`mcal_solve_robust()` in `imu_calib_mag.c`), for the case it can fix: a minority of samples taken next to a magnet or steel. When the plain fit fails, a consensus search (RANSAC) looks for a sphere the samples agree on, and the ellipsoid is then fitted on those:
+    - 300 algebraic spheres through 8 random samples each;
+    - the sphere at least two thirds of the samples lie within 15 % of wins;
+    - the ellipsoid is fitted on those samples, dropped ones the result fits within 15 % are taken back, and it is fitted again;
+    - the result counts only if it passes `mcal_validate()`.
+    `solve_mag()` erases the dropped bins, so their directions are collected again, now behind the outlier gate (count `dropped` in `/calib.json`, "dropped by the fit" on USB).
+  - **Greedy trimming came first and was dropped:** it removed the worst sample, one at a time. In the host test, with 8 of 40 samples disturbed, it removed 6 good samples with them and ended on a set that passed validation with the hard iron 13 µT off, which is worse than rejecting.
+  - **Host test** (`test_imu_calib_mag.c`):
+    - Clean data goes through unchanged.
+    - With 8 of 40 disturbed, no good sample is dropped, at most 2 disturbed ones stay (a disturbance that leaves the strength within 15 % can't be seen), and the hard iron is within 2 µT.
+    - With half disturbed, nothing is accepted.
+    - Flow's 29 real bins (kept in the test) have no two-thirds majority, so nothing is accepted.
+  - **On flow:** the build runs with core 0's loop max at 2–3 ms. The learning period survived the reboot, and Phase 3's boot rule erased the inconsistent bins again. The robust path itself hasn't run on hardware: it needs 12 or more bins and a failing plain fit, and its time per solve on the M33 is not yet measured.
+  - **The cause was a speaker** next to the bench (its magnet), confirmed when the user removed it: the raw |B| standing still went from 27 µT to 59 µT. The TM210 user guide (`TransducerM_TM3xx_UserGuide_EN_V135-R1.pdf`) says a norm of 1 is the field at its factory calibration in Denmark and that the direction is the accurate part. A dip spread of −49° to +24° therefore means the field itself was bent, not the sensor.
+- **Re-learned on flow without the speaker (2026-12-06, 19:34–19:35):**
+  - The unit, still in its learning period, was turned by hand for about 45 s: 1 → 5 → 11 → 16 bins, coverage 0.066.
+  - The fit converged: rms 7.94 → 0.98 µT, dip rms 1.13 µT over 12 samples with a down direction, M diagonal 0.82 / 0.97 / 0.88, hard iron −17.1 / −2.2 / −3.6 µT. The robust fit had nothing to drop.
+  - Once the unit was set down, the set was applied by itself ("re-learned after a move: applied") and the period ended. The magnetometer went back into INSLIB, which restarted (AHRS run, 172 Hz, north true, yaw 1-sigma 14.5° right after the restart). The check of the new set began again from zero.
+  - Core 0 had one 13 ms pass then (the solve and the restart) and was back at 2–3 ms after.
+- **Next:**
+  - A move between real vehicles.
+  - The heading rule on a tractor or with a dual antenna.
+  - The robust fit with a disturbed minority on hardware, and its time per solve.
+- **All thresholds are estimates.** To check in the field: false alarms near steel and with an engine running (how often the 15 min rule fires on a parked tractor), and how long the re-learning takes on a tractor and on a pole.
 
 ## Verification
 1. **Replay first:** INSLIB's simulated datasets (`external/INSLIB/datasets/simulated/`) and replay tool, with known errors injected into the raw samples (a 1 % scale, 1° misalignment, a soft-iron matrix). The calibrator must recover them on pole-like motion and must leave the unobservable terms at their prior on tractor-like motion.

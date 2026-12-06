@@ -4,7 +4,7 @@
 The firmware runs on a dual-core RP2350 ([rp2350-feasibility.md](rp2350-feasibility.md)). The filter needs deterministic 800 Hz timing, while the I/O side (UARTs, Bluetooth, Wi-Fi) is what an RTOS usually helps with. This plan decides whether to run on bare metal or on FreeRTOS, and how to keep a later move small. It was first written before the firmware existed and re-evaluated on 2026-11-16 against the built firmware and its bench figures ("Re-evaluation (2026-11-16)").
 
 ## Recommendation
-Stay bare metal on the Pico SDK. Move core 0 to FreeRTOS only when one of the triggers under "When FreeRTOS pays off" is met. The first version of this plan named NTRIP over Wi-Fi or SD logging as the point to move; neither is coming to the Pico (see the re-evaluation).
+Stay bare metal on the Pico SDK. Move core 0 to FreeRTOS only when one of the triggers under "When FreeRTOS pays off" is met. The first version of this plan named NTRIP over Wi-Fi or SD logging as the point to move; SD logging is not coming to the Pico, and the NTRIP client now planned for it needs no RTOS (see the re-evaluation).
 
 ## Bare-metal layout
 - **Core 1:** only the INSLIB filter, in a plain loop fed by IMU, GNSS, barometer and speed samples from core 0 through `pico_util/queue` (`firmware/app/nav_core1.c`). Nothing preempts it, so the 800 Hz timing stays deterministic. How the filter is fed and read: [inslib-nav-suite.md](inslib-nav-suite.md).
@@ -17,7 +17,7 @@ Stay bare metal on the Pico SDK. Move core 0 to FreeRTOS only when one of the tr
 
 | First trigger | Now |
 |---|---|
-| NTRIP client over Wi-Fi | Not needed: SW Maps does NTRIP on the phone ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)). If it is ever wanted, the Zero 2 W companion owns it ([pico2-zero2w-usb-companion.md](pico2-zero2w-usb-companion.md)). |
+| NTRIP client over Wi-Fi | Planned on the Pico (2026-12-06, [ntrip-client.md](ntrip-client.md)) without an RTOS: lwIP's raw TCP API is callback-driven like the web server, and the W5500's TCP sockets are polled. SW Maps' NTRIP over Bluetooth stays ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)). Only NTRIPS (TLS) would bring a blocking stack, and it is left out. |
 | SD-card logging | Field logging is the USB log mode (`firmware/app/usb_log.c`): 54 kB/s, 0 bytes dropped in 60 s, also while `/status.json` was polled 5 times a second ([wheel-odometry-aiding.md](wheel-odometry-aiding.md), "Field testing"). Raw logging to SD or a USB stick belongs to the companion. |
 | Web UI | Built bare metal (lwIP raw API, background arch) and bench-tested: station, AP fallback, config page, settings in flash ([web-config-server.md](web-config-server.md)). This trigger was too pessimistic. |
 | Firmware updates, config shell | Firmware updates belong to the companion (SWD, picotool); configuration is the web page. |

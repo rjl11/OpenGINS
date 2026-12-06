@@ -9,6 +9,7 @@
 
 #include "app_config.h"
 #include "flash_rec.h"
+#include "imu_calib_magchk.h"
 #include "magnetic_model.h"
 #include "nav_core1.h"
 #include "nav_suite.h"
@@ -16,9 +17,10 @@
 #define REC_MAGIC        0x4C435347u /* "GSCL" */
 /* 2: pose bins added (Phase 2). 3: magnetometer bins, reference statistics
  * and the full GNSS position (Phase 3). 4: gyro matrix and its statistics
- * (Phase 4). 5: hold flags and the stored sets (Phase 5). An older record
- * is ignored. */
-#define REC_VERSION      5
+ * (Phase 4). 5: hold flags and the stored sets (Phase 5). 6: the
+ * magnetometer's learning period after a move (Phase 6), appended, so a
+ * version 5 record is migrated. An older record is ignored. */
+#define REC_VERSION      6
 /* The two sectors below the settings (settings.c uses the last two). */
 #define REC_SECTOR       (PICO_FLASH_SIZE_BYTES - 4u * FLASH_SECTOR_SIZE)
 
@@ -81,7 +83,18 @@ typedef struct {
     gcal_result_t keep_gyr;
     acal_result_t keep_acc;
     mcal_cal_t    keep_mag;
+    /* Phase 6: the set in use stopped fitting (the unit moved): a new
+     * learning period runs, the fit leaves out bins from boots before
+     * mag_from_boot, and the magnetometer is withheld from INSLIB. */
+    uint8_t  mag_relearn;
+    uint8_t  pad6;
+    uint16_t mag_from_boot;
+    uint32_t mag_periods;  /* learning periods started                    */
 } payload_t;
+
+/* A version 5 record: everything up to the Phase 6 fields (the struct ends
+ * 8-aligned, it holds doubles). */
+#define REC_V5_SIZE ((offsetof(payload_t, mag_relearn) + 7u) & ~(size_t)7u)
 
 _Static_assert(sizeof(payload_t) <= FLASH_REC_MAX_PAYLOAD, "calibration must fit in one flash record");
 
@@ -138,6 +151,7 @@ static struct {
     double m[3], a[3];
     uint32_t n;
     bool down_ok;                   /* every sample in the group was quasi-static */
+    uint64_t t0_us, t1_us;          /* first and last sample                 */
 } s_mgrp;
 static float s_last_mag[3];         /* latest raw sample and when           */
 static uint64_t s_last_mag_us;
@@ -149,6 +163,16 @@ static uint64_t s_ref_last_us, s_full_since_us, s_yaw_seen_us, s_nav_t_us;
 static uint32_t s_n_yaw_prev;
 static bool s_fix_this_boot;
 static float s_mm_use[9];           /* this boot's magnetometer correction (column-major) */
+
+/* Does the set in use still fit? (Phase 6) */
+static mchk_cfg_t s_chk_cfg;
+static mchk_t s_chk;
+static uint64_t s_chk_last_us;      /* last 1 Hz verdict                     */
+static bool s_withheld;             /* what nav_params_t gets (imu_calib_mag_withheld()) */
+static float s_wmm_f, s_wmm_incl;   /* WMM at the stored position, cached   */
+static bool s_wmm_ok;
+static bool s_wmm_stale = true;
+static char s_chk_note[96];
 
 /* Gyro matrix (Phase 4). */
 static float s_gm_use[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 }; /* row-major, in use */
@@ -226,7 +250,20 @@ static bool wmm(float *f, float *incl, float b_ned[3])
     return *f > 1.0f && isfinite(*f) && isfinite(*incl);
 }
 
-static int collect_mag(mcal_sample_t *out)
+/* The same, cached: it changes only with a new position. */
+static bool wmm_cached(float *f, float *incl)
+{
+    if (s_wmm_stale) {
+        s_wmm_stale = false;
+        s_wmm_ok = wmm(&s_wmm_f, &s_wmm_incl, NULL);
+    }
+    *f = s_wmm_f;
+    *incl = s_wmm_incl;
+    return s_wmm_ok;
+}
+
+/* The usable bins as samples; bin_of[] (may be NULL) gets each one's bin. */
+static int collect_mag(mcal_sample_t *out, int *bin_of)
 {
     int n = 0;
     for (int b = 0; b < MAG_BINS; b++) {
@@ -234,11 +271,17 @@ static int collect_mag(mcal_sample_t *out)
         if (!mb->valid) {
             continue;
         }
+        if (s_p.mag_relearn && mb->boot < s_p.mag_from_boot) {
+            continue; /* from before the move (Phase 6) */
+        }
         for (int i = 0; i < 3; i++) {
             out[n].m[i] = mb->m[i];
             out[n].down[i] = mb->down[i];
         }
         out[n].has_down = mb->has_down != 0;
+        if (bin_of) {
+            bin_of[n] = b;
+        }
         n++;
     }
     return n;
@@ -249,20 +292,57 @@ static int collect_mag(mcal_sample_t *out)
 static bool solve_mag(mcal_ell_t *ell, mcal_cal_t *cal, int *n_out, float *cov_out)
 {
     mcal_sample_t smp[MAG_BINS];
-    int n = collect_mag(smp);
-    if (n_out) *n_out = n;
+    int bin_of[MAG_BINS];
+    int n = collect_mag(smp, bin_of);
     float f, incl;
     if (!wmm(&f, &incl, NULL) || (n < APP_CALIB_MAG_MIN_SAMPLES && s_p.ref.n == 0)) {
+        if (n_out) *n_out = n;
         return false;
     }
-    mcal_ellipsoid(smp, n, f, incl, &s_mprior, ell);
-    mcal_ref_solve(&s_p.ref, ell, APP_CALIB_MAG_REF_SD_M, APP_CALIB_MAG_REF_SD_B_UT, cal);
+    /* Robust (Phase 6): bins taken next to a magnet or steel are dropped
+     * when a clear majority agrees without them, and erased, so their
+     * directions are collected again (now behind the outlier gate). */
+    const mcal_robust_cfg_t rc = {
+        .field_ut = f, .incl_rad = incl, .prior = &s_mprior, .lim = &s_mlim, .ref = &s_p.ref,
+        .ref_sd_m = APP_CALIB_MAG_REF_SD_M, .ref_sd_b_ut = APP_CALIB_MAG_REF_SD_B_UT,
+        .trim_tol = APP_CALIB_MAG_OUTLIER_REL, .admit_tol = APP_CALIB_MAG_OUTLIER_REL,
+        .min_keep = APP_CALIB_MAG_MIN_SAMPLES,
+    };
+    bool keep[MAG_BINS];
+    const char *why;
+    const int dropped = mcal_solve_robust(smp, n, &rc, ell, cal, keep, &why);
+    if (dropped > 0) {
+        int k = 0;
+        for (int j = 0; j < n; j++) {
+            if (!keep[j]) {
+                s_p.mag[bin_of[j]].valid = 0;
+            } else {
+                smp[k++] = smp[j];
+            }
+        }
+        n = k;
+        s_st.mag_dropped += (uint32_t)dropped;
+        s_st.unsaved++;
+        printf("[calib] magnetometer fit: %d disturbed bins dropped, %d used\n", dropped, n);
+    }
+    if (n_out) *n_out = n;
     if (cov_out) {
         *cov_out = n > 0 ? calib_dir_coverage(smp[0].m, (int)(sizeof(mcal_sample_t) / sizeof(float)), n,
                                               cal->b)
                          : 0.0f;
     }
     return true;
+}
+
+/* Phase 6: the set learned since the move is good enough to apply by
+ * itself: it passes the range check and covers enough directions, or has
+ * enough reference samples (a tractor's level turns). */
+static bool relearn_ready(void)
+{
+    if (!s_st.mag_solved || s_st.mag_learned_bad != NULL || s_st.mag_bins < APP_CALIB_MAG_MIN_SAMPLES) {
+        return false;
+    }
+    return s_st.mag_coverage >= APP_CALIB_MAG_RELEARN_MIN_COV || s_p.ref.n >= APP_CALIB_MAG_RELEARN_MIN_REF;
 }
 
 static void solve_mag_learned(void)
@@ -285,6 +365,14 @@ static void solve_mag_learned(void)
                  APP_CALIB_MAG_MIN_SAMPLES);
     } else if (s_st.mag_learned_bad) {
         snprintf(state, sizeof state, "fit rejected: %s", s_st.mag_learned_bad);
+    } else if (s_p.mag_relearn && !s_p.hold[IMU_CALIB_MAG]) {
+        if (relearn_ready()) {
+            snprintf(state, sizeof state, "re-learned; applied at the next standstill");
+        } else {
+            snprintf(state, sizeof state, "fitted; needs coverage %.2f (has %.3f) or %d reference samples (has %lu)",
+                     (double)APP_CALIB_MAG_RELEARN_MIN_COV, (double)cov, APP_CALIB_MAG_RELEARN_MIN_REF,
+                     (unsigned long)s_p.ref.n);
+        }
     } else {
         snprintf(state, sizeof state, "fitted; %s",
                  s_p.hold[IMU_CALIB_MAG] ? "held: used only when accepted" : "applied at the next boot");
@@ -372,6 +460,21 @@ static void use_mag(const mcal_cal_t *c)
     mcal_to_inslib(c, s_mm_use, s_mb_use);
     s_p.keep_mag = *c;
     s_p.keep_valid[IMU_CALIB_MAG] = 1;
+    mchk_reset(&s_chk); /* the evidence was about the set before */
+}
+
+/* Phase 6: the move is over with a new set: the bins from before it go. */
+static void relearn_close(void)
+{
+    if (s_p.mag_relearn) {
+        for (int b = 0; b < MAG_BINS; b++) {
+            if (s_p.mag[b].boot < s_p.mag_from_boot) {
+                s_p.mag[b].valid = 0;
+            }
+        }
+    }
+    s_p.mag_relearn = 0;
+    s_p.mag_from_boot = 0;
 }
 
 #define NOTE_HELD       "held set applied"
@@ -405,6 +508,18 @@ void imu_calib_init(float gyr_psd, float acc_psd, unsigned platform)
     s_alim.max_scale_dev = APP_CALIB_ACC_MAX_SCALE_DEV;
     s_alim.max_mis_rad = (float)(APP_CALIB_ACC_MAX_MIS_DEG * DEG2RAD);
     s_alim.max_bias = APP_CALIB_ACC_MAX_BIAS_MPS2;
+    s_chk_cfg.norm_tol = APP_CALIB_MAG_CHK_NORM_TOL;
+    s_chk_cfg.dip_tol_rad = (float)(APP_CALIB_MAG_CHK_DIP_TOL_DEG * DEG2RAD);
+    s_chk_cfg.hdg_tol_rad = (float)(APP_CALIB_MAG_CHK_HDG_TOL_DEG * DEG2RAD);
+    s_chk_cfg.dir_min_s = APP_CALIB_MAG_CHK_DIR_MIN_S;
+    s_chk_cfg.min_dirs = APP_CALIB_MAG_CHK_MIN_DIRS;
+    s_chk_cfg.multi_min_s = APP_CALIB_MAG_CHK_MULTI_MIN_S;
+    s_chk_cfg.single_min_s = APP_CALIB_MAG_CHK_SINGLE_MIN_S;
+    s_chk_cfg.hdg_min_s = APP_CALIB_MAG_CHK_HDG_MIN_S;
+    s_chk_cfg.ratio = APP_CALIB_MAG_CHK_RATIO;
+    s_chk_cfg.tau_s = APP_CALIB_MAG_CHK_TAU_S;
+    mchk_reset(&s_chk);
+    snprintf(s_chk_note, sizeof s_chk_note, "no set in use to check");
 
     memset(&s_st, 0, sizeof s_st);
     s_st.last_save_rc = 1;
@@ -412,7 +527,17 @@ void imu_calib_init(float gyr_psd, float acc_psd, unsigned platform)
     flash_rec_init(&s_rec, REC_SECTOR, REC_MAGIC, REC_VERSION, (uint16_t)sizeof(payload_t));
 
     memset(&s_p, 0, sizeof s_p);
-    if (!flash_rec_load(&s_rec, &s_p)) {
+    bool loaded = flash_rec_load(&s_rec, &s_p);
+    if (!loaded && flash_rec_load_as(&s_rec, 5, (uint16_t)REC_V5_SIZE, &s_p)) {
+        /* Version 5: the Phase 6 fields are new (the copy filled them with
+         * the old record's tail padding). */
+        loaded = true;
+        s_p.mag_relearn = 0;
+        s_p.pad6 = 0;
+        s_p.mag_from_boot = 0;
+        s_p.mag_periods = 0;
+    }
+    if (!loaded) {
         s_st.boot_note = "no record";
         s_st.acc_boot_note = "no record";
         s_st.mag_boot_note = "no record";
@@ -497,8 +622,9 @@ void imu_calib_init(float gyr_psd, float acc_psd, unsigned platform)
         mcal_ell_t me;
         mcal_cal_t mc;
         int mn = 0;
+        float mcov = 0.0f;
         fit = NULL;
-        if (!solve_mag(&me, &mc, &mn, NULL)) {
+        if (!solve_mag(&me, &mc, &mn, &mcov)) {
             fit = s_p.lat_valid ? "too few samples" : "no GNSS fix yet (no WMM field)";
         } else if (mcal_validate(&mc, &me, &s_mlim) != NULL) {
             fit = "out of range, starting anew";
@@ -512,6 +638,21 @@ void imu_calib_init(float gyr_psd, float acc_psd, unsigned platform)
                 use_mag(&s_p.keep_mag);
             }
             s_st.mag_boot_note = s_p.keep_valid[IMU_CALIB_MAG] ? NOTE_HELD : NOTE_HELD_NONE;
+        } else if (s_p.mag_relearn) {
+            /* Phase 6: a learning period after a move. Its own fit once it
+             * is good enough, else the stored set stays the one checked,
+             * with the magnetometer withheld from INSLIB. */
+            if (fit == NULL && mn >= APP_CALIB_MAG_MIN_SAMPLES &&
+                (mcov >= APP_CALIB_MAG_RELEARN_MIN_COV || s_p.ref.n >= APP_CALIB_MAG_RELEARN_MIN_REF)) {
+                relearn_close();
+                use_mag(&mc);
+                s_st.mag_boot_note = "re-learned after a move: applied";
+            } else {
+                if (s_p.keep_valid[IMU_CALIB_MAG]) {
+                    use_mag(&s_p.keep_mag);
+                }
+                s_st.mag_boot_note = "re-learning after a move: magnetometer withheld";
+            }
         } else if (fit == NULL) {
             use_mag(&mc);
             s_st.mag_boot_note = "applied";
@@ -560,10 +701,16 @@ void imu_calib_init(float gyr_psd, float acc_psd, unsigned platform)
         s_st.gyr_m_boot_note = "no record";
     }
     s_st.rec_seq = flash_rec_seq(&s_rec);
+    s_withheld = s_p.mag_relearn && !s_p.hold[IMU_CALIB_MAG];
     solve_learned();
     solve_mag_learned();
     solve_gyr_learned();
     rot_preint_reset(&s_rot);
+}
+
+bool imu_calib_mag_withheld(void)
+{
+    return s_withheld;
 }
 
 void imu_calib_gyr_misalignment(float m[9])
@@ -589,6 +736,7 @@ void imu_calib_set_position(double lat_rad, double lon_rad, float h_m, float yea
     if (!s_fix_this_boot) {
         s_fix_this_boot = true;
         s_mag_dirty = true; /* the WMM field is known now, or newer */
+        s_wmm_stale = true;
         if (first) {
             printf("[calib] first GNSS fix: WMM field available for the magnetometer fit\n");
         }
@@ -949,6 +1097,17 @@ static void mag_group_done(void)
     } else {
         down[0] = down[1] = down[2] = 0.0f;
     }
+    /* Phase 6: does the set in use fit this group? */
+    if (s_st.mag_applied && s_mgrp.n > 1) {
+        float f, incl;
+        if (wmm_cached(&f, &incl)) {
+            const float dt = (float)(s_mgrp.t1_us - s_mgrp.t0_us) * 1e-6f * (float)s_mgrp.n /
+                             (float)(s_mgrp.n - 1u);
+            const bool bad = mchk_judge(&s_chk_cfg, s_st.mag_use.m, s_st.mag_use.b, m, has_down ? down : NULL,
+                                        f, incl, NULL, NULL);
+            mchk_add(&s_chk, mag_bin(m), bad, dt);
+        }
+    }
     /* A sample far off the current fit (steel nearby, a running motor) is
      * not stored. */
     if (s_st.mag_solved && s_st.mag_bins >= APP_CALIB_MAG_MIN_SAMPLES && s_st.mag_learned_bad == NULL) {
@@ -1005,7 +1164,9 @@ static void mag_push(const tm210_sample_t *s)
     if (s_mgrp.n == 0) {
         memset(&s_mgrp, 0, sizeof s_mgrp);
         s_mgrp.down_ok = true;
+        s_mgrp.t0_us = s->t_us;
     }
+    s_mgrp.t1_us = s->t_us;
     for (int i = 0; i < 3; i++) {
         s_mgrp.m[i] += s->mag[i];
         s_mgrp.a[i] += s->acc[i];
@@ -1208,6 +1369,8 @@ static bool check_identity(const tm210_t *imu)
     memcpy(s_gm_use, id, sizeof id);
     memcpy(s_p.gyr_m0, id, sizeof id);
     s_st.gyr_m_applied = false;
+    s_withheld = false;
+    mchk_reset(&s_chk);
     solve_learned();
     solve_mag_learned();
     solve_gyr_learned();
@@ -1303,6 +1466,14 @@ static void ref_sample(uint64_t now_us)
     for (int j = 0; j < 3; j++) {
         ref[j] = cnb[0][j] * b_ned[0] + cnb[1][j] * b_ned[1] + cnb[2][j] * b_ned[2];
     }
+    /* Phase 6: does the set in use give this heading? */
+    if (s_st.mag_applied) {
+        const float down[3] = { cnb[2][0], cnb[2][1], cnb[2][2] };
+        const float e = mchk_heading_err(s_st.mag_use.m, s_st.mag_use.b, s_last_mag, ref, down);
+        if (isfinite(e)) {
+            mchk_add_heading(&s_chk, e > s_chk_cfg.hdg_tol_rad, (float)APP_CALIB_MAG_REF_PERIOD_US * 1e-6f);
+        }
+    }
     if (mcal_ref_add(&s_p.ref, s_last_mag, ref, APP_CALIB_MAG_REF_SD_UT)) {
         s_ref_last_us = now_us;
         s_st.mag_ref_boot++;
@@ -1313,6 +1484,89 @@ static void ref_sample(uint64_t now_us)
     }
 }
 
+/* Phase 6, once a second: does the set in use still fit, and the
+ * learning period after a move. Returns true when the magnetometer
+ * correction or whether it is withheld changed. */
+static bool mag_check_poll(uint64_t now_us)
+{
+    if (s_chk_last_us != 0 && now_us - s_chk_last_us < 1000000u) {
+        return false;
+    }
+    const float dt = s_chk_last_us ? (float)(now_us - s_chk_last_us) * 1e-6f : 0.0f;
+    s_chk_last_us = now_us;
+    if (!s_learn) {
+        return false;
+    }
+    mchk_decay(&s_chk, &s_chk_cfg, dt);
+    const mchk_verdict_t v = mchk_verdict(&s_chk, &s_chk_cfg, &s_st.mag_chk);
+    const char *rule = s_st.mag_chk.rule ? s_st.mag_chk.rule : "";
+    const bool hold = s_p.hold[IMU_CALIB_MAG] != 0;
+    bool changed = false;
+
+    if (!s_st.mag_applied || (v == MCHK_NO_FIT && hold)) {
+        /* Nothing to check, or held: only reported. */
+    } else if (v == MCHK_NO_FIT && !s_p.mag_relearn) {
+        /* Moved: a new learning period from the data of this boot on. */
+        s_p.mag_relearn = 1;
+        s_p.mag_from_boot = (uint16_t)s_p.boots;
+        s_p.mag_periods++;
+        mcal_ref_clear(&s_p.ref); /* can't be split by time */
+        mchk_reset(&s_chk);
+        s_st.unsaved += APP_CALIB_SAVE_MIN_CHUNKS;
+        s_st.mag_boot_note = "the set in use stopped fitting: re-learning";
+        solve_mag_learned();
+        printf("[calib] magnetometer: the set in use no longer fits (%s); re-learning, magnetometer withheld\n",
+               rule);
+    } else if (v == MCHK_FITS && s_p.mag_relearn) {
+        /* A false alarm, or back where the set was learned. */
+        s_p.mag_relearn = 0;
+        s_p.mag_from_boot = 0;
+        mchk_reset(&s_chk);
+        s_st.unsaved += APP_CALIB_SAVE_MIN_CHUNKS;
+        s_st.mag_boot_note = "the stored set fits again";
+        solve_mag_learned();
+        printf("[calib] magnetometer: the set in use fits again (%s); learning period ended\n", rule);
+    } else if (s_p.mag_relearn && !hold && s_run && relearn_ready()) {
+        const mcal_cal_t c = s_st.mag_learned;
+        relearn_close();
+        use_mag(&c);
+        s_st.unsaved += APP_CALIB_SAVE_MIN_CHUNKS;
+        s_st.mag_boot_note = "re-learned after a move: applied";
+        solve_mag_learned();
+        changed = true;
+        printf("[calib] magnetometer: re-learned after the move, %lu bins, coverage %.3f, %lu reference: applied\n",
+               (unsigned long)s_st.mag_bins, (double)s_st.mag_coverage, (unsigned long)s_p.ref.n);
+    }
+
+    /* Withholding restarts the filter: only while still, or while it isn't
+     * navigating anyway, so a tractor at work or a UAV in flight keeps its
+     * solution until then. */
+    const bool want = s_p.mag_relearn && !hold;
+    if (want != s_withheld) {
+        nav_output_t o;
+        nav_get_output(&o);
+        if (s_run || o.mode != NAV_SUITE_MODE_FULL) {
+            s_withheld = want;
+            changed = true;
+            printf("[calib] magnetometer %s INSLIB\n", want ? "withheld from" : "back in");
+        }
+    }
+
+    if (s_p.mag_relearn && !hold) {
+        snprintf(s_chk_note, sizeof s_chk_note, "the stored set does not fit here: re-learning, %s",
+                 s_withheld ? "magnetometer withheld" : "magnetometer withheld at the next standstill");
+    } else if (!s_st.mag_applied) {
+        snprintf(s_chk_note, sizeof s_chk_note, "no set in use to check");
+    } else if (v == MCHK_NO_FIT) {
+        snprintf(s_chk_note, sizeof s_chk_note, "the held set does not fit here (%s)", rule);
+    } else if (v == MCHK_FITS) {
+        snprintf(s_chk_note, sizeof s_chk_note, "fits (%s)", rule);
+    } else {
+        snprintf(s_chk_note, sizeof s_chk_note, "checking, no verdict yet");
+    }
+    return changed;
+}
+
 bool imu_calib_poll(uint64_t now_us, const tm210_t *imu)
 {
 #if APP_CALIB_ENABLE
@@ -1321,6 +1575,9 @@ bool imu_calib_poll(uint64_t now_us, const tm210_t *imu)
     if (s_mag_dirty && now_us - s_mag_solved_us >= APP_CALIB_MAG_SOLVE_PERIOD_US) {
         s_mag_solved_us = now_us;
         solve_mag_learned();
+    }
+    if (mag_check_poll(now_us)) {
+        restart = true;
     }
     if (tm210_state(imu) != TM210_ST_RUN && s_run) {
         s_win.n = 0;
@@ -1425,6 +1682,10 @@ static const char *next_boot(int g)
         }
         return kept ? "the matrix in use" : "identity (no correction)";
     }
+    if (g == IMU_CALIB_MAG && s_p.mag_relearn) {
+        return relearn_ready() ? "the set learned since the move"
+                               : "the stored set, withheld from the filter (re-learning after a move)";
+    }
     if (accept_check(g) == NULL) {
         return "the learned set";
     }
@@ -1496,6 +1757,9 @@ static void factory(int g)
         memset(&s_st.mag_use, 0, sizeof s_st.mag_use);
         memset(s_mm_use, 0, sizeof s_mm_use);
         memset(s_mb_use, 0, sizeof s_mb_use);
+        s_p.mag_relearn = 0;
+        s_p.mag_from_boot = 0;
+        mchk_reset(&s_chk);
         s_st.mag_boot_note = k_note;
         break;
     case IMU_CALIB_GYR_M:
@@ -1530,6 +1794,7 @@ static void accept(int g)
     }
     case IMU_CALIB_MAG: {
         const mcal_cal_t c = s_st.mag_learned;
+        relearn_close();
         use_mag(&c);
         s_st.mag_boot_note = k_note;
         break;
@@ -1560,7 +1825,7 @@ int imu_calib_action(int g, int op, char *msg, size_t cap)
                  s_st.id_state == IMU_CALIB_ID_WAIT ? "not identified yet" : "running without a node ID");
         return -1;
     }
-    const bool live = op == IMU_CALIB_OP_ACCEPT || op == IMU_CALIB_OP_FACTORY;
+    bool live = op == IMU_CALIB_OP_ACCEPT || op == IMU_CALIB_OP_FACTORY;
     if (live && !s_run) {
         snprintf(msg, cap, "refused: %s: hold the unit still first (the filter restarts)", gn);
         return -1;
@@ -1608,6 +1873,13 @@ int imu_calib_action(int g, int op, char *msg, size_t cap)
     solve_learned();
     solve_mag_learned();
     solve_gyr_learned();
+    /* Hold, auto or the end of a learning period: whether the magnetometer
+     * is withheld follows at once (the user asked; the filter restarts). */
+    const bool want = s_p.mag_relearn && !s_p.hold[IMU_CALIB_MAG];
+    if (want != s_withheld) {
+        s_withheld = want;
+        live = true;
+    }
 
     const uint64_t t0 = time_us_64();
     const int rc = flash_rec_save(&s_rec, &s_p);
@@ -1640,5 +1912,9 @@ void imu_calib_status(imu_calib_status_t *out)
         s_st.accept_why[g] = accept_check(g);
         s_st.next_boot[g] = next_boot(g);
     }
+    s_st.mag_relearn = s_p.mag_relearn != 0;
+    s_st.mag_withheld = s_withheld;
+    s_st.mag_periods = s_p.mag_periods;
+    s_st.mag_check = s_chk_note;
     *out = s_st;
 }

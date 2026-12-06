@@ -457,3 +457,152 @@ void mcal_to_inslib(const mcal_cal_t *c, float m[9], float bias[3])
         bias[r] = c->b[r];
     }
 }
+
+/* ---- Robust fit ---------------------------------------------------------- */
+
+#define RANSAC_SET  8   /* samples per trial sphere (sphere_fit()'s minimum) */
+#define RANSAC_ITER 300 /* one clean set: over 99.99 % with a third disturbed */
+
+/* | |M(raw - b)| - F | / F with a calibration. */
+static float cal_norm_err(const mcal_cal_t *c, const float raw[3], float f)
+{
+    const float d[3] = { raw[0] - c->b[0], raw[1] - c->b[1], raw[2] - c->b[2] };
+    float q = 0.0f;
+    for (int i = 0; i < 3; i++) {
+        const float v = c->m[i * 3 + 0] * d[0] + c->m[i * 3 + 1] * d[1] + c->m[i * 3 + 2] * d[2];
+        q += v * v;
+    }
+    return fabsf(sqrtf(q) - f) / f;
+}
+
+/* The ellipsoid and reference fits over the samples marked in keep. */
+static int fit_subset(const mcal_sample_t *s, int n, const bool *keep, const mcal_robust_cfg_t *cfg,
+                      mcal_ell_t *ell, mcal_cal_t *cal)
+{
+    static mcal_sample_t buf[MCAL_MAX_SAMPLES]; /* core 0 only: not reentrant */
+    int k = 0;
+    for (int j = 0; j < n && k < MCAL_MAX_SAMPLES; j++) {
+        if (keep[j]) {
+            buf[k++] = s[j];
+        }
+    }
+    mcal_ellipsoid(buf, k, cfg->field_ut, cfg->incl_rad, cfg->prior, ell);
+    mcal_ref_solve(cfg->ref, ell, cfg->ref_sd_m, cfg->ref_sd_b_ut, cal);
+    return k;
+}
+
+int mcal_solve_robust(const mcal_sample_t *s, int n, const mcal_robust_cfg_t *cfg, mcal_ell_t *ell,
+                      mcal_cal_t *cal, bool *keep, const char **why)
+{
+    if (n > MCAL_MAX_SAMPLES) {
+        n = MCAL_MAX_SAMPLES;
+    }
+    for (int j = 0; j < n; j++) {
+        keep[j] = true;
+    }
+    fit_subset(s, n, keep, cfg, ell, cal);
+    *why = mcal_validate(cal, ell, cfg->lim);
+    if (*why == NULL || n <= cfg->min_keep) {
+        return 0;
+    }
+
+    /* Consensus (RANSAC): algebraic spheres through random sets of
+     * RANSAC_SET samples; the one most samples lie within trim_tol of its
+     * radius wins, if at least n - n/3 do. A sphere because it is linear and
+     * can't fall into the far-off minimum a contaminated ellipsoid fit
+     * finds; a consensus because dropping the worst sample one at a time
+     * (tried first) also drops good ones next to a large disturbance. The
+     * generator is seeded alike every time, so a solve is repeatable. */
+    static bool k2[MCAL_MAX_SAMPLES];
+    static mcal_sample_t buf[RANSAC_SET];
+    const int need = n - n / 3 > cfg->min_keep ? n - n / 3 : cfg->min_keep;
+    if (n < RANSAC_SET + 1) {
+        return 0;
+    }
+    uint32_t rng = 0x9E3779B9u;
+    int best_in = 0;
+    double best_cost = 0.0, best_c[3] = { 0, 0, 0 }, best_r = 0.0;
+    for (int it = 0; it < RANSAC_ITER; it++) {
+        int pick[RANSAC_SET];
+        for (int q = 0; q < RANSAC_SET; q++) {
+            int j;
+            bool dup;
+            do {
+                rng = rng * 1664525u + 1013904223u;
+                j = (int)((rng >> 8) % (uint32_t)n);
+                dup = false;
+                for (int u = 0; u < q; u++) {
+                    dup = dup || pick[u] == j;
+                }
+            } while (dup);
+            pick[q] = j;
+            buf[q] = s[j];
+        }
+        double c[3], r;
+        if (!sphere_fit(buf, RANSAC_SET, c, &r) || !(r > 0.0)) {
+            continue;
+        }
+        int in = 0;
+        double cost = 0.0;
+        for (int j = 0; j < n; j++) {
+            const double dx = s[j].m[0] - c[0], dy = s[j].m[1] - c[1], dz = s[j].m[2] - c[2];
+            const double e = fabs(sqrt(dx * dx + dy * dy + dz * dz) - r) / r;
+            if (e <= cfg->trim_tol) {
+                in++;
+                cost += e;
+            }
+        }
+        if (in > best_in || (in == best_in && cost < best_cost)) {
+            best_in = in;
+            best_cost = cost;
+            best_r = r;
+            memcpy(best_c, c, sizeof best_c);
+        }
+    }
+    if (best_in < need || best_in == n) {
+        return 0; /* no clear majority, or nothing to drop */
+    }
+    int dropped = 0;
+    for (int j = 0; j < n; j++) {
+        const double dx = s[j].m[0] - best_c[0], dy = s[j].m[1] - best_c[1], dz = s[j].m[2] - best_c[2];
+        k2[j] = fabs(sqrt(dx * dx + dy * dy + dz * dz) - best_r) / best_r <= cfg->trim_tol;
+        dropped += !k2[j];
+    }
+
+    /* Fit the rest, then take back every dropped sample the result fits
+     * within admit_tol (an elongated ellipsoid is not a sphere), and fit
+     * again. */
+    mcal_ell_t e2;
+    mcal_cal_t c2;
+    fit_subset(s, n, k2, cfg, &e2, &c2);
+    if (mcal_validate(&c2, &e2, cfg->lim) == NULL) {
+        static bool k3[MCAL_MAX_SAMPLES];
+        int back = 0;
+        for (int j = 0; j < n; j++) {
+            k3[j] = k2[j] || cal_norm_err(&c2, s[j].m, cfg->field_ut) <= cfg->admit_tol;
+            back += k3[j] && !k2[j];
+        }
+        if (back > 0) {
+            mcal_ell_t e3;
+            mcal_cal_t c3;
+            fit_subset(s, n, k3, cfg, &e3, &c3);
+            if (mcal_validate(&c3, &e3, cfg->lim) == NULL) {
+                e2 = e3;
+                c2 = c3;
+                memcpy(k2, k3, (size_t)n * sizeof k2[0]);
+                dropped -= back;
+            }
+        }
+    }
+    const char *w2 = mcal_validate(&c2, &e2, cfg->lim);
+    if (w2 != NULL) {
+        return 0; /* no better: the plain result and its reason stand */
+    }
+    *ell = e2;
+    *cal = c2;
+    *why = NULL;
+    for (int j = 0; j < n; j++) {
+        keep[j] = k2[j];
+    }
+    return dropped;
+}

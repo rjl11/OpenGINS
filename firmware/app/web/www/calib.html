@@ -82,6 +82,12 @@ function progress(key,g){
     if(g.state)o.push(g.state.charAt(0).toUpperCase()+g.state.slice(1)+".");
     o.push((d.samples||0)+" directions with a sample ("+(d.samples_boot||0)+" stored this boot"+(d.outliers?", "+d.outliers+" outliers dropped":"")+").");
     o.push("Heading reference: "+(d.reference?d.reference+" fits":"none yet")+(d.yaw_from?" ("+d.yaw_from+")":"")+".");
+    /* Does the set in use still fit (the unit moved to another vehicle)? */
+    const k=g.check;
+    if(k){
+      o.push("Set in use: "+k.says+".");
+      if(k.relearn)o.push("Turn the unit through many directions (a pole), or drive turns with a GNSS heading (a tractor); the new set is applied by itself at a standstill.");
+    }
   }else if(key==="gyr_m"){
     o.push((d.rotations||0)+" rotations between still poses"+added(d.rotations_boot)+(d.too_small?", "+d.too_small+" too small":"")+"; "+(d.turns||0)+" turns with a GNSS heading"+added(d.turns_boot)+".");
     if(d.rotation_state&&d.rotation_state!=="idle")o.push("Now: "+d.rotation_state+(d.in_turn?", in a turn":"")+".");
@@ -133,7 +139,7 @@ function render(d){
     part(c,"head",E(title)+'<span class="tag'+(g.applied?" on":"")+'">'+(g.applied?"in use":"none")+'</span><span class="tag'+(g.mode==="hold"?" hold":"")+'">'+E(g.mode)+'</span>');
     part(c,"prog",progress(key,g));
     part(c,"rows",table({last_change:g.last,next_boot:g.next_boot}));
-    part(c,"nums",["use","learned","data"].filter(s=>g[s]).map(s=>'<h3>'+(s==="use"?"in use":s==="learned"?"learned (posterior)":"data")+'</h3>'+table(g[s])).join(""));
+    part(c,"nums",["use","learned","data","check"].filter(s=>g[s]).map(s=>'<h3>'+(s==="use"?"in use":s==="learned"?"learned (posterior)":s)+'</h3>'+table(g[s])).join(""));
     /* Buttons: rebuilt only when what they allow changes. */
     const still=d.still||NO_STILL.has(key),can=g.accept_refused===null&&still;
     const sig=[busy,still,can,g.mode,onAp,g.accept_refused].join("|");

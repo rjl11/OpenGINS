@@ -439,6 +439,12 @@ void web_poll(uint64_t now)
 
 #endif /* APP_BOARD_HAS_WIFI */
 
+char *web_json_scratch(void)
+{
+    static char s_scratch[JSON_MAX];
+    return s_scratch;
+}
+
 void web_set_doc(web_doc_t doc, const char *json, size_t len)
 {
     if ((unsigned)doc >= WEB_DOC_COUNT) {

@@ -34,10 +34,10 @@ from datetime import datetime, timedelta, timezone
 
 SYNC0, SYNC1 = 0xA7, 0x4C
 
-START, TEXT, IMU, GNSS, HEADING, BARO, NAV, SPEED_EDGES, FLOW_EVENT, FLOW_FRAME, DROPPED, TIME = range(1, 13)
+START, TEXT, IMU, GNSS, HEADING, BARO, NAV, SPEED_EDGES, FLOW_EVENT, FLOW_FRAME, DROPPED, TIME, LIDAR = range(1, 14)
 NAMES = {START: "start", TEXT: "text", IMU: "imu", GNSS: "gnss", HEADING: "heading", BARO: "baro",
          NAV: "nav", SPEED_EDGES: "speed_edges", FLOW_EVENT: "flow_event", FLOW_FRAME: "flow_frame",
-         DROPPED: "dropped", TIME: "time"}
+         DROPPED: "dropped", TIME: "time", LIDAR: "lidar"}
 
 # Fixed-layout records: struct format and column names (usb_log.c).
 LAYOUT = {
@@ -57,6 +57,8 @@ LAYOUT = {
     FLOW_EVENT: ("<QIBB", ["t_us", "seq", "kind", "level"]),
     DROPPED: ("<II", ["bytes", "records"]),
     TIME: ("<QHIB", ["t_us", "week", "tow_ms", "leap_s"]),
+    # The rodless pole's TF-Luna (status: 0 ok, 1 low_amp, 2 overload, 3 too_close, 4 too_far).
+    LIDAR: ("<QfHB", ["t_us", "range_m", "amp", "status"]),
 }
 FLOW_KINDS = {0: "trigger", 1: "gap", 2: "strobe"}
 FLOW_MSG_FLOW = 1

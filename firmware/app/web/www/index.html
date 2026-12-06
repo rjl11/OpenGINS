@@ -87,7 +87,7 @@ function navCard(n){
   return card(c,"Filter (INSLIB)",m==="ATTITUDE_ONLY"?"ATTITUDE":(m||"—"),rows,n.imu_lost?'<div class="banner">IMU lost: filter stopped</div>':"");
 }
 function posCard(p){
-  if(!p||p.source==="none"||!has(p.lat_deg))return card("bad","Position","none",[["source",p?p.source:"—"]]);
+  if(!p||p.source==="none"||!has(p.lat_deg))return card("bad","Position","none",[["source",p?p.source:"—"],p&&p.hold&&["rodless",p.hold]]);
   const h=has(p.h_geoid_m)?["height "+(p.geoid_model||"geoid"),f(p.h_geoid_m,3," m")]:["h ell",f(p.h_ell_m,3," m")];
   const rows=[["source",p.source+(p.fix?" · "+p.fix:"")],h,["point",p.point||"—"]];
   if(p.point==="ground")rows.push(["tilt",p.tilted?f(p.tilt_deg,1,"°"):"vertical"]);
@@ -96,7 +96,7 @@ function posCard(p){
     rows.map(([k,v])=>'<i>'+E(k)+' <b>'+E(v)+'</b></i>').join("")+'</div></div>';
 }
 function sensors(d){
-  const o=[],add=(k,x)=>o.push([k,x]),i=d.imu,g=d.gnss,b=d.baro,m=d.mag,s=d.speed,fl=d.flow,w=d.wifi,e=d.eth,bt=d.bt,fr=d.front,pl=d.pole,h=d.heading,c=d.calib;
+  const o=[],add=(k,x)=>o.push([k,x]),i=d.imu,g=d.gnss,b=d.baro,m=d.mag,s=d.speed,fl=d.flow,w=d.wifi,e=d.eth,bt=d.bt,fr=d.front,pl=d.pole,h=d.heading,c=d.calib,ld=d.lidar;
   if(i)add("imu",i.state==="run"&&i.error==="ok"?chip("ok","IMU","OK",i.rate_hz+" Hz"+(has(i.temp_c)?" · "+f(i.temp_c,0,"°C"):"")):
     chip(i.state==="error"||(i.error&&i.error!=="ok")?"bad":"warn","IMU",i.state,i.error!=="ok"?i.error:"starting"));
   else add("imu",chip("bad","IMU","—"));
@@ -122,6 +122,8 @@ function sensors(d){
   if(fr&&has(fr.age_ms)&&fr.age_ms<5000&&fr.from)add("front",'<a class="chip ok" style="color:inherit;text-decoration:none" target="_blank" href="http://'+E(fr.from)+':8080/">'+
     '<div class="n">Front camera</div><div class="st">preview ›</div><div class="d num">'+E(fr.from)+(fr.sync_valid?" · synced":"")+' · '+(fr.via==="wifi"?"Wi-Fi":"Ethernet")+'</div></a>');
   if(pl)add("pole",chip(pl.state==="held"?"ok":pl.state==="planted"?"warn":"off","Pole",pl.state,pl.plants+" plants · "+pl.yaw_fits+" yaw fits"));
+  if(ld&&ld.rodless)add("lidar",!ld.found?chip("bad","Lidar","missing","TF-Luna not found on I2C"):
+    ld.valid?chip("ok","Lidar","OK",f(ld.range_m,2," m")+" · "+ld.rate_hz+" Hz"):chip("bad","Lidar","no range",ld.rate_hz+" Hz"+(ld.last?" · "+ld.last:"")));
   if(c){const k=["gyro_bias","accelerometer","magnetometer","gyro_matrix"],n=k.filter(x=>String(c[x]||"").startsWith("in use")).length;
     add("calib",chip(c.imu_id!=="ok"?"warn":n?"ok":"off","Calibration",n+" / 4 in use",c.imu_id==="ok"?(c.still?"still":"moving"):"IMU id "+c.imu_id));}
   const r=d.corrections;
@@ -143,7 +145,7 @@ function sensors(d){
 /* Card and chip order by the platform in effect since boot ("platform" in
  * /status.json): what the operator looks at first goes on top. */
 const CARDS={pole:["pos","gnss","nav"],multirotor:["nav","gnss","pos"],fixed_wing:["nav","gnss","pos"]};
-const CHIP_FIRST={tractor:["gnssrx","heading","corr","eth","imu"],pole:["pole","gnssrx","corr","bt","imu"],
+const CHIP_FIRST={tractor:["gnssrx","heading","corr","eth","imu"],pole:["lidar","pole","gnssrx","corr","bt","imu"],
   multirotor:["imu","baro","gnssrx","corr","flow"],fixed_wing:["imu","baro","gnssrx","corr"]};
 const CHIP_DEFAULT=["imu","gnssrx","heading","corr"];
 /* Warnings the operator must see whichever card they look at. The filter

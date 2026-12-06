@@ -31,7 +31,9 @@ _Static_assert(offsetof(settings_t, eth_fitted) == SETTINGS_V9_SIZE, "version 9 
 _Static_assert(offsetof(settings_t, front_imu_rpy_deg) == SETTINGS_V10_SIZE, "version 10 must be a prefix");
 _Static_assert(offsetof(settings_t, front_imu_lever_m) == SETTINGS_V11_SIZE, "version 11 must be a prefix");
 _Static_assert(offsetof(settings_t, nmea_usb) == SETTINGS_V12_FIELDS, "version 12's fields must be a prefix");
-_Static_assert(sizeof(settings_t) == 244,"settings_t size changed: bump SETTINGS_VERSION");
+_Static_assert(offsetof(settings_t, pole_len_src) == SETTINGS_V13_FIELDS, "version 13's fields must be a prefix");
+_Static_assert(offsetof(settings_t, lidar_offset_m) == SETTINGS_V13_SIZE, "version 13 must be a prefix");
+_Static_assert(sizeof(settings_t) == 248,"settings_t size changed: bump SETTINGS_VERSION");
 
 static flash_rec_t s_rec;
 static unsigned s_loaded_version; /* of the record settings_load() read, 0 = none */
@@ -95,6 +97,8 @@ void settings_defaults(settings_t *s)
     s->front_imu_backup = APP_FRONT_IMU_BACKUP;
     s->cab_roll_centre_m = APP_CAB_ROLL_CENTRE_M;
     s->nmea_usb = APP_NMEA_USB;
+    s->pole_len_src = APP_POLE_LEN_SRC;
+    s->lidar_offset_m = APP_LIDAR_OFFSET_M;
 }
 
 bool settings_ins_gnss_height(const settings_t *s, unsigned platform)
@@ -126,6 +130,11 @@ float settings_ant_height(const settings_t *s, unsigned platform)
     return platform == APP_PLATFORM_TRACTOR || platform == APP_PLATFORM_POLE ? s->ant_height_m : 0.0f;
 }
 
+bool settings_rodless(const settings_t *s, unsigned platform)
+{
+    return platform == APP_PLATFORM_POLE && s->pole_len_src == SETTINGS_POLE_LEN_LIDAR;
+}
+
 const char *settings_platform_name(unsigned platform)
 {
     switch (platform) {
@@ -146,8 +155,9 @@ bool settings_load(settings_t *s)
         /* An older record: its fields over the defaults of the newer ones.
          * The next save writes the current version. Newest first. */
         /* size: the record as stored; fields: the bytes that hold values
-         * (version 12 is padded to the current size). */
+         * (versions 12 and 13 end in padding). */
         static const struct { uint16_t version, size, fields; } k_old[] = {
+            { 13, SETTINGS_V13_SIZE, SETTINGS_V13_FIELDS },
             { 12, SETTINGS_V12_SIZE, SETTINGS_V12_FIELDS },
             { 11, SETTINGS_V11_SIZE, 0 },
             { 10, SETTINGS_V10_SIZE, 0 },
@@ -270,6 +280,8 @@ const settings_range_t settings_ranges[] = {
     RANGE("front_imu_lever_y", front_imu_lever_m[1], -20.0f, 20.0f, FRONT_LEVER_MSG),
     RANGE("front_imu_lever_z", front_imu_lever_m[2], -20.0f, 20.0f, FRONT_LEVER_MSG),
     RANGE("cab_roll_centre_m", cab_roll_centre_m, 0.0f, 10.0f, "cab roll centre: must be within 0 .. 10 m (0 = off)"),
+    RANGE("lidar_offset_m", lidar_offset_m, 0.0f, 1.0f,
+          "lidar offset below the antenna: must be within 0 .. 1 m"),
 };
 const unsigned settings_n_ranges = sizeof settings_ranges / sizeof settings_ranges[0];
 
@@ -308,6 +320,9 @@ const char *settings_validate(const settings_t *s)
     }
     if (s->nmea_usb > 1) {
         return "NMEA on USB: on or off";
+    }
+    if (s->pole_len_src > SETTINGS_POLE_LEN_LIDAR) {
+        return "pole length: fixed or lidar";
     }
     const char *eth = eth_validate(s);
     if (eth != NULL) {

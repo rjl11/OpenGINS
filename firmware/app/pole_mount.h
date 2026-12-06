@@ -55,6 +55,10 @@ typedef struct {
  * with an antenna height h_m > 0. Before the first nav_params. */
 void pole_mount_init(bool active, float h_m);
 
+/* The same condition changed live (antenna height set or cleared, rodless
+ * switched): picks the axis as at boot when it becomes active. */
+void pole_mount_set_active(bool active);
+
 /* New antenna height (the prior's length). */
 void pole_mount_set_height(float h_m);
 

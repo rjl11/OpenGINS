@@ -110,6 +110,32 @@ void mcal_ref_solve(const mcal_ref_stats_t *s, const mcal_ell_t *ell, float sd_m
 /* NULL if usable, else a message. ell may be NULL (no rms check). */
 const char *mcal_validate(const mcal_cal_t *c, const mcal_ell_t *ell, const mcal_limits_t *lim);
 
+/* Robust fit (Phase 6): a few samples taken next to a magnet or steel
+ * keep any ellipsoid fit from converging. The ellipsoid and reference fits
+ * over all samples; if that fails mcal_validate(), a consensus search
+ * (RANSAC over algebraic spheres through 8 samples) looks for the sphere
+ * that at least n - n/3 samples (and min_keep) lie within trim_tol of. The
+ * others are dropped, the rest fitted, every dropped sample the result
+ * fits within admit_tol of F taken back, and fitted again. The robust
+ * result is used only if it passes mcal_validate(); else the plain one and
+ * its reason stand (no clear majority: nothing is trusted). keep[n] gets
+ * the samples used; returns how many were dropped (0: the plain result).
+ * A disturbance that leaves the strength within trim_tol can't be told
+ * from a good sample. Uses static buffers: not reentrant. */
+typedef struct {
+    float field_ut, incl_rad;
+    const mcal_prior_t *prior;
+    const mcal_limits_t *lim;
+    const mcal_ref_stats_t *ref;   /* reference statistics (may be empty)  */
+    float ref_sd_m, ref_sd_b_ut;   /* as for mcal_ref_solve()              */
+    float trim_tol;                /* sphere residual / radius to drop     */
+    float admit_tol;               /* | |M(raw - b)| - F | / F to take back */
+    int   min_keep;
+} mcal_robust_cfg_t;
+
+int mcal_solve_robust(const mcal_sample_t *s, int n, const mcal_robust_cfg_t *cfg, mcal_ell_t *ell,
+                      mcal_cal_t *cal, bool *keep, const char **why);
+
 /* INSLIB's column-major misalignment and fixed bias. */
 void mcal_to_inslib(const mcal_cal_t *c, float m_colmajor[9], float bias[3]);
 

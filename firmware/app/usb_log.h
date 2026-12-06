@@ -63,7 +63,7 @@
 
 #define USB_LOG_SYNC0   0xA7u
 #define USB_LOG_SYNC1   0x4Cu
-#define USB_LOG_VERSION 2u /* 2: TIME record */
+#define USB_LOG_VERSION 3u /* 2: TIME record, 3: LIDAR record */
 
 enum {
     USB_LOG_START       = 1,  /* u8 version, u64 t_us, u32 sys_hz, char name[]                     */
@@ -79,6 +79,7 @@ enum {
     USB_LOG_FLOW_FRAME  = 10, /* u64 t_arrival, u8 msg type, then the message payload              */
     USB_LOG_DROPPED     = 11, /* u32 bytes, u32 records lost since the last DROPPED                */
     USB_LOG_TIME        = 12, /* u64 t (the PPS edge), u16 week, u32 tow_ms, u8 leap_s, see below    */
+    USB_LOG_LIDAR       = 13, /* u64 t, f32 range_m, u16 amp, u8 status (tfluna_status_t)           */
 };
 
 typedef struct {
@@ -125,6 +126,7 @@ void usb_log_imu(const nav_imu_t *n, bool gap);
 void usb_log_gnss(const um980_nav_t *g);
 void usb_log_heading(const um980_heading_t *h);
 void usb_log_baro(uint64_t t_us, float pressure_pa, float temperature_c);
+void usb_log_lidar(uint64_t t_us, float range_m, uint16_t amp, uint8_t status);
 void usb_log_nav(const nav_output_t *o);
 void usb_log_speed_edge(const pulse_edge_t *e);
 void usb_log_flow_event(const flow_event_t *e);

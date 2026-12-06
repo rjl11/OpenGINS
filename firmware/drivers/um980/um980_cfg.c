@@ -301,7 +301,10 @@ static void on_loglist_line(um980_t *g, const char *line)
         g->log_seen |= LOG_BIT_UNIHEADING;
     } else if (strcmp(tok[0], "GPGSA") == 0 && strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
         g->log_seen |= LOG_BIT_GPGSA;
-    } else if (strcmp(tok[0], "GPGSV") == 0 && strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
+    } else if ((strcmp(tok[0], "GPGSV") == 0 || strcmp(tok[0], "GNGSV") == 0) &&
+               strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
+        /* With NMEAVERSION V410 the receiver lists "GPGSV COM1 1" as GNGSV
+         * (UM982 Build18975, 2026-12-06), so either name counts. */
         g->log_seen |= LOG_BIT_GPGSV;
     } else {
         g->log_bad = true;

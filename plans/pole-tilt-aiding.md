@@ -9,6 +9,8 @@ Two papers in `docs/survey-pole/` show how commercial and research tilt-RTK pole
 - Luo, Schaufler, Carrera, Celebi, *High-Precision RTK Positioning with Calibration-Free Tilt Compensation*, FIG 2018 (`docs/survey-pole/TS04E_luo_schaufler_et_al_9407.pdf`): the Leica GS18 T. INS with GNSS position and velocity, no magnetometer, tilt compensation switched on and off by a 2° attitude-uncertainty gate, about 10 s to get there "under normal conditions with sufficient movements".
 - Ai, Chen, Niu, *All-in-One Initialization of MEMS-INS for Tilt-Compensated GNSS RTK Receivers*, IEEE TIM 2026 (`docs/survey-pole/All-in-One_Initialization_of_MEMS-INS_for_Tilt-Compensated_GNSS_RTK_Receivers.pdf`): swing the pole with its tip on a fixed point. The tip doesn't move, so its specific force is gravity (eq. 14) and its velocity is zero (eq. 3); in an EKF that gives roll, pitch, gyro and accelerometer errors and the velocity in about 80 s of a set swing. Heading comes from GNSS by matching the INS and GNSS tracks (Chen et al., GPS Solutions 2020).
 
+Without a rod, a lidar can set the pole length instead; the aiding below is then off ([rodless-pole.md](rodless-pole.md)).
+
 The user doesn't want a set swing at every start (decision 2026-11-16). The firmware uses the small sways that happen anyway while a point is observed, walking, and the magnetometer only when its readings look right. A deliberate swing still works and only makes it faster.
 
 Status: built and host-tested 2026-11-16 (the learned pole axis, item 5, too), not yet run on a pole. Every threshold below is an estimate, not yet measured.

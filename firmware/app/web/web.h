@@ -78,12 +78,20 @@ typedef enum {
 
 /* Largest document. /status.json is about 3.1 KB with everything on (the
  * ground point's fields took it past the old 3072 on 2026-11-16, and the
- * cut-off text froze the pages). Each step costs six buffers: one per doc
- * and one per transfer slot. 3.4 KB on 2026-11-25 with the UM980 running;
+ * cut-off text froze the pages). One buffer per doc and one per transfer
+ * slot. 3.4 KB on 2026-11-25 with the UM980 running;
  * raised to 5 KB for the "front" object (front unit on Wi-Fi or Ethernet,
- * up to about 0.5 KB), 2026-11-27. www/status.html has a copy (DOC_MAX) for
- * its size meter: change both. */
-#define WEB_DOC_MAX  5120
+ * up to about 0.5 KB), 2026-11-27. Raised to 7 KB on 2026-12-05, when
+ * it came near 5 KB after the "bt" object was added. Each step costs
+ * seven buffers: these six and the one builder web_json_scratch() that
+ * main.c (status, calib) and config_web.c share; 7 KB uses 49 KB of SRAM in
+ * all. www/status.html has a copy (DOC_MAX) for its size meter: change both. */
+#define WEB_DOC_MAX  7168
+
+/* WEB_DOC_MAX bytes to build one document in before web_set_doc() copies it.
+ * One buffer shared by every document's builder: main loop only, and one
+ * document at a time (build, web_set_doc(), done). */
+char *web_json_scratch(void);
 
 /* The text served for doc until the next call. Copied. Main loop only. */
 void web_set_doc(web_doc_t doc, const char *json, size_t len);

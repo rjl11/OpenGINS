@@ -305,12 +305,139 @@ static void test_reject_and_empty(void)
     CHECK(mcal_ref_validate(&st) != NULL, "NaN statistics accepted");
 }
 
+/* mcal_solve_robust(): a pole turned by hand, 8 of its 40 samples taken
+ * next to a magnet (a disturbance of 40 to 80 uT). The plain fit is thrown
+ * off; the robust one drops them and recovers the calibration. Clean data
+ * goes through unchanged (nothing dropped). */
+static const mcal_limits_t k_fw_lim = { .min_diag = 0.5f, .max_diag = 2.0f, .max_offdiag = 0.3f,
+                                        .max_hard_ut = 200.0f, .max_rms_rel = 0.05f };
+
+static void test_robust(void)
+{
+    enum { N = 40, BAD = 8 };
+    mcal_sample_t smp[N];
+    for (int j = 0; j < N; j++) {
+        double t[3];
+        sample_at(M_PI * (2.0 * urand() - 1.0), 0.5 * M_PI * (2.0 * urand() - 1.0), M_PI * (2.0 * urand() - 1.0),
+                  &smp[j], t);
+    }
+    mcal_ref_stats_t ref;
+    mcal_ref_clear(&ref);
+    mcal_robust_cfg_t cfg = { .field_ut = (float)k_f, .incl_rad = (float)k_incl, .prior = &k_prior,
+                              .lim = &k_fw_lim, .ref = &ref, .ref_sd_m = 0.05f, .ref_sd_b_ut = 5.0f,
+                              .trim_tol = 0.15f, .admit_tol = 0.15f, .min_keep = 12 };
+    mcal_ell_t e;
+    mcal_cal_t c;
+    bool keep[N];
+    const char *why;
+    int d = mcal_solve_robust(smp, N, &cfg, &e, &c, keep, &why);
+    CHECK(d == 0 && why == NULL, "robust, clean: dropped %d (%s)", d, why ? why : "");
+
+    for (int j = 0; j < BAD; j++) {
+        double t[3];
+        random_dir(40.0 + 40.0 * urand(), t);
+        for (int i = 0; i < 3; i++) {
+            smp[j * 5].m[i] += (float)t[i];
+        }
+    }
+    mcal_ellipsoid(smp, N, (float)k_f, (float)k_incl, &k_prior, &e);
+    mcal_ref_solve(&ref, &e, 0.05f, 5.0f, &c);
+    const char *plain = mcal_validate(&c, &e, &k_fw_lim);
+    CHECK(plain != NULL, "robust: the plain fit passed with %d disturbed samples", BAD);
+
+    d = mcal_solve_robust(smp, N, &cfg, &e, &c, keep, &why);
+    CHECK(why == NULL, "robust: rejected (%s)", why ? why : "");
+    /* A disturbance that happens to keep the strength within the tolerance
+     * can't be told from a good sample by strength: up to 2 may stay. */
+    int good_dropped = 0, bad_kept = 0;
+    for (int j = 0; j < N; j++) {
+        const bool disturbed = j % 5 == 0 && j / 5 < BAD;
+        good_dropped += !disturbed && !keep[j];
+        bad_kept += disturbed && keep[j];
+    }
+    CHECK(good_dropped == 0 && bad_kept <= 2, "robust: dropped %d, %d good among them, %d disturbed kept", d,
+          good_dropped, bad_kept);
+    for (int k = 0; k < 3; k++) {
+        CHECK(fabsf(c.b[k] - (float)k_b[k]) < 2.0f, "robust: hard iron[%d] %.2f vs %.2f", k, c.b[k], k_b[k]);
+    }
+
+    /* Half the samples disturbed: no clear majority, so nothing is
+     * trusted (the plain result and its reason stand). */
+    for (int j = 1; j < N; j += 2) {
+        double t[3];
+        random_dir(40.0 + 40.0 * urand(), t);
+        for (int i = 0; i < 3; i++) {
+            smp[j].m[i] += (float)t[i];
+        }
+    }
+    d = mcal_solve_robust(smp, N, &cfg, &e, &c, keep, &why);
+    CHECK(d == 0 && why != NULL, "robust, half disturbed: dropped %d, %s", d, why ? why : "accepted");
+}
+
+/* The 29 bins flow's bench collected on 2026-12-06 while the unit was
+ * turned by hand next to the Pi 5, the receiver and a steel desk (read
+ * over SWD). Their field strength ranges from 10 to 110 uT raw and their
+ * dip from -49 to +24 deg against the WMM's +72.6: no single calibration
+ * explains them. Neither fit may accept a set from them. */
+static const mcal_sample_t k_flow_bins[] = {
+    { { 23.551f, -13.868f, 7.589f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { 19.893f, -17.699f, 9.354f }, { -0.0882f, 0.0424f, 0.9952f }, true },
+    { { 44.493f, 1.088f, -44.337f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { 31.410f, -10.328f, 0.087f }, { -0.1060f, -0.0328f, 0.9938f }, true },
+    { { 11.349f, -0.123f, 5.462f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -25.734f, -8.804f, 14.142f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -11.438f, 1.925f, -3.904f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -12.092f, 0.576f, -3.983f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -26.251f, -8.353f, 14.549f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -11.349f, 3.897f, -8.853f }, { -0.0189f, 0.9962f, -0.0847f }, true },
+    { { -15.350f, 6.238f, -1.882f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -18.685f, 10.639f, 7.591f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -3.153f, 9.349f, -3.242f }, { 0.4837f, 0.8695f, -0.1003f }, true },
+    { { 6.441f, 42.431f, -31.938f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { 14.851f, 39.455f, -29.756f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -15.076f, 27.186f, 6.384f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -2.371f, 13.380f, -1.753f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { 1.468f, 14.213f, 10.009f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { 9.377f, 26.927f, 25.351f }, { -0.1450f, -0.9838f, 0.1051f }, true },
+    { { -4.026f, -13.554f, -11.047f }, { 0.9898f, 0.0347f, 0.1380f }, true },
+    { { 23.948f, -24.566f, -0.248f }, { -0.0877f, 0.0705f, 0.9936f }, true },
+    { { 17.342f, -22.737f, 8.507f }, { -0.0408f, 0.0462f, 0.9981f }, true },
+    { { 6.997f, 27.390f, 27.695f }, { -0.0598f, -0.9971f, 0.0462f }, true },
+    { { -5.430f, -7.601f, -12.302f }, { 0.6478f, -0.0038f, 0.7618f }, true },
+    { { -7.797f, 3.796f, -16.268f }, { 0.5315f, -0.0189f, 0.8468f }, true },
+    { { -7.799f, 10.177f, -15.399f }, { 0.4599f, 0.0553f, 0.8862f }, true },
+    { { 0.446f, -9.295f, -12.484f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+    { { -10.794f, 23.815f, -106.590f }, { -0.0814f, -0.0576f, 0.9950f }, true },
+    { { 4.222f, 33.815f, -71.205f }, { 0.0000f, 0.0000f, 0.0000f }, false },
+};
+
+static void test_flow_bench(void)
+{
+    const int n = (int)(sizeof k_flow_bins / sizeof k_flow_bins[0]);
+    mcal_ref_stats_t ref;
+    mcal_ref_clear(&ref);
+    const mcal_prior_t prior = { .sd_diag_rel = 0.3f, .sd_offdiag = 0.1f, .sd_hard_ut = 100.0f,
+                                 .sample_sd_ut = 0.5f, .dip_sd_ut = 1.0f };
+    mcal_robust_cfg_t cfg = { .field_ut = 51.4f, .incl_rad = (float)(72.6 * M_PI / 180.0), .prior = &prior,
+                              .lim = &k_fw_lim, .ref = &ref, .ref_sd_m = 0.05f, .ref_sd_b_ut = 5.0f,
+                              .trim_tol = 0.15f, .admit_tol = 0.15f, .min_keep = 12 };
+    mcal_ell_t e;
+    mcal_cal_t c;
+    bool keep[64];
+    const char *why;
+    const int d = mcal_solve_robust(k_flow_bins, n, &cfg, &e, &c, keep, &why);
+    CHECK(why != NULL, "flow bench: a set was accepted (dropped %d, hard iron %.1f %.1f %.1f)", d, c.b[0], c.b[1],
+          c.b[2]);
+}
+
 int main(void)
 {
     setup_truth();
     test_ellipsoid_and_reference();
     test_level_turns();
     test_reject_and_empty();
+    test_robust();
+    test_flow_bench();
     if (s_fail) {
         printf("%d check(s) failed\n", s_fail);
         return 1;

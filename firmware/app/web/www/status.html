@@ -22,6 +22,8 @@ button.on{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
 <div class="tools">
 <button type="button" id="pause">Pause</button>
 <button type="button" id="dl">Download JSON</button>
+<label><input type="checkbox" id="all"> Show inactive</label>
+<span id="hidden" class="note"></span>
 <span id="size" class="note"></span>
 </div>
 <main id="main" class="cards"></main>
@@ -30,13 +32,54 @@ button.on{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
 "use strict";
 /* Every object in /status.json becomes a card, in this order, the unknown
  * ones after; its scalars are rows, nested objects indented rows. */
-const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","eth","flow","speed","pole","calib","wifi","cpu","usb_log","rx_overflows"];
-const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",imu:"IMU (TM210)",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",usb_log:"USB log"};
+const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","eth","bt","usb","front","flow","speed","pole","lidar","calib","wifi","cpu","usb_log","rx_overflows"];
+const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",imu:"IMU (TM210)",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit"};
+/* What is off, not fitted or not used on this platform is left out unless
+ * "Show inactive" is ticked; the downloaded JSON always has everything.
+ * CARD_ON: whether a whole card is shown. SUB_ON: whether a row or nested
+ * object (path in its card, nested objects end in "/") is shown. */
+const ON=v=>v!==null&&v!==undefined;
+const CARD_ON={
+  wifi:(o)=>o.state!=="off",
+  eth:(o)=>o.state!=="off",
+  bt:(o)=>!!o.on,
+  usb:(o)=>!!o.nmea_on||o.rtcm_frames>0,
+  usb_log:(o)=>!!o.on,
+  front:(o,d)=>d.platform!=="pole"&&(ON(o.age_ms)||o.datagrams>0),
+  flow:(o,d)=>d.platform!=="pole"&&(!!o.enabled||!!o.link),
+  speed:(o,d)=>d.platform!=="pole"&&!!o.enabled,
+  lidar:(o)=>!!o.rodless,
+  baro:(o)=>!!o.enabled,
+};
+function flowOn(d){return d.platform!=="pole"&&!!(d.flow&&(d.flow.enabled||d.flow.link));}
+function wheelOn(d){return d.platform!=="pole"&&!!(d.speed&&d.speed.enabled);}
+function srcOn(o,src,d){
+  const s=o[src];
+  if(s&&(s.frames>0||ON(s.age_ms)))return true;
+  if(o.mode===src)return true;
+  if(src==="ethernet")return!!(d.eth&&d.eth.state!=="off");
+  if(src==="bluetooth")return!!(d.bt&&d.bt.on);
+  return!!(d.usb&&d.usb.nmea_on);
+}
+const SUB_ON={
+  imu:{"front/":(o,d)=>d.platform!=="pole"&&(o.front&&o.front.batches>0||o.source==="front"),
+       source_switches:(o,d)=>d.platform!=="pole"&&(o.source_switches>0||o.source==="front")},
+  corrections:{"ethernet/":(o,d)=>srcOn(o,"ethernet",d),"bluetooth/":(o,d)=>srcOn(o,"bluetooth",d),"usb/":(o,d)=>srcOn(o,"usb",d)},
+  eth:{front_datagrams:(o,d)=>d.platform!=="pole",aog_scans:(o,d)=>d.platform==="tractor",aog_hellos:(o,d)=>d.platform==="tractor"},
+  nav:{"queue_drops/speed":(o,d)=>flowOn(d)||wheelOn(d)||o.queue_drops.speed>0,
+       "queue_drops/baro":(o,d)=>!!(d.baro&&d.baro.enabled)||o.queue_drops.baro>0,
+       "epochs/baro":(o,d)=>!!(d.baro&&d.baro.enabled),"epochs/baro_late":(o,d)=>!!(d.baro&&d.baro.enabled),
+       "epochs/speed_flow":(o,d)=>flowOn(d),"epochs/speed_wheel":(o,d)=>wheelOn(d),
+       "epochs/speed_late":(o,d)=>flowOn(d)||wheelOn(d),"epochs/speed_used":(o,d)=>flowOn(d)||wheelOn(d),
+       "epochs/speed_skipped":(o,d)=>flowOn(d)||wheelOn(d)},
+  position:{cab_roll:(o,d)=>d.platform==="tractor"},
+};
+let showAll=false;
 /* Unit from the key's suffix, longest first; the suffix leaves the label. */
 const UNITS=[["_mps2"," m/s²"],["_dbm"," dBm"],["_mps"," m/s"],["_rps"," rad/s"],["_deg","°"],["_pct"," %"],["_hz"," Hz"],["_ms"," ms"],["_us"," µs"],["_ns"," ns"],["_ut"," µT"],["_pa"," Pa"],["_m"," m"],["_s"," s"],["_c"," °C"],["_b"," B"]];
 /* The unit's limit for one JSON document (WEB_DOC_MAX in web.h): a longer
  * one is replaced by an error, so growth must be seen before it gets there. */
-const DOC_MAX=5120;
+const DOC_MAX=7168;
 let last=0,paused=false,shown=null;
 function unitOf(k){for(const [s,u] of UNITS)if(k.endsWith(s))return[k.slice(0,-s.length),u];return[k,""];}
 function num(v){return Number.isInteger(v)?String(v):String(+v.toPrecision(6));}
@@ -56,12 +99,14 @@ function cls(k,v){
 function dur(s){const h=Math.floor(s/3600),m=Math.floor(s/60)%60;return h?h+" h "+m+" min":m?m+" min "+s%60+" s":s+" s";}
 /* Rows of one card: [path, label, text, class, depth]. A nested object gets
  * a heading row, its entries indented under it. */
-function rows(obj,prefix,out,depth){
+function rows(obj,prefix,out,depth,on){
   depth=depth||0;
   for(const [k,v] of Object.entries(obj)){
-    if(v!==null&&typeof v==="object"&&!Array.isArray(v)){
+    const isObj=v!==null&&typeof v==="object"&&!Array.isArray(v);
+    if(on&&!on(prefix+k+(isObj?"/":"")))continue;
+    if(isObj){
       out.push([prefix+k+"/",k.replace(/_/g," "),"","",depth]);
-      rows(v,prefix+k+"/",out,depth+1);
+      rows(v,prefix+k+"/",out,depth+1,on);
       continue;
     }
     const [name,u]=unitOf(k);
@@ -75,11 +120,17 @@ function rows(obj,prefix,out,depth){
 const cards=new Map();
 function render(d){
   const m=document.getElementById("main");
-  const keys=Object.keys(d).filter(k=>d[k]!==null&&typeof d[k]==="object"&&!Array.isArray(d[k]));
+  const all=Object.keys(d).filter(k=>d[k]!==null&&typeof d[k]==="object"&&!Array.isArray(d[k]));
+  /* A rule that throws (a key the firmware no longer sends) shows the item. */
+  const test=(f,o)=>{try{return f(o,d);}catch(e){return true;}};
+  const keys=showAll?all:all.filter(k=>!CARD_ON[k]||test(CARD_ON[k],d[k]));
   keys.sort((a,b)=>{const x=ORDER.indexOf(a),y=ORDER.indexOf(b);return(x<0?99:x)-(y<0?99:y);});
   for(const [k,c] of cards)if(!keys.includes(k)){c.sec.remove();cards.delete(k);}
+  const hid=all.length-keys.length,hn=document.getElementById("hidden");
+  hn.textContent=showAll||!hid?"":hid+" inactive hidden";
   keys.forEach((k,idx)=>{
-    const r=rows(d[k],"",[]),sig=r.map(x=>x[0]).join("|");
+    const sub=SUB_ON[k],on=!showAll&&sub?(p=>!sub[p]||test(sub[p],d[k])):null;
+    const r=rows(d[k],"",[],0,on),sig=r.map(x=>x[0]).join("|");
     let c=cards.get(k);
     if(!c||c.sig!==sig){
       const sec=document.createElement("section"),h=document.createElement("h2"),t=document.createElement("table");
@@ -106,6 +157,7 @@ function age(){
 }
 OG.poll(async()=>{if(paused)return;const d=await OG.getJson("/status.json");last=Date.now();shown=d;render(d);age();},1000);
 setInterval(age,500);
+document.getElementById("all").addEventListener("change",e=>{showAll=e.target.checked;if(shown)render(shown);});
 const pb=document.getElementById("pause");
 pb.addEventListener("click",()=>{paused=!paused;pb.textContent=paused?"Resume":"Pause";pb.classList.toggle("on",paused);if(!paused)last=0;age();});
 /* One file with all three documents, for bench and field reports. While

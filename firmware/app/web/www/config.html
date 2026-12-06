@@ -59,7 +59,9 @@ background:var(--bg);border-top:1px solid var(--line)}
 <section data-apply="reboot"><h2>Platform</h2>
 <p class="note">When the GNSS course counts as a heading for the magnetometer calibration. Applies after a reboot.</p>
 <label><span>platform</span><select name="platform"><option value="tractor">tractor</option><option value="pole">survey pole</option><option value="multirotor">multirotor UAV</option><option value="fixed_wing">fixed-wing UAV</option></select></label>
-<label data-show="antH"><span>antenna height<small>m over ground along the body down axis; the position becomes the ground point below the antenna, 0 = the antenna; live, the filter keeps running</small></span><input name="ant_height_m" inputmode="decimal" data-apply="live"></label>
+<label data-show="pole"><span>pole length from<small>survey pole: the fixed rod (the antenna height below), or rodless: a TF-Luna under the antenna looking down the pole axis measures it; no position is output while it has no good range; live</small></span><select name="pole_len_src" data-apply="live" data-name="pole length from" data-tip="Rodless (plans/rodless-pole.md): hold the unit by hand and point the lidar at the ground; the output is the spot the beam hits, the lidar's range plus the lidar offset below the antenna. For GIS mapping (about 5-10 cm), not survey-grade. Default: fixed rod."><option value="fixed">fixed rod</option><option value="lidar">lidar (rodless)</option></select></label>
+<label data-show="rodless"><span>lidar offset<small>m from the antenna phase centre down to the TF-Luna's front face, along the pole axis; live</small></span><input name="lidar_offset_m" inputmode="decimal" data-apply="live"></label>
+<label data-show="antHFixed"><span>antenna height<small>m over ground along the body down axis; the position becomes the ground point below the antenna, 0 = the antenna; live, the filter keeps running</small></span><input name="ant_height_m" inputmode="decimal" data-apply="live"></label>
 <label data-show="tractor"><span>cab roll centre<small>m above the ground, 0 = off (tractor: the ground point follows the chassis below it); live</small></span><input name="cab_roll_centre_m" inputmode="decimal" data-apply="live"></label>
 </section>
 <section data-apply="live"><h2>Sensors fitted</h2>
@@ -169,7 +171,10 @@ const platIs=re=>re.test(platEff())||re.test(val("platform"));
 const gnssHeight=()=>val("sensor_baro")==="off"||val("height_src")==="gnss"||(val("height_src")==="auto"&&platEff()==="pole");
 const SHOW={
   dual:()=>val("antenna")==="dual",
-  antH:()=>platIs(/^(tractor|pole)$/),
+  /* The rod's length is not used while the pole runs rodless; on the
+   * tractor it always is. */
+  antHFixed:()=>platIs(/^tractor$/)||(platIs(/^pole$/)&&val("pole_len_src")!=="lidar"),
+  rodless:()=>platIs(/^pole$/)&&val("pole_len_src")==="lidar",
   tractor:()=>platIs(/^tractor$/)&&!platIs(/^pole$/),
   /* Optical flow, wheel pulses and the cab roll centre are always off on
    * the survey pole (io_settings() in main.c), in effect or selected. */

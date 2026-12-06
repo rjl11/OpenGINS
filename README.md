@@ -6,13 +6,13 @@
 
 OpenGINS is GNSS and IMU fusion firmware for a navigation unit meant to be universal: an agricultural unit for a tractor (AgOpenGPS / AgOpenWeb), a GNSS survey pole, and a UAV. The design is one board and one filter for all three; the platform setting picks how the sensors are used.
 
-The unit combines a Unicore UM980 / UM982 GNSS receiver, a TM210 IMU (a TM171 takes the same configuration; so far checked over USB on the bench only, see [plans/imu-tm210-config.md](plans/imu-tm210-config.md)), a BMP581 barometer and optional optical-flow speed in the [INSLIB](https://github.com/jnz/INSLIB) `nav_suite` filter (the submodule is our fork, branch `body-vel`, which adds the body-frame velocity input the optical flow uses). Wheel speed pulses are captured and logged but not fused yet (see [plans/wheel-odometry-aiding.md](plans/wheel-odometry-aiding.md)). It runs on a Raspberry Pi Pico 2 W (RP2350) in bare metal. The filter runs on core 1; core 0 handles the sensor UARTs, Bluetooth and the Wi-Fi configuration page.
+The unit combines a Unicore UM980 / UM982 or u-blox ZED-F9P GNSS receiver, a TM210 IMU (a TM171 takes the same configuration; so far checked over USB on the bench only, see [plans/imu-tm210-config.md](plans/imu-tm210-config.md)), a BMP581 barometer and optional optical-flow speed in the [INSLIB](https://github.com/jnz/INSLIB) `nav_suite` filter (the submodule is our fork, branch `body-vel`, which adds the body-frame velocity input the optical flow uses). Wheel speed pulses are captured and logged but not fused yet (see [plans/wheel-odometry-aiding.md](plans/wheel-odometry-aiding.md)). It runs on a Raspberry Pi Pico 2 W (RP2350) in bare metal. The filter runs on core 1; core 0 handles the sensor UARTs, Bluetooth and the Wi-Fi configuration page.
 
 The firmware also reports the height above sea level (RH 2000) next to the ellipsoid height, using Lantmäteriet's SWEN17_RH2000 geoid model cut to an area around the RTK base. See [Geoid heights](#geoid-heights).
 
 ## Status
 
-Work in progress. The firmware builds, and its parts have been tested on the bench: sensor bring-up, the filter's output, the web page, and the wheel-speed pulse capture. The optical-flow path has run live with a camera on the bench (the front camera unit's velocity reaching the filter at 10 Hz, standing still), not yet in motion. The whole system has not yet been tested end to end in a vehicle. GitHub Actions builds the firmware in six configurations, checks that the core 1 path and the ISRs run from SRAM, and runs the host-side C tests in `firmware/tools/` (IMU calibration, survey-pole aiding and mount fit, ground point, wheel and optical-flow speed, the flow and front-unit links, clock sync, `$PAOGI`, GGA / RMC / GST, RTCM framing, AgOpenGPS PGNs, the front IMU, the JSON writer and the geoid code); [BUILDING.md](BUILDING.md) lists the commands. Open items are listed in [TODO.md](TODO.md).
+Work in progress. The firmware builds, and its parts have been tested on the bench: sensor bring-up, the filter's output, the web page, and the wheel-speed pulse capture. The optical-flow path has run live with a camera on the bench (the front camera unit's velocity reaching the filter at 10 Hz, standing still), not yet in motion. The whole system has not yet been tested end to end in a vehicle. GitHub Actions builds the firmware in six configurations, checks that the core 1 path and the ISRs run from SRAM, and runs the host-side C tests in `firmware/tools/` (IMU calibration, survey-pole aiding and mount fit, ground point, lidar range, wheel and optical-flow speed, the flow and front-unit links, clock sync, `$PAOGI`, GGA / RMC / GST, RTCM framing, AgOpenGPS PGNs, the front IMU, the JSON writer and the geoid code); [BUILDING.md](BUILDING.md) lists the commands. Open items are listed in [TODO.md](TODO.md).
 
 ## Hardware
 
@@ -20,15 +20,19 @@ Work in progress. The firmware builds, and its parts have been tested on the ben
 |---|---|---|
 | Raspberry Pi Pico 2 W | Main MCU, Wi-Fi, Bluetooth | — |
 | Unicore UM980 or UM982 | GNSS receiver, 20 Hz logs, PPS | UART1 to COM1 (commands, logs and RTCM); USB-C is COM3 for a PC |
+| or u-blox ZED-F9P (simpleRTK2B Budget) | GNSS receiver, single antenna, 10 Hz, time pulse | UART1 to the board's UART1; its USB is left for a PC |
 | TM210 | IMU, 800 Hz raw data | UART0 at 921600 |
 | BMP581 | Barometer, 100 Hz | I2C1 |
+| TF-Luna lidar | Survey pole without a rod: measures the pole length (optional) | I2C1 |
 | W5500 Ethernet module | `$PAOGI` and RTCM for AgOpenWeb (optional on a Pico 2 W, required on a plain Pico 2) | SPI0 |
 | Front camera unit: Raspberry Pi with OV9281 camera, TM171 IMU, TF-Luna | Optical flow and a second IMU (optional) | UDP over Ethernet or Wi-Fi, or USB (a PIO UART input is written but untested) |
 | Wheel or radar pulse input | Ground speed (optional) | Two speed inputs |
 
 A plain Pico 2 (no radio) is a build option: no Bluetooth, with the W5500 always on and serving the web pages ([plans/pico-variants-and-options.md](plans/pico-variants-and-options.md)).
 
-The Pico configures the GNSS receiver and the IMU itself at boot, so neither needs setting up with a PC tool first. It detects whether a UM980 or a UM982 is fitted, checks the receiver's settings and sends the commands for the logs, rates and antenna mode on COM1 when they differ ([plans/gnss-um98x-config.md](plans/gnss-um98x-config.md)). The antenna mode (single, or dual with GNSS heading on a UM982) is a build default that the web page can override, applied after a reboot. The receiver's ports are never locked. The TM210 is set to send raw data at 800 Hz on UART0 at 921600 ([plans/imu-tm210-config.md](plans/imu-tm210-config.md)); the Pico never sends it calibration commands, because they only affect the TM210's own fused outputs, which aren't used.
+The Pico configures the GNSS receiver and the IMU itself at boot, so neither needs setting up with a PC tool first. It detects whether a UM980, a UM982 or a ZED-F9P is fitted, checks the receiver's settings and writes the logs, rates and antenna mode when they differ ([docs/gnss.md](docs/gnss.md), [plans/gnss-um98x-config.md](plans/gnss-um98x-config.md), [plans/gnss-ublox-f9p.md](plans/gnss-ublox-f9p.md)). The antenna mode (single, or dual with GNSS heading on a UM982) is a build default that the web page can override, applied after a reboot. The receiver's ports are never locked. The TM210 is set to send raw data at 800 Hz on UART0 at 921600 ([plans/imu-tm210-config.md](plans/imu-tm210-config.md)); the Pico never sends it calibration commands, because they only affect the TM210's own fused outputs, which aren't used.
+
+**ZED-F9P firmware and the NavIC fix.** The F9P works on HPG 1.13 (what AgOpenGPS boards usually run) and on HPG 1.51 (the newest; recommended). On HPG 1.13 it ignores the corrections of a base that ends each epoch on its NavIC message, as a base sending every system often does, because the F9P doesn't decode NavIC; the Pico therefore drops the NavIC MSMs on their way to an F9P and marks the epoch's last remaining message as its end. HPG 1.51 uses such a stream unchanged. Updating the F9P's firmware (u-center on a PC, over its USB) erases its configuration; the Pico writes it again at the next boot. Details in [docs/gnss.md](docs/gnss.md).
 
 The INSLIB filter runs on core 1 at the IMU rate: one update per TM210 sample, 800 times a second. Core 1 publishes its solution (position, velocity, attitude) to core 0 every 100 ms, so the navigation outputs get it at 10 Hz: NMEA over Bluetooth and `$PAOGI` on USB or Ethernet. The text status report on USB and `/status.json` on the web server update once a second. The publish period is `PUBLISH_PERIOD_US` in [`firmware/app/nav_core1.c`](firmware/app/nav_core1.c).
 
@@ -89,6 +93,10 @@ Screenshots from a unit on a survey pole with an RTK fix.
 |---|---|
 | <img src="docs/screenshots/web-status.png" width="400" alt="Details page: every status field of the sensors, filter and position"> | <img src="docs/screenshots/web-calib.png" width="500" alt="Calibration page: gyro bias, accelerometer, magnetometer, gyro matrix and pole axis"> |
 
+## Survey pole without a rod
+
+On the survey pole, the web setting "pole length from: lidar (rodless)" replaces the rod with a TF-Luna lidar mounted under the antenna and looking down the pole axis. Its range, plus the lidar offset, becomes the pole length, live, so the unit can be held by hand and the output (NMEA to SW Maps) is the spot the beam hits, tilt-compensated. It is meant for GIS mapping at 5–10 cm, not survey work. Without a good range or a good enough attitude no position is sent, so a wrong point can't be logged. Written and host-tested, not yet tried with the sensor; see [plans/rodless-pole.md](plans/rodless-pole.md).
+
 ## AgOpenGPS
 
 With the platform set to tractor (`-DPLATFORM=tractor`, or on the web config page followed by a reboot), the Pico sends `$PAOGI` sentences on its USB serial port at 10 Hz. Point AgIO (AgOpenGPS) at the Pico's COM port as the GPS source. The USB port also carries the status report as text lines; readers skip lines that don't start with `$`.
@@ -138,6 +146,7 @@ Because INSLIB is AGPL-3.0, a firmware binary built from this repository is also
 - [docs/status.md](docs/status.md): what the web status pages show.
 - [docs/details.md](docs/details.md): every field on the Details page (`/status.json`).
 - [docs/settings.md](docs/settings.md): what each setting on the web config page does.
+- [docs/gnss.md](docs/gnss.md): the GNSS receivers (UM980 / UM982, ZED-F9P), what the unit sets on them, their firmware, corrections, related settings and the bench results.
 - [docs/calibration.md](docs/calibration.md): what each calibration on the web calibration page does.
 - [TODO.md](TODO.md): open work and what has been tested so far.
 - [BUILDING.md](BUILDING.md): building, flashing and debugging, host tests, and the rules for the code.

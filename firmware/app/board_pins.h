@@ -10,8 +10,8 @@
  *
  *   GP0   UART0 TX  -> TM210 RXD
  *   GP1   UART0 RX  <- TM210 TXD
- *   GP2   I2C1 SDA  <> BMP581
- *   GP3   I2C1 SCL  -> BMP581
+ *   GP2   I2C1 SDA  <> BMP581, TF-Luna (rodless pole, optional)
+ *   GP3   I2C1 SCL  -> BMP581, TF-Luna
  *   GP4   UART1 TX  -> UM980 COM1 RX
  *   GP5   UART1 RX  <- UM980 COM1 TX
  *   GP6   GPIO in   <- UM980 PPS
@@ -60,6 +60,16 @@
 #define PIN_BMP581_SCL        3
 #define PIN_BMP581_INT        7
 #define BMP581_I2C_HZ         400000
+
+/* TF-Luna lidar for the rodless survey pole (plans/rodless-pole.md,
+ * firmware/drivers/tfluna) on the same I2C1 bus as the BMP581, in its I2C
+ * mode (its pin 5 to GND before power-on), powered from 5 V; no data-ready
+ * pin, it is polled. */
+#define PIN_TFLUNA_I2C        PIN_BMP581_I2C
+#define PIN_TFLUNA_SDA        PIN_BMP581_SDA
+#define PIN_TFLUNA_SCL        PIN_BMP581_SCL
+#define TFLUNA_I2C_HZ         BMP581_I2C_HZ
+#define TFLUNA_I2C_ADDR       0x10
 
 /* UM980 COM1 on UART1 (plans/gnss-um98x-config.md). */
 #define PIN_UM980_UART        uart1

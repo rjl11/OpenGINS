@@ -13,24 +13,24 @@ Every value on the web page's **Details** tab (`/status.html`), which shows the 
 
 **Top line:** firmware version (with `-dirty` when built from uncommitted changes) and date, the platform in effect since boot, the uptime and the reason for the last reset.
 
-**Buttons:** **Pause** freezes the page so values can be read and copied, **Resume** goes live again. **Download JSON** saves one file with the status (the one on screen while paused), the settings and the calibration, for bench and field reports. **status.json n of 5 KB** is the document's size: the unit sends at most 5 KB and replaces a longer one with an error, so it turns yellow from 80 % and red from 90 %.
+**Buttons:** **Pause** freezes the page so values can be read and copied, **Resume** goes live again. **Download JSON** saves one file with the status (the one on screen while paused), the settings and the calibration, for bench and field reports. **status.json n of 7 KB** is the document's size: the unit sends at most 7 KB and replaces a longer one with an error, so it turns yellow from 80 % and red from 90 %.
 
 The top level also carries `board` (`pico2_w` or `pico2`).
 
 ## GNSS
 
-The UM980 / UM982 receiver on COM1.
+The receiver on UART1: a UM980 / UM982 (on its COM1) or a ZED-F9P ([gnss.md](gnss.md)).
 
 | Field | Meaning |
 |---|---|
-| state | `detect` (looking for the receiver at each baud rate), `check`, `provision` (sending the configuration), `prove-rate` (checking the logs arrive at 20 Hz), `run`. |
+| state | `detect` (looking for the receiver at each baud rate), `check`, `provision` (sending the configuration), `prove-rate` (UM98x: checking the logs arrive at 20 Hz), `run`. |
 | error | `ok`, or the last error, such as no receiver answering. |
-| rate hz | Position logs per second (20 when running). |
+| rate hz | Position logs per second (20 on a UM98x, 10 on a ZED-F9P when running). |
 | crc errors | Binary logs with a bad checksum. A few is normal at start; a rising count points to the cable or baud rate. |
 | pps edges | PPS pulses seen. Stays 0 without the PPS wire. |
 | nmea lines, nmea bad | The receiver's GSA / GSV lines (passed on to SW Maps), and lines with a bad checksum. |
-| model, build, antenna | UM980 or UM982, its firmware build, and single or dual antenna as running. |
-| dual refused | Dual was set but the receiver can't do it (a UM980): it runs single. |
+| model, build, antenna | UM980, UM982 or ZED-F9P, its firmware (build, or HPG version on the F9P), and single or dual antenna as running. |
+| dual refused | Dual was set but the receiver can't do it (a UM980 or ZED-F9P): it runs single. |
 | fix | `rtk-fixed`, `rtk-float`, `ppp`, `dgps`, `sbas`, `single`, `none` or `other` (a position type the firmware does not name). |
 | sv used, sv tracked | Satellites in the solution / tracked. |
 | hdop | Horizontal dilution of precision: satellite geometry, lower is better. |
@@ -84,9 +84,11 @@ The position sent by the outputs (`$PAOGI`, NMEA to SW Maps): the filter's when 
 | Field | Meaning |
 |---|---|
 | source, fix | `ins` (the filter), `gnss` (the receiver's fix) or `none`; the receiver's fix type. |
+| hold | Rodless pole with no position: `no range` or `no attitude`. |
 | lat, lon, h ell, h geoid, geoid model | The output position and heights. |
 | point | `antenna`, or `ground` when an antenna height is set (the pole tip, or the ground under the tractor's antenna). |
-| ant height | The antenna height used. |
+| ant height | The antenna height used: the setting, or on a rodless pole the lidar's range plus its offset. |
+| range sd | Rodless pole: the range's 1-sigma, added to the down sigma of GST and `$PAOGI`. |
 | tilted, tilt | Whether the ground point follows the tilt, and the tilt used. |
 | axis sd, axis sd max | 1-sigma of the down axis's direction from the filter's attitude, and the limit (2°) up to which the tilt is followed; above it the point is taken straight down. |
 | cab roll, chassis roll, chassis pitch | Tractor with a cab roll centre: the ground point follows the chassis tilt from the front unit's IMU. |
@@ -239,6 +241,21 @@ Survey pole with an antenna height set. Its keys are short to keep the document 
 | yaw fits, yaw rejects | Heading corrections from the pole's sway, accepted and rejected. |
 | fit | The last heading fit: `result` (used, rejected, skipped for too few fixes or too little sway), `n` fixes, `spread` of the antenna positions (m), `dpsi` the heading correction (°), `sd` its 1-sigma (°), `rms` the fit residual (m). |
 | mag | The magnetometer trust check: `trusted`, the worst field-strength error against the model (`norm_err_pct`), the worst dip-angle error (`dip_err`, °), the tilt range covered (`tilt_range`, °), and the heading difference from the filter (`res`, `res_sd`, °). |
+
+## Lidar (TF-Luna)
+
+The survey pole's rodless mode ([plans/rodless-pole.md](../plans/rodless-pole.md)). Only `rodless` (no) shows when the pole runs with a fixed rod.
+
+| Field | Meaning |
+|---|---|
+| rodless, found, valid | Rodless mode on; the TF-Luna answered on I2C at boot; the range is usable now (a good reading at most 200 ms old, and at least half the readings of the last 100 ms good). |
+| rate hz | Readings per second (100). |
+| range, sd | The median of the good readings in the last 100 ms, and its 1-sigma (at least the rated 6 cm). |
+| n good, n | Good readings and all readings in that window. |
+| age | Age of the newest good reading. |
+| last, amp | The last reading's state (`ok`, `low_amp`, `overload`, `too_close`, `too_far`) and its return strength (below 100 is weak). |
+| low amp, overload, out of range | Readings rejected for each reason since boot. Many weak ones: dark or wet ground, or a grazing angle. |
+| i2c errors, reinits | Failed I2C transfers, and restarts of the sensor after it stopped answering. |
 
 ## IMU calibration
 

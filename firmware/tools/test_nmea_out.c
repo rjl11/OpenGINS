@@ -120,6 +120,19 @@ static void test_sentences(void)
     expect("gga none", nmea_out_gga, &f, "$GNGGA,,,,,,0,,,,,,,,");
     expect("rmc none", nmea_out_rmc, &f, "$GNRMC,,V,,,,,,,,,,N");
 
+    /* Rodless pole without a lidar range (plans/rodless-pole.md): the
+     * receiver and the filter run, but best_position() gives no position.
+     * Quality 0 and no fields SW Maps could log as a point. */
+    in = base_in();
+    in.have_pos = false;
+    paogi_fill(&in, &f);
+    expect("gga rodless hold", nmea_out_gga, &f, "$GNGGA,115942.00,,,,,0,08,0.7,,,,,1.0,");
+    expect("rmc rodless hold", nmea_out_rmc, &f, "$GNRMC,115942.00,V,,,,,9.719,53.13,060126,,,N");
+    in.have_sd = true;
+    in.sd_n_m = in.sd_e_m = in.sd_d_m = 0.01f;
+    paogi_fill(&in, &f);
+    expect("gst rodless hold", nmea_out_gst, &f, "$GNGST,115942.00,,,,,,,");
+
     /* Time but no week: no date. */
     in = base_in();
     in.week = 0;

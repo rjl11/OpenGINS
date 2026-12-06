@@ -46,7 +46,7 @@ Their order depends on the platform: on the survey pole the position comes first
 
 **Position:** the position the outputs send (`$PAOGI`, NMEA to SW Maps, …). **Tap it to copy** latitude and longitude.
 
-- **source**: **ins** (green, from the filter) or **gnss** (yellow, the receiver's own fix, used while the filter has no position), with the receiver's fix type.
+- **source**: **ins** (green, from the filter) or **gnss** (yellow, the receiver's own fix, used while the filter has no position), with the receiver's fix type. **none** (red) when nothing is sent; on a rodless pole **rodless** then says why: **no range** (the lidar has no good reading) or **no attitude** (the tilt isn't known well enough).
 - **height**: the height above sea level from the geoid model (RH 2000 in Sweden, see the main README), else **h ell**, the ellipsoid height.
 - **point**: **antenna**, or **ground** when an antenna height is set: the pole tip or the ground under the tractor's antenna. **tilt** is the tilt used for that point, or **vertical** when the attitude isn't good enough and the point is taken straight down.
 
@@ -68,6 +68,7 @@ The tiles below the cards; the platform's most important ones come first.
 | Bluetooth | Survey pole: **advertising** (no phone), **connected** (phone connected but not reading NMEA yet), **NMEA on** (SW Maps receives). |
 | Front camera | While the front camera unit talks to the unit: its address, whether its clock is synced, and a link to its preview page. |
 | Pole | Survey pole: **moving**, **planted** (the tip stands on a point) or **held** (the tip is held in the filter), with the counts of plants and yaw fits. |
+| Lidar | Rodless survey pole only: **OK** with the range and rate, **no range** (readings too weak, too near or too far, or none; with the last reading's state) or **missing** (the TF-Luna doesn't answer on I2C). |
 | Calibration | How many of the four IMU calibrations are in use, and whether the unit is still. |
 | Corrections | Where RTCM comes from (Ethernet, Bluetooth, USB) and how long ago the last frame came; **receiver** when the receiver gets corrections on another port (a PC on its USB-C); **none**. |
 
@@ -77,7 +78,7 @@ Every value in `/status.json`, one card per section, updated every second. Each 
 
 - **Pause** freezes the page, so values can be read and copied. **Resume** goes live again.
 - **Download JSON** saves one file with the status (the one on screen while paused), the settings and the calibration, for bench and field reports.
-- **status.json n of 5 KB**: how big the status document is. The unit can send at most 5 KB; a longer one is replaced by an error, so this turns yellow from 80 % and red from 90 %.
+- **status.json n of 7 KB**: how big the status document is. The unit can send at most 7 KB; a longer one is replaced by an error, so this turns yellow from 80 % and red from 90 %.
 
 The top line shows the firmware version, the platform in effect, the uptime and the last reset reason.
 
