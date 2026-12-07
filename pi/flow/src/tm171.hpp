@@ -176,7 +176,7 @@ private:
     size_t                  n_ = 0;  // written
 };
 
-// ---- the de-rotation (same model as firmware/app/flow_nav.c) -------------
+// ---- the de-rotation (same model as firmware/core/flow_nav.c) -------------
 
 // Camera -> TM171 body (FRD), row-major: image x (right) = body y, image y
 // (down in the image) = body -x (image top looks forward), optical axis =

@@ -88,7 +88,7 @@ Core 0, as its own module with queues to the rest ("Core split" in `CLAUDE.md`).
 6. **Magnetometer moved:** notice when the magnetometer set in use no longer fits (the unit moved to another vehicle or platform, or its surroundings changed), hold the magnetometer back from INSLIB, re-learn from new data only, and apply the new set by itself once it passes ("Phase 6", below).
 
 ### Phase 1 as built (2026-11-15, bench-tested on dietpi the same day)
-Code: `firmware/app/imu_calib.c/.h` (core 0 module), `imu_calib_fit.c/.h` (the math, plain C, host test `firmware/tools/test_imu_calib_fit.c`), `flash_rec.c/.h` (the two-sector record store, now shared with `settings.c`). Constants are `APP_CALIB_*` in `firmware/app/app_config.h`.
+Code: `firmware/core/imu_calib.c/.h` (core 0 module), `imu_calib_fit.c/.h` (the math, plain C, host test `firmware/tools/test_imu_calib_fit.c`), `flash_rec.c/.h` (the two-sector record store, now shared with `settings.c`). Constants are `APP_CALIB_*` in `firmware/core/app_config.h`.
 - **Decisions (user, 2026-11-15):**
   - A learned set is **applied automatically at the next boot** after the range check. The web page has a "Reset IMU calibration" action (`calib_reset`) that erases it; the correction in use stays until the next boot.
   - Earth rotation is removed using the **last GNSS latitude, else a build default** (60° N). An error of 5° costs about 6e-6 rad/s.
@@ -131,7 +131,7 @@ Code: `firmware/app/imu_calib.c/.h` (core 0 module), `imu_calib_fit.c/.h` (the m
   - **Note:** GDB's detach left core 0 halted ("target needs reset"); an OpenOCD `reset run` brought it back.
 
 ### Phase 2 as built (2026-11-15, bench-checked on dietpi with one pose)
-Code: `firmware/app/imu_calib_acc.c/.h` (the fit, plain C, host test `firmware/tools/test_imu_calib_acc.c`), with the pose collection in `imu_calib.c`. Constants are `APP_CALIB_POSE_*`, `APP_CALIB_ACC_*` and `APP_CALIB_STILL_MAX_*` in `firmware/app/app_config.h`.
+Code: `firmware/core/imu_calib_acc.c/.h` (the fit, plain C, host test `firmware/tools/test_imu_calib_acc.c`), with the pose collection in `imu_calib.c`. Constants are `APP_CALIB_POSE_*`, `APP_CALIB_ACC_*` and `APP_CALIB_STILL_MAX_*` in `firmware/core/app_config.h`.
 - **Model:** imu_tk's accelerometer cost, as in `inslib_imu_calib.py`. `a = M·(raw − b)`, M upper triangular (a rotation can't be seen from magnitudes), 9 parameters, fitted so that |a| equals the local normal gravity in every pose.
   - The local g is WGS84 Somigliana at the last GNSS latitude and height, else 60° N at 0 m.
   - The fit is Gauss-Newton with step halving and a prior on every parameter: scale σ 0.02, misalignment σ 0.5°, bias σ 0.1 m/s². The posterior σ comes from the inverse normal matrix.
@@ -160,7 +160,7 @@ Code: `firmware/app/imu_calib_acc.c/.h` (the fit, plain C, host test `firmware/t
   - **Side effect:** a `um980_bridge.py` run (started 09:03 by other work) had provisioned the Pico's UM980 through the Debug Probe UART. After this flash's reset, the bridge logged no more lines from the Pico, and the Pico reported "no receiver answered", while the bridge kept sending receiver frames. The bridge seems not to recover from a Pico reset in the middle of a run; restarting it is up to whoever runs it.
 
 ### Phase 3 as built (2026-11-15, host-tested; bench-checked without GNSS)
-Code: `firmware/app/imu_calib_mag.c/.h` (both fits, plain C, host test `firmware/tools/test_imu_calib_mag.c`) and `imu_calib_lsq.c/.h` (the Gauss-Newton solver with a prior, now shared with the accelerometer fit), with the collection in `imu_calib.c`. Constants are `APP_CALIB_MAG_*` in `firmware/app/app_config.h`.
+Code: `firmware/core/imu_calib_mag.c/.h` (both fits, plain C, host test `firmware/tools/test_imu_calib_mag.c`) and `imu_calib_lsq.c/.h` (the Gauss-Newton solver with a prior, now shared with the accelerometer fit), with the collection in `imu_calib.c`. Constants are `APP_CALIB_MAG_*` in `firmware/core/app_config.h`.
 - **Decisions (user, 2026-11-15):**
   - Both fits in this phase.
   - The platform setting as above.
@@ -195,7 +195,7 @@ Code: `firmware/app/imu_calib_mag.c/.h` (both fits, plain C, host test `firmware
 - **Not checked on hardware:** any magnetometer fit (needs a GNSS fix), samples from many orientations, the reference fit (needs a GNSS heading), and the outlier gate. The record version bump also dropped the bench's Phase 2 record (25 gyro chunks, 1 pose).
 
 ### Phase 4 as built (2026-11-15, host-tested; bench-checked without motion)
-Code: `firmware/app/imu_calib_rot.c/.h` (preintegration and the linear fit, plain C, host test `firmware/tools/test_imu_calib_rot.c`), with the collection in `imu_calib.c`. Constants are `APP_CALIB_ROT_*`, `APP_CALIB_TURN_*` and `APP_CALIB_GYR_*` in `firmware/app/app_config.h`.
+Code: `firmware/core/imu_calib_rot.c/.h` (preintegration and the linear fit, plain C, host test `firmware/tools/test_imu_calib_rot.c`), with the collection in `imu_calib.c`. Constants are `APP_CALIB_ROT_*`, `APP_CALIB_TURN_*` and `APP_CALIB_GYR_*` in `firmware/core/app_config.h`.
 - **Model:** `w = M·(raw − b)`, `b` the Phase 1 bias, `M = M0 + dM`, with M0 the matrix in use and dM (9 values) the unknown. Both observation kinds are linear in dM after linearising at M0, so the record keeps one 9×9 normal matrix and one right-hand side (`rot_stats_t`), not the rotations themselves.
 - **Rotations between still poses (pole):**
   - Core 0 integrates every gyro sample with M0 and the bias in use, carrying the rotation and its 3×9 Jacobian with respect to dM (right perturbation, as IMU preintegration carries the bias Jacobian).
@@ -229,7 +229,7 @@ Code: `firmware/app/imu_calib_rot.c/.h` (preintegration and the linear fit, plai
 - **Not checked on hardware:** any rotation or turn. The bench unit doesn't move, and with a single antenna at rest the INS stays in ATTITUDE_ONLY. It needs a pole-style session turning the unit between still poses, compared with `inslib_imu_calib.py`, and turns on a vehicle with a GNSS heading. The record version bump dropped the bench's Phase 3 record.
 
 ### Phase 5 as built (2026-11-15, bench-tested on dietpi the same day)
-Code: `imu_calib_action()` and the per-group status in `firmware/app/imu_calib.c/.h`, `/calib.json` (`publish_calib_json()` in `firmware/app/main.c`), the page `firmware/app/web/www/calib.html`, and the `calib` action in `firmware/app/web/config_web.c`.
+Code: `imu_calib_action()` and the per-group status in `firmware/core/imu_calib.c/.h`, `/calib.json` (`publish_calib_json()` in `firmware/app/main.c`), the page `firmware/app/web/www/calib.html`, and the `calib` action in `firmware/core/web/config_web.c`.
 - **Groups:** gyro bias vs temperature (`gyr`), accelerometer (`acc`), magnetometer (`mag`), gyro scale and misalignment (`gyr_m`).
 - **Mode per group** (stored in the record):
   - **auto** (the default, the 2026-11-15 decision): each boot applies the fit of the data after the range checks.
@@ -257,7 +257,7 @@ Code: `imu_calib_action()` and the per-group status in `firmware/app/imu_calib.c
 
 **Decisions (user, 2026-12-06):** automatic, with no setting to change and no button to press, in mode auto. Mode hold only reports.
 
-**The check of the set in use** (`firmware/app/imu_calib_magchk.c/.h`, plain C, host test `firmware/tools/test_imu_calib_magchk.c`; constants `APP_CALIB_MAG_CHK_*` in `app_config.h`):
+**The check of the set in use** (`firmware/core/imu_calib_magchk.c/.h`, plain C, host test `firmware/tools/test_imu_calib_magchk.c`; constants `APP_CALIB_MAG_CHK_*` in `app_config.h`):
 - Each magnetometer group (the 8-sample groups of Phase 3) is corrected with the set in use, `v = M (raw − b)`, and judged against the WMM at the stored position:
   - **field strength:** bad if `| |v| − F | > 15 %` of F;
   - **dip:** with a down direction, bad if the angle between v and the horizontal differs from the WMM inclination by more than 6°;

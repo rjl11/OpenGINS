@@ -4,7 +4,7 @@
 // one is taken; another is ignored while the current one still sends, and
 // taken once the current one has been silent for gone_ns (the Pico
 // rebooted with a new DHCP address, or the unit moved to another network).
-// The Pico side does the same (firmware/app/front_link.h). No sockets, so
+// The Pico side does the same (firmware/core/front_link.h). No sockets, so
 // it is host-tested in tests/test_flow.cpp.
 #pragma once
 

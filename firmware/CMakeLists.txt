@@ -52,12 +52,10 @@ if(APP_BOARD_HAS_WIFI)
     add_compile_definitions(CYW43_PIO_CLOCK_DIV_INT=3)
 endif()
 
+add_subdirectory(port/pico)
 add_subdirectory(drivers/uart_dma)
 add_subdirectory(drivers/bmp581)
 add_subdirectory(drivers/tfluna)
-add_subdirectory(drivers/tm210)
-add_subdirectory(drivers/um980)
-add_subdirectory(drivers/ublox_f9p)
 add_subdirectory(drivers/inslib)
 add_subdirectory(drivers/pulse_in)
 add_subdirectory(drivers/flow_io)
@@ -66,41 +64,64 @@ add_subdirectory(drivers/w5500)
 add_executable(app
     app/main.c
     app/die_temp.c
+    app/mem_stats.c
     app/nav_core1.c
-    app/gnss_rx.c
-    app/settings.c
-    app/flash_rec.c
-    app/imu_calib.c
-    app/imu_calib_fit.c
-    app/imu_calib_acc.c
-    app/imu_calib_lsq.c
-    app/imu_calib_mag.c
-    app/imu_calib_magchk.c
-    app/imu_calib_rot.c
+    core/nav_filter.c
+    core/gnss_rx.c
+    core/settings.c
+    port/pico/flash_rec.c
+    core/imu_calib.c
+    core/imu_calib_fit.c
+    core/imu_calib_acc.c
+    core/imu_calib_lsq.c
+    core/imu_calib_mag.c
+    core/imu_calib_magchk.c
+    core/imu_calib_rot.c
     app/field_io.c
-    app/speed_ppm.c
-    app/flow_nav.c
-    app/front_imu.c
-    app/geoid.c
-    app/geoid_grid.c
-    app/ground_point.c
-    app/lidar_range.c
-    app/pole_aid.c
-    app/pole_mount.c
-    app/pole_mount_fit.c
+    core/speed_ppm.c
+    core/flow_nav.c
+    core/front_imu.c
+    core/geoid.c
+    core/geoid_grid.c
+    core/ground_point.c
+    core/imu_source.c
+    core/ins_glue.c
+    core/nav_params.c
+    core/position.c
+    core/lidar_range.c
+    core/pole_aid.c
+    core/pole_mount.c
+    core/pole_mount_fit.c
     app/usb_log.c
-    app/paogi.c
-    app/nmea_out.c
+    core/paogi.c
+    core/nmea_out.c
     app/eth.c
-    app/rtcm_frame.c
-    app/rtcm_src.c
-    app/aog_pgn.c
-    app/clock_sync.c
-    app/front_link.c
+    core/rtcm_frame.c
+    core/rtcm_src.c
+    core/aog_pgn.c
+    core/clock_sync.c
+    core/front_link.c
     app/reset_reason.c
+    core/drivers/tm210/tm210.c
+    core/drivers/tm210/tm210_ep.c
+    core/drivers/um980/um980.c
+    core/drivers/um980/um980_cfg.c
+    core/drivers/um980/um980_bin.c
+    core/drivers/ublox_f9p/ublox_f9p.c
+    core/drivers/ublox_f9p/ubx.c
+    core/drivers/ublox_f9p/rtcm_msm.c
 )
 
-target_include_directories(app PRIVATE app)
+# firmware/core: the platform-free code shared with the Teensy port
+# (plans/teensy41-aio-port.md, "Code layout"); core/port and port/pico come
+# with the port library.
+target_include_directories(app PRIVATE
+    app
+    core
+    core/drivers/tm210
+    core/drivers/um980
+    core/drivers/ublox_f9p
+)
 
 # Firmware version for /status.json and the USB banner: git describe and the
 # commit date, regenerated at every build but rewritten only when it changes
@@ -116,13 +137,13 @@ add_dependencies(app fw_version)
 
 target_compile_options(app PRIVATE -Wall -Wextra)
 
-# The board, for the status and the settings (app/app_config.h).
+# The board, for the status and the settings (core/app_config.h).
 target_compile_definitions(app PRIVATE
     APP_BOARD_HAS_WIFI=${APP_BOARD_HAS_WIFI}
     "APP_BOARD_NAME=\"${PICO_BOARD}\"")
 
 # GNSS antenna mode default: single (UM980, or UM982 with the slave antenna
-# off) or dual (UM982 with heading). See app/app_config.h.
+# off) or dual (UM982 with heading). See core/app_config.h.
 set(GNSS_ANTENNA_MODE single CACHE STRING "GNSS antenna mode default: single or dual")
 set_property(CACHE GNSS_ANTENNA_MODE PROPERTY STRINGS single dual)
 if(GNSS_ANTENNA_MODE STREQUAL "dual")
@@ -184,7 +205,7 @@ if(WEB_MODE STREQUAL "always" OR WEB_MODE STREQUAL "switch")
     else()
         set(APP_WEB_MODE_VALUE 2)
     endif()
-    target_sources(app PRIVATE app/web/web.c app/web/jsonw.c app/web/config_web.c)
+    target_sources(app PRIVATE app/web/web.c core/web/jsonw.c core/web/config_web.c)
     target_compile_definitions(app PRIVATE
         APP_WEB_MODE=${APP_WEB_MODE_VALUE}
         APP_WIFI_MODE=${APP_WIFI_MODE_VALUE}
@@ -294,12 +315,10 @@ target_link_libraries(app PRIVATE
     hardware_uart
     hardware_i2c
     hardware_adc
+    port
     uart_dma
     bmp581
     tfluna
-    tm210
-    um980
-    ublox_f9p
     inslib
     pulse_in
     flow_io
@@ -315,6 +334,31 @@ target_link_libraries(app PRIVATE
 # "Memory layout", and check with tools/check_ram_path.py.
 pico_add_linker_script_override_path(app ${CMAKE_CURRENT_LIST_DIR}/link
     FILES default_text_excludes.incl default_rodata_excludes.incl)
+
+# Core 0's own code at -O2 instead of the Release -O3 (APP_CORE0_OPT). On the
+# bench (flow, 2026-12-07; plans/teensy41-aio-port.md, Phase 0) core 0's load
+# was 20 % at -O3, about 15.5 % at -O2 and 38 % at -Os, with core 1 unchanged:
+# -O2 makes these files 18 % smaller (172 to 141 KB of flash code) and runs
+# faster from flash; -Os is smaller still (118 KB) but much slower. The core 1
+# filter path stays at -O3 (it runs from SRAM; INSLIB itself is -O2,
+# drivers/inslib), and so do the drivers with DMA or timestamping ISRs
+# (uart_dma, pulse_in, flow_io, port, bmp581: at -Os bmp581_irq0() called
+# gpio_get_irq_event_mask() out of line, from flash, which
+# tools/check_ram_path.py caught). The SDK, lwIP, BTstack and CYW43 code keep
+# the build type's flags. A source file's options come after the target's on
+# the compiler line, so APP_CORE0_OPT wins there.
+set(APP_CORE1_SOURCES app/nav_core1.c core/nav_filter.c core/pole_aid.c)
+get_target_property(APP_ALL_SOURCES app SOURCES)
+foreach(src IN LISTS APP_ALL_SOURCES)
+    if(NOT src IN_LIST APP_CORE1_SOURCES AND src MATCHES "^(app|core|port)/")
+        list(APPEND APP_CORE0_SOURCES ${src})
+    endif()
+endforeach()
+set(APP_CORE0_OPT -O2 CACHE STRING "Optimisation flag for core 0's own sources: -O2, -O3 or -Os")
+set_source_files_properties(${APP_CORE0_SOURCES}
+    PROPERTIES COMPILE_OPTIONS ${APP_CORE0_OPT})
+target_compile_options(tfluna PRIVATE ${APP_CORE0_OPT})
+target_compile_options(w5500 PRIVATE ${APP_CORE0_OPT})
 
 # Debug output on USB CDC. UART0 is the TM210, so stdio must never use it.
 pico_enable_stdio_usb(app 1)

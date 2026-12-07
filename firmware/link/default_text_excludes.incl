@@ -5,7 +5,8 @@
  * catch-all *(.text*) in .data, which is copied to SRAM at boot.
  *
  * - libgcc.a, libm.a: as in the SDK default.
- * - libinslib.a, nav_core1.c and pole_aid.c: the core 1 filter loop and everything under
+ * - port_pps_common.c: port_pps_edge(), called from the PPS interrupt.
+ * - libinslib.a, nav_core1.c, nav_filter.c and pole_aid.c: the core 1 filter loop and everything under
  *   nav_suite_update() (plans/web-config-server.md, "Memory layout").
  * - queue.c, critical_section.c, timer.c: SDK calls made by the core 1 loop
  *   (queue_try_remove, the output lock, time_us_64).
@@ -19,4 +20,4 @@
  *
  * Check with firmware/tools/check_ram_path.py after a build.
  */
-*(EXCLUDE_FILE(*libgcc.a: *libm.a: *libinslib.a: *nav_core1.c.o* *pole_aid.c.o* *queue.c.o* *critical_section.c.o* *hardware_timer/timer.c.o* *pico_flash/flash.c.o* *pico_double/*.o* *pico_float/*.o* *pico_printf/printf.c.o* *libg.a:*memcpy*.o *libg.a:*memset*.o *libg.a:*memmove*.o *libc.a:*memcpy*.o *libc.a:*memset*.o *libc.a:*memmove*.o *libg.a:*memcmp*.o *libc.a:*memcmp*.o) .text*)
+*(EXCLUDE_FILE(*libgcc.a: *libm.a: *libinslib.a: *nav_core1.c.o* *nav_filter.c.o* *pole_aid.c.o* *port_pps_common.c.o* *queue.c.o* *critical_section.c.o* *hardware_timer/timer.c.o* *pico_flash/flash.c.o* *pico_double/*.o* *pico_float/*.o* *pico_printf/printf.c.o* *libg.a:*memcpy*.o *libg.a:*memset*.o *libg.a:*memmove*.o *libc.a:*memcpy*.o *libc.a:*memset*.o *libc.a:*memmove*.o *libg.a:*memcmp*.o *libc.a:*memcmp*.o) .text*)

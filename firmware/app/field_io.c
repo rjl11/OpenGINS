@@ -6,7 +6,7 @@
 #include "board_pins.h"
 #include "flow_io.h"
 #include "flow_nav.h"
-#include "nav_core1.h"
+#include "nav_api.h"
 #include "pulse_in.h"
 #include "speed_ppm.h"
 #include "usb_log.h"

@@ -1,7 +1,7 @@
-/* Host test for firmware/app/paogi.c. Build and run from the repo root:
+/* Host test for firmware/core/paogi.c. Build and run from the repo root:
  *
  *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_paogi.c \
- *       firmware/app/paogi.c -lm -o temp/test_paogi
+ *       firmware/core/paogi.c -lm -o temp/test_paogi
  *   temp/test_paogi
  */
 #include <math.h>

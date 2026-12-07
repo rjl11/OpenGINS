@@ -1,7 +1,7 @@
 /*
- * Host test for app/rtcm_frame.c (RTCM 3 framing across UDP chunks).
+ * Host test for core/rtcm_frame.c (RTCM 3 framing across UDP chunks).
  *
- *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_rtcm_frame.c firmware/app/rtcm_frame.c -o temp/test_rtcm_frame && temp/test_rtcm_frame
+ *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_rtcm_frame.c firmware/core/rtcm_frame.c -o temp/test_rtcm_frame && temp/test_rtcm_frame
  */
 #include <stdio.h>
 #include <stdlib.h>

@@ -12,7 +12,7 @@ The filter is INSLIB (`external/INSLIB`). It can be used as the bare 15/18-state
 - **local_gnss**: offset between the local height and the WGS84 ellipsoid, so absolute height survives a GNSS outage.
 
 What that buys over bare `ins`:
-- **Graceful degradation**: `nav_suite_get_mode()` returns FULL, COASTING (dead reckoning), ATTITUDE_ONLY (INS lost, AHRS still gives attitude) or NONE. Re-acquisition after an outage is automatic. COASTING lasts at most `max_deadreckoning_sec` after the last position fix (INSLIB default 10 s; the firmware default is 60 s for testing, `APP_MAX_DEADRECKONING_SEC` in `firmware/app/app_config.h`, and the web config page sets it live); then the position is dropped until the next fix. Speed aiding doesn't extend that window.
+- **Graceful degradation**: `nav_suite_get_mode()` returns FULL, COASTING (dead reckoning), ATTITUDE_ONLY (INS lost, AHRS still gives attitude) or NONE. Re-acquisition after an outage is automatic. COASTING lasts at most `max_deadreckoning_sec` after the last position fix (INSLIB default 10 s; the firmware default is 60 s for testing, `APP_MAX_DEADRECKONING_SEC` in `firmware/core/app_config.h`, and the web config page sets it live); then the position is dropped until the next fix. Speed aiding doesn't extend that window.
 - **Best-source getters**: `nav_suite_get_rpy()`, `nav_suite_get_height()`, `nav_suite_get_height_ellipsoid()`.
 - **Heading carry-over**: after an INS re-init, yaw is restored from the last INS heading plus the ARS yaw change (REQ-SUITE-022).
 - **One place for shared settings**: outlier rejection and stillness (auto-ZUPT) thresholds are copied from `ins_options_t` into every sub-filter by `nav_suite_init()`.
@@ -63,7 +63,7 @@ Zero `ins_measurements_t` every epoch. Set `is_valid` only on an epoch that carr
 GNSS and baro samples are attached to the next IMU epoch after they arrive on core 1; the delay fields carry how old they are.
 
 ## Magnetometer
-User decision 2026-11-13: the TM210 magnetometer is used from boot, before any on-vehicle calibration (`APP_FEED_MAG`, since 2026-11-15 the default of the web page's magnetometer switch, and `APP_ESTIMATE_MAG_BIAS` in `firmware/app/app_config.h`).
+User decision 2026-11-13: the TM210 magnetometer is used from boot, before any on-vehicle calibration (`APP_FEED_MAG`, since 2026-11-15 the default of the web page's magnetometer switch, and `APP_ESTIMATE_MAG_BIAS` in `firmware/core/app_config.h`).
 - **Where it goes:** `m.mag` feeds both the AHRS sub-filter (which only runs once a mag sample has been seen) and the INS. The INS fuses it at most once per second, so it is a weak yaw reference beside GNSS course or the dual-antenna heading. It also gives the INS a heading at auto-init before the tractor moves (single antenna), and the AHRS a heading in ATTITUDE_ONLY.
 - **Declination:** INSLIB's own World Magnetic Model (`external/INSLIB/src/magnetic_model.h`, WMM 2025 grid), set from the first GNSS fix by `nav_suite_set_magnetic_model_position()` (lifecycle step 4). The receiver's value isn't needed: the UM980 does report one (GPRMC magnetic variation, 5.4° E on the bench 2026-11-13), but only in NMEA.
 - **Field-strength gate:** on (`mag_field_check_disable` false). A sample whose |B| is more than 30 % off the WMM total field is downweighted. The TM210's scale is approximate (one factory "Earth field" ≈ 50 µT, [imu-tm210.md](imu-tm210.md)), close enough for the gate in Scandinavia; check it against the WMM value on the bench.
@@ -71,7 +71,7 @@ User decision 2026-11-13: the TM210 magnetometer is used from boot, before any o
 - **Still to do:** the on-vehicle calibration with `inslib_mag_calib.py` for `mag_misalignment` / `mag_fixed_bias` ([imu-tm210.md](imu-tm210.md), step 4), and field logs of how often the gate rejects samples on a running tractor. The CPU cost of 18 instead of 15 states is not yet measured (the cycle-count bench in [rp2350-feasibility.md](rp2350-feasibility.md)).
 
 ## Outputs (10 Hz)
-`$PAOGI` is the AgOpenWeb / AgOpenGPS sentence ([ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)). Its Ethernet channel (UDP 9999) is written but not yet run on a W5500; on the tractor platform the firmware also sends it on the USB port at 10 Hz (`firmware/app/paogi.c`), so a PC running AgIO can take it from the Pico's COM port. BLE NMEA to SW Maps (survey pole, built 2026-12-04) is the other output.
+`$PAOGI` is the AgOpenWeb / AgOpenGPS sentence ([ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)). Its Ethernet channel (UDP 9999) is written but not yet run on a W5500; on the tractor platform the firmware also sends it on the USB port at 10 Hz (`firmware/core/paogi.c`), so a PC running AgIO can take it from the Pico's COM port. BLE NMEA to SW Maps (survey pole, built 2026-12-04) is the other output.
 
 | Output | INSLIB call | Used by |
 |---|---|---|

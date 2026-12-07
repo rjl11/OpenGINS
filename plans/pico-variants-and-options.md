@@ -109,7 +109,7 @@ The unit on the cab roof: Pico 2 (or W5500-EVB-Pico2), TM210, UM980 / UM982 and 
    - Built without warnings for `pico2` (580 KB, 277 KB bss), `pico2_w` (sockets) and `pico2_w` with `ETH_STACK=lwip WEB_MODE=off`; `check_ram_path.py` clean on all three. **Not yet run:** the Ethernet plan's verification (`$PAOGI` at 10 Hz on 9999, RTCM on 2233 to RTK fixed, AgIO's scan, `flow --udp` and the clock sync) on lwIP and, unchanged code but rebuilt, on the sockets path.
 5. **SPI at 40 MHz,** with the frame error count checked.
 6. **The basic unit on the bench:** a plain Pico 2 (or W5500-EVB-Pico2) with TM210, GNSS and W5500 only; then the BMP581 added; then the front unit over UDP.
-7. **Docs:** `BUILDING.md` (the board option), `firmware/CLAUDE.md` (the new module), the plans below kept in step.
+7. **Docs:** `BUILDING.md` (the board option), `firmware/MODULES.md` (the new module), the plans below kept in step.
 
 ## Verification
 - Both boards build without warnings, and `check_ram_path.py` is clean for both.

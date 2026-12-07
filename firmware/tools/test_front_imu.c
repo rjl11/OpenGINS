@@ -1,8 +1,8 @@
-/* Host test for firmware/app/front_imu.c: timing with and without the clock
+/* Host test for firmware/core/front_imu.c: timing with and without the clock
  * sync, the mounting rotation, lost batches, the chassis tilt filter.
  *
  * gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/flow_io -I common \
- *     firmware/app/front_imu.c firmware/tools/test_front_imu.c -lm -o temp/test_front_imu
+ *     firmware/core/front_imu.c firmware/tools/test_front_imu.c -lm -o temp/test_front_imu
  */
 #include <math.h>
 #include <stdio.h>

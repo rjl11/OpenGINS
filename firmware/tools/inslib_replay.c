@@ -4,7 +4,7 @@
  * logged GNSS epoch (20 Hz) at its validity and arrival times. The truth is
  * the median of the logged RTK fixed epochs (or --truth).
  *
- * Mirrors firmware/app/nav_core1.c (filter_init, attach_gnss,
+ * Mirrors firmware/core/nav_filter.c (filter_init, attach_gnss,
  * attach_queued) with the firmware defaults (app_config.h, settings.c).
  * Not modelled: the pole aiding (pole_aid), the IMU calibration from flash
  * (the logged gyro is already the corrected one), the 50 ms stall epochs.
@@ -187,7 +187,7 @@ static void filter_init(uint64_t t0)
     float iv = APP_HEIGHT_OFFSET_INTERVAL_S;
     float inf = APP_HEIGHT_OFFSET_INFLATION;
     float rw = APP_HEIGHT_OFFSET_RW_MPS;
-    float lsd = s_baro_mode ? APP_HEIGHT_OFFSET_BARO_SD_M : 0.0f; /* as nav_core1.c */
+    float lsd = s_baro_mode ? APP_HEIGHT_OFFSET_BARO_SD_M : 0.0f; /* as nav_filter.c */
     if (s_off_interval >= 0) iv = s_off_interval;
     if (s_off_inflation >= 0) inf = s_off_inflation;
     if (s_off_rw >= 0) rw = s_off_rw;

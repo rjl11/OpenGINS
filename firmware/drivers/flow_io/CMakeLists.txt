@@ -13,6 +13,7 @@ pico_generate_pio_header(flow_io ${CMAKE_CURRENT_LIST_DIR}/flow_uart_rx.pio)
 target_include_directories(flow_io PUBLIC
     ${CMAKE_CURRENT_LIST_DIR}
     ${CMAKE_CURRENT_LIST_DIR}/../../../common
+    ${CMAKE_CURRENT_LIST_DIR}/../../core   # flow_io_types.h
 )
 
 target_link_libraries(flow_io PRIVATE

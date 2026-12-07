@@ -1,4 +1,4 @@
-/* Host test for app/flow_nav.c: the trigger/gap/strobe events, the gyro and
+/* Host test for core/flow_nav.c: the trigger/gap/strobe events, the gyro and
  * the Pi's messages are simulated from a camera that moves and rotates over
  * flat ground. The flow in each message is the projection of a ground point
  * (the one under the image centre in the older frame) into both frames, so
@@ -6,7 +6,7 @@
  * against flow_nav's own equations. Build and run on any host with a C
  * compiler:
  *   gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/flow_io -I common \
- *       firmware/app/flow_nav.c firmware/tools/test_flow_nav.c -o /tmp/t -lm && /tmp/t
+ *       firmware/core/flow_nav.c firmware/tools/test_flow_nav.c -o /tmp/t -lm && /tmp/t
  */
 #include <math.h>
 #include <stdio.h>

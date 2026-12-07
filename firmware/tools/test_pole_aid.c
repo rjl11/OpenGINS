@@ -1,7 +1,7 @@
-/* Host test for firmware/app/pole_aid.c. Build and run from the repo root:
+/* Host test for firmware/core/pole_aid.c. Build and run from the repo root:
  *
  *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_pole_aid.c \
- *       firmware/app/pole_aid.c -lm -o temp/test_pole_aid
+ *       firmware/core/pole_aid.c -lm -o temp/test_pole_aid
  *   temp/test_pole_aid
  *
  * The IMU samples come from an exact rigid-body motion: the attitude R(t) and

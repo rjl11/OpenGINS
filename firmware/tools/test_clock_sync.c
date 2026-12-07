@@ -1,8 +1,8 @@
 /*
- * Host test for app/clock_sync.c: a simulated unit clock with an offset and
+ * Host test for core/clock_sync.c: a simulated unit clock with an offset and
  * a drift, network delays with a floor and a long tail, and a unit reboot.
  *
- *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_clock_sync.c firmware/app/clock_sync.c -lm -o temp/test_clock_sync && temp/test_clock_sync
+ *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_clock_sync.c firmware/core/clock_sync.c -lm -o temp/test_clock_sync && temp/test_clock_sync
  */
 #include <math.h>
 #include <stdio.h>

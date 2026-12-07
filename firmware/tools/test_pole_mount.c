@@ -1,9 +1,9 @@
-/* Host test for the pole-axis fit: firmware/app/pole_aid.c (the episode sums)
- * and firmware/app/pole_mount_fit.c. Build and run from the repo root:
+/* Host test for the pole-axis fit: firmware/core/pole_aid.c (the episode sums)
+ * and firmware/core/pole_mount_fit.c. Build and run from the repo root:
  *
  *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_pole_mount.c \
- *       firmware/app/pole_aid.c firmware/app/pole_mount_fit.c \
- *       firmware/app/imu_calib_lsq.c -lm -o temp/test_pole_mount
+ *       firmware/core/pole_aid.c firmware/core/pole_mount_fit.c \
+ *       firmware/core/imu_calib_lsq.c -lm -o temp/test_pole_mount
  *   temp/test_pole_mount
  *
  * An exact rigid-body motion as in test_pole_aid.c, but the IMU sits tilted

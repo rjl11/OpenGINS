@@ -23,7 +23,7 @@ Planning documents for OpenGINS: system architecture, hardware selection (MCU, s
 | [nhc-zupt-aiding.md](nhc-zupt-aiding.md) | Non-holonomic (lateral) and standstill aiding for GNSS dropouts: INSLIB's existing NHC and auto-ZUPT, off/unwired in the firmware today; replay test with masked GNSS, tuning, wheel-stop zero-velocity; other sensors considered |
 | [rodless-pole.md](rodless-pole.md) | Survey pole without a rod: a TF-Luna under the antenna, looking down the pole axis, sets the pole length live for hand-held GIS mapping (5–10 cm); a web setting, no position without a good range |
 | [pole-tilt-aiding.md](pole-tilt-aiding.md) | Survey pole: heading and tilt from the natural sway of a planted pole (planted-tip detector, tip constraint into INSLIB, linear yaw fix per episode, magnetometer trust gate), after the Leica GS18 T and Wuhan tilt-RTK papers in `docs/survey-pole/` |
-| [rtos-decision.md](rtos-decision.md) | Bare metal; FreeRTOS on core 0 only on a named trigger (re-evaluated 2026-11-16) |
+| [rtos-decision.md](rtos-decision.md) | Bare metal on the MCU, no FreeRTOS (decided 2026-12-07) |
 | [web-config-server.md](web-config-server.md) | Web config and diagnostics: always on in development (station on `MyWiFi`), open AP `OpenGINS` as the fallback, GPIO22 switch for production (both built); flash memory layout with the hot path in SRAM |
 
 ## On hold

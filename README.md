@@ -12,7 +12,7 @@ The firmware also reports the height above sea level (RH 2000) next to the ellip
 
 ## Status
 
-Work in progress. The firmware builds, and its parts have been tested on the bench: sensor bring-up, the filter's output, the web page, and the wheel-speed pulse capture. The optical-flow path has run live with a camera on the bench (the front camera unit's velocity reaching the filter at 10 Hz, standing still), not yet in motion. The whole system has not yet been tested end to end in a vehicle. GitHub Actions builds the firmware in six configurations, checks that the core 1 path and the ISRs run from SRAM, and runs the host-side C tests in `firmware/tools/` (IMU calibration, survey-pole aiding and mount fit, ground point, lidar range, wheel and optical-flow speed, the flow and front-unit links, clock sync, `$PAOGI`, GGA / RMC / GST, RTCM framing, AgOpenGPS PGNs, the front IMU, the JSON writer and the geoid code); [BUILDING.md](BUILDING.md) lists the commands. Open items are listed in [TODO.md](TODO.md).
+Work in progress. The firmware builds, and its parts have been tested on the bench: sensor bring-up, the filter's output, the web page, and the wheel-speed pulse capture. The optical-flow path has run live with a camera on the bench (the front camera unit's velocity reaching the filter at 10 Hz, standing still), not yet in motion. The whole system has not yet been tested end to end in a vehicle. GitHub Actions builds the firmware in six configurations, checks that the core 1 path and the ISRs run from SRAM, and runs the host-side C tests in `firmware/tools/` (the filter wrapper and its INSLIB glue, position selection, IMU calibration, survey-pole aiding and mount fit, ground point, lidar range, wheel and optical-flow speed, the TM210, UM980 / UM982 and u-blox UBX parsers, the flow and front-unit links, clock sync, PPS timing, `$PAOGI`, GGA / RMC / GST, RTCM framing and MSM fix, AgOpenGPS PGNs, the front IMU, settings, the JSON writer and the geoid code); [BUILDING.md](BUILDING.md) lists the commands. Open items are listed in [TODO.md](TODO.md).
 
 ## Hardware
 
@@ -42,12 +42,13 @@ The GPIO assignments are all in [`firmware/app/board_pins.h`](firmware/app/board
 
 | Path | Contents |
 |---|---|
-| `firmware/` | Pico firmware: `app/` (main loop, filter on core 1, settings, calibration, web server), `drivers/` (UART DMA, TM210, UM980/UM982, BMP581, pulse input, flow I/O, W5500, the access point's DHCP/DNS servers, INSLIB wrapper), `tools/` (host tests, logging and decoding scripts), `link/` (linker override that puts the filter in SRAM) |
+| `firmware/` | Pico firmware: `core/` (platform-free code shared with the planned Teensy 4.1 port: the filter logic, settings, calibration, outputs, web requests, and in `core/drivers/` the TM210, UM980 / UM982 and ZED-F9P drivers), `port/pico/` (the Pico side of `core/port/`), `app/` (main loop on core 0, core 1's loop around the filter, web server, pins), `drivers/` (Pico SDK drivers: UART DMA, BMP581, TF-Luna, pulse input, flow I/O, W5500, the access point's DHCP/DNS servers, the INSLIB build), `tools/` (host tests, logging and decoding scripts), `link/` (linker override that puts the filter in SRAM) |
 | `pi/flow/` | Optical-flow program for the Raspberry Pi (C++17, C++20 for the libcamera build; OpenCV and libcamera from the OS). `python/` is the first version, kept as a reference |
+| `hardware/` | 3D-printed parts in OpenSCAD: the front camera unit's boxes, with their dimensions, clearance checks and STL export |
 | `geoid/` | Source geoid grid SWEN17_RH2000 (Lantmäteriet, CC0) and its README |
 | `common/` | Headers shared by the Pico and the Pi, such as the flow link format `flow_link.h` |
 | `plans/` | Design documents, one per topic. The index is [plans/README.md](plans/README.md) |
-| `docs/` | Datasheets, receiver manuals and receiver firmware builds |
+| `docs/` | User guides (status, Details, settings, GNSS, calibration), web screenshots, and the datasheets, receiver manuals and receiver firmware builds the plans cite (the public repo leaves those out and lists them in `docs/NOT_INCLUDED.md`) |
 | `external/` | Git submodules: INSLIB (the filter, our fork), the Bosch BMP5 driver API, and reference copies of the Adafruit BMP5 library, WIZnet's ioLibrary (W5500) and the OV9281 camera repository |
 | `BUILDING.md` | Building, flashing, testing, and the rules for the code |
 | `CLAUDE.md` | Guidance for working on the code with Claude Code: architecture, core split, layout, conventions |
@@ -110,7 +111,7 @@ The sentence's fields are described in [plans/ethernet-w5500-agopenweb.md](plans
 
 ## Geoid heights
 
-The filter's height is an ellipsoid height. To get a height above sea level, the firmware subtracts the geoid height N from it. The geoid model in Sweden is Lantmäteriet's SWEN17_RH2000 (open data, CC0), which converts a SWEREF 99 ellipsoid height to an RH 2000 height. The whole grid is too large for flash, so `firmware/tools/geoid_cut.py` cuts a 100 km area around the RTK base (58N 12E) into `firmware/app/geoid_grid.c` (182 × 172 values, about 61 KB of int16 data), and `firmware/app/geoid.c` interpolates it bilinearly.
+The filter's height is an ellipsoid height. To get a height above sea level, the firmware subtracts the geoid height N from it. The geoid model in Sweden is Lantmäteriet's SWEN17_RH2000 (open data, CC0), which converts a SWEREF 99 ellipsoid height to an RH 2000 height. The whole grid is too large for flash, so `firmware/tools/geoid_cut.py` cuts a 100 km area around the RTK base (58N 12E) into `firmware/core/geoid_grid.c` (182 × 172 values, about 61 KB of int16 data), and `firmware/core/geoid.c` interpolates it bilinearly.
 
 - The result is an RH 2000 height only when the position is in SWEREF 99, which is the case for RTK from a base given in SWEREF 99. A standalone fix (WGS84 / ITRF) is a few decimetres off.
 - Outside the cut, the firmware uses the receiver's own undulation instead, and `geoid_model` says so.

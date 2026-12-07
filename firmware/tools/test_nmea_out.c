@@ -1,9 +1,9 @@
-/* Host test for firmware/app/nmea_out.c (GGA, RMC and GST for SW Maps) and the
+/* Host test for firmware/core/nmea_out.c (GGA, RMC and GST for SW Maps) and the
  * date, course and 1-sigma fields paogi_fill() adds for them. Build and run from the
  * repo root:
  *
  *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_nmea_out.c \
- *       firmware/app/nmea_out.c firmware/app/paogi.c -lm -o temp/test_nmea_out
+ *       firmware/core/nmea_out.c firmware/core/paogi.c -lm -o temp/test_nmea_out
  *   temp/test_nmea_out
  */
 #include <math.h>

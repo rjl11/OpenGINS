@@ -204,7 +204,7 @@ static uint64_t ch_send_us(unsigned ch) { return s_w.send_us[ch]; }
 
 /* ---- Setup ---------------------------------------------------------------- */
 
-/* The front unit's via (app/front_link.h): channel CH_FRONT. */
+/* The front unit's via (core/front_link.h): channel CH_FRONT. */
 static front_tx_t front_send(const uint8_t ip[4], uint16_t port, const void *data, size_t len, uint64_t *t_sent)
 {
     int rc = ch_send(CH_FRONT, ip != NULL ? ip : s_bcast, port, data, len);

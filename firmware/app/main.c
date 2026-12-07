@@ -37,12 +37,18 @@
 #include "geoid.h"
 #include "ground_point.h"
 #include "imu_calib.h"
+#include "imu_source.h"
+#include "ins_glue.h"
 #include "lidar_range.h"
+#include "cpu_load.h"
+#include "mem_stats.h"
 #include "nav_core1.h"
+#include "nav_params.h"
 #include "nav_suite.h"
 #include "nmea_out.h"
 #include "paogi.h"
 #include "pole_mount.h"
+#include "position.h"
 #include "reset_reason.h"
 #include "settings.h"
 #include "tfluna.h"
@@ -100,15 +106,10 @@ static uint32_t s_lidar_hz; /* readings in the last status second */
 static tm210_sample_t s_last_imu;
 
 /* The IMU core 1 runs on: the roof TM210, or the front unit's TM171 as its
- * backup (plans/front-camera-unit.md, "Backup IMU for the roof TM210";
- * imu_source_poll()). The TM171 also gives the chassis tilt for the
- * cab-roll ground point (front_imu.h). */
-typedef enum { IMU_SRC_ROOF = 0, IMU_SRC_FRONT = 1 } imu_src_t;
-static imu_src_t   s_imu_src;
+ * backup (imu_source.h, imu_source_poll()). The TM171 also gives the
+ * chassis tilt for the cab-roll ground point (front_imu.h). */
+static imu_source_t s_isrc;
 static front_imu_t s_fimu;
-static uint64_t    s_roof_lost_since, s_roof_live_since;
-static uint32_t    s_imu_switches;
-#define FRONT_IMU_BOOT_WAIT_US 10000000u /* the TM210 takes seconds to come up after boot */
 static um980_nav_t s_last_nav;
 static bmp581_sample_t s_last_baro;
 static bool s_have_nav;
@@ -303,16 +304,10 @@ static float mag_field_ut(void)
     return sqrtf(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
 }
 
-/* Dual-antenna heading: baseline-length gate (plans/gnss-um98x-config.md,
- * "VARIABLELENGTH and the mount"). The median is over the last fixed epochs. */
-#define BASELINE_HIST       31
-#define BASELINE_MIN_HIST   5
-static float s_base_hist[BASELINE_HIST];
-static unsigned s_base_n, s_base_pos;
+/* Dual-antenna heading: the baseline-length gate is in ins_glue.c
+ * (plans/gnss-um98x-config.md, "VARIABLELENGTH and the mount"). */
 static um980_heading_t s_last_hdg;
 static bool s_have_hdg;
-static float s_base_median_m;
-static uint32_t s_hdg_used, s_hdg_gated;
 
 /* Settings in use (settings.h): loaded at boot, live fields replaced by a
  * save from the web page. s_boot_settings keeps what this boot started with,
@@ -352,65 +347,7 @@ static bool s_web_on;
 
 static void nav_params_from_settings(nav_params_t *p, const settings_t *s)
 {
-    /* Zeroed first: apply_live() compares two of these with memcmp, and the
-     * bools leave padding. */
-    memset(p, 0, sizeof *p);
-    /* Withheld while a new magnetometer set is learned after a move
-     * (imu_calib.h, Phase 6): a wrong one is worse than none. */
-    p->use_mag = s->sensor_mag != 0 && !imu_calib_mag_withheld();
-    p->use_baro = s->sensor_baro != 0;
-    for (int i = 0; i < 3; i++) {
-        p->leverarm_m[i] = s->leverarm_m[i];
-    }
-    p->acc_psd = s->acc_psd;
-    p->gyr_psd = s->gyr_psd;
-    p->gyr_bias_rw = s->gyr_bias_rw;
-    p->acc_bias_rw = s->acc_bias_rw;
-    p->automotive_min_speed = s->automotive_min_speed;
-    p->max_deadreckoning_s = s->max_deadreckoning_s;
-    p->gnss_pos_decim = (int)s->gnss_pos_decim;
-    /* The platform in effect since boot, not the saved one: it changes at a
-     * reboot, so a save never restarts the filter for it. */
-    unsigned plat = settings_platform(&s_boot_settings);
-    /* INSLIB's automotive_mode only on the tractor: it assumes the body
-     * points where it travels, which a fixed wing in a crosswind does not
-     * (crab angle). imu_calib still takes the course on a fixed wing. */
-    p->course_yaw = plat == APP_PLATFORM_TRACTOR;
-    /* The web setting height_src; auto = GNSS height on the pole. A change
-     * restarts the filter (INSLIB picks the height source at INS start). */
-    p->baro_height_off = settings_ins_gnss_height(s, plat);
-    /* The offset filter, with either height source. */
-    p->offset_interval_s = s->offset_interval_s;
-    p->offset_inflation = s->offset_inflation;
-    p->offset_rw_mps = s->offset_rw_mps;
-    p->offset_baro_sd_m = s->offset_baro_sd_m;
-    /* Pole aiding: the tip is the antenna height below the antenna, along
-     * the pole axis (body down, or the learned axis, pole_mount.h). Not
-     * while rodless: a hand-held unit has no planted tip, and the lidar's
-     * moving range must never reach the tip constraint on core 1. */
-    float h_ant = settings_rodless(s, plat) ? 0.0f : settings_ant_height(s, plat);
-    p->pole_aid = plat == APP_PLATFORM_POLE && h_ant > 0.0f;
-    float u[3];
-    pole_mount_axis(u);
-    for (int i = 0; i < 3; i++) p->tip_leverarm_m[i] = s->leverarm_m[i] + h_ant * u[i];
-    imu_calib_gyr_fixed_bias(p->gyr_fixed_bias);
-    imu_calib_acc_calibration(p->acc_misalignment, p->acc_fixed_bias);
-    imu_calib_mag_calibration(p->mag_misalignment, p->mag_fixed_bias);
-    imu_calib_gyr_misalignment(p->gyr_misalignment);
-    if (s_imu_src == IMU_SRC_FRONT) {
-        /* On the TM171: the antenna seen from it, and none of the TM210's
-         * learned calibration or magnetometer (all zero = identity). The
-         * cab sway between the antenna and the chassis is not modelled. */
-        for (int i = 0; i < 3; i++) p->leverarm_m[i] = s->leverarm_m[i] - s->front_imu_lever_m[i];
-        memset(p->gyr_fixed_bias, 0, sizeof p->gyr_fixed_bias);
-        memset(p->gyr_misalignment, 0, sizeof p->gyr_misalignment);
-        memset(p->acc_misalignment, 0, sizeof p->acc_misalignment);
-        memset(p->acc_fixed_bias, 0, sizeof p->acc_fixed_bias);
-        memset(p->mag_misalignment, 0, sizeof p->mag_misalignment);
-        memset(p->mag_fixed_bias, 0, sizeof p->mag_fixed_bias);
-        p->use_mag = false;
-        p->pole_aid = false;
-    }
+    nav_params_build(p, s, (int)settings_platform(&s_boot_settings), s_isrc.src);
 }
 
 static bool baro_start(void)
@@ -467,167 +404,6 @@ static bool lidar_start(void)
     printf("[tfluna] running at 0x%02x, firmware %u.%u.%u, %u Hz\n", cfg.addr, s_lidar.version[0],
            s_lidar.version[1], s_lidar.version[2], (unsigned)cfg.rate_hz);
     return true;
-}
-
-/* Position sigma floors for the fix type (app_config.h); RTK fixed gets 0,
- * leaving only INSLIB's own floor. */
-static void fix_sd_floor(uint32_t pos_type, float *hor_m, float *ver_m)
-{
-    switch (pos_type) {
-    case UM980_TYPE_L1_INT:
-    case UM980_TYPE_WIDE_INT:
-    case UM980_TYPE_NARROW_INT:
-        *hor_m = 0.0f;
-        *ver_m = 0.0f;
-        break;
-    case UM980_TYPE_L1_FLOAT:
-    case UM980_TYPE_IONOFREE_FLOAT:
-    case UM980_TYPE_NARROW_FLOAT:
-        *hor_m = APP_GNSS_FLOOR_FLOAT_HOR_M;
-        *ver_m = APP_GNSS_FLOOR_FLOAT_VER_M;
-        break;
-    case UM980_TYPE_PSRDIFF:
-    case UM980_TYPE_SBAS:
-        *hor_m = APP_GNSS_FLOOR_DGPS_HOR_M;
-        *ver_m = APP_GNSS_FLOOR_DGPS_VER_M;
-        break;
-    default:
-        *hor_m = APP_GNSS_FLOOR_SINGLE_HOR_M;
-        *ver_m = APP_GNSS_FLOOR_SINGLE_VER_M;
-        break;
-    }
-}
-
-static void forward_gnss(const um980_nav_t *n)
-{
-    nav_gnss_t g = { 0 };
-    double track = n->track_deg / DEG;
-
-    g.t_valid_us = n->t_valid_us;
-    g.pos_valid = n->pos_usable;
-    g.vel_valid = n->vel_usable;
-    g.lat_rad = n->lat_deg / DEG;
-    g.lon_rad = n->lon_deg / DEG;
-    g.h_ell_m = n->hgt_msl_m + (double)n->undulation_m; /* INSLIB wants ellipsoid height */
-    g.pos_sd_ned[0] = n->sd_lat_m;
-    g.pos_sd_ned[1] = n->sd_lon_m;
-    g.pos_sd_ned[2] = n->sd_hgt_m;
-    float floor_hor, floor_ver;
-    fix_sd_floor(n->pos_type, &floor_hor, &floor_ver);
-    for (int i = 0; i < 2; i++) {
-        if (g.pos_sd_ned[i] < floor_hor) {
-            g.pos_sd_ned[i] = floor_hor;
-        }
-    }
-    if (g.pos_sd_ned[2] < floor_ver) {
-        g.pos_sd_ned[2] = floor_ver;
-    }
-    g.vel_ned[0] = (float)(n->hor_speed_mps * cos(track));
-    g.vel_ned[1] = (float)(n->hor_speed_mps * sin(track));
-    g.vel_ned[2] = (float)-n->vert_speed_mps;
-    g.vel_sd_ned[0] = n->sd_hor_speed_mps;
-    g.vel_sd_ned[1] = n->sd_hor_speed_mps;
-    g.vel_sd_ned[2] = n->sd_vert_speed_mps;
-    g.week = n->week;
-    g.tow_ms = n->tow_ms;
-
-    if (g.pos_valid || g.vel_valid) {
-        nav_push_gnss(&g);
-    }
-    if (g.vel_valid && n->hor_speed_mps >= APP_CALIB_MAG_REF_MIN_SPEED_MPS) {
-        /* The course over ground for the gyro turn fit (imu_calib decides by
-         * the platform whether it is a heading). */
-        float csd = (float)(n->sd_hor_speed_mps / n->hor_speed_mps);
-        imu_calib_gnss_heading(n->t_valid_us, (float)remainder(track, 2.0 * M_PI), csd > 0.005f ? csd : 0.005f,
-                               true);
-    }
-    if (g.pos_valid) {
-        /* GPS week 0 began on 1980-01-06. */
-        float year = 1980.0f + (5.0f + (float)n->week * 7.0f + (float)n->tow_ms / 86400000.0f) / 365.25f;
-        imu_calib_set_position(g.lat_rad, g.lon_rad, (float)g.h_ell_m, year);
-    }
-}
-
-static float median(const float *v, unsigned n)
-{
-    float s[BASELINE_HIST];
-    for (unsigned i = 0; i < n; i++) {
-        s[i] = v[i];
-    }
-    for (unsigned i = 1; i < n; i++) { /* insertion sort, n <= 31 at 20 Hz */
-        float x = s[i];
-        unsigned j = i;
-        while (j > 0 && s[j - 1] > x) {
-            s[j] = s[j - 1];
-            j--;
-        }
-        s[j] = x;
-    }
-    return s[n / 2];
-}
-
-/* A fixed heading whose baseline length agrees with the running median goes
- * to core 1 as the body yaw. The first few fixed epochs only fill the
- * median. */
-static void forward_heading(const um980_heading_t *h)
-{
-    if (!h->fixed) {
-        return;
-    }
-    bool gate_ok = false;
-    if (s_base_n >= BASELINE_MIN_HIST) {
-        s_base_median_m = median(s_base_hist, s_base_n);
-        gate_ok = fabsf(h->length_m - s_base_median_m) <= s_settings.baseline_gate_m;
-    }
-    s_base_hist[s_base_pos] = h->length_m;
-    s_base_pos = (s_base_pos + 1u) % BASELINE_HIST;
-    if (s_base_n < BASELINE_HIST) {
-        s_base_n++;
-    }
-    if (!gate_ok) {
-        if (s_base_n > BASELINE_MIN_HIST) {
-            s_hdg_gated++;
-        }
-        return;
-    }
-
-    /* Heading is clockwise from true north, as NED yaw. */
-    double yaw = (double)(h->heading_deg - s_settings.baseline_yaw_deg) / DEG;
-    yaw = remainder(yaw, 2.0 * M_PI);
-    float sd = h->sd_heading_deg;
-    float floor_deg = APP_HEADING_SD_FLOOR_DEG_1M / h->length_m;
-    if (sd < floor_deg) {
-        sd = floor_deg;
-    }
-
-    nav_gnss_t g = { 0 };
-    g.t_valid_us = h->t_valid_us;
-    g.yaw_valid = true;
-    g.yaw_rad = (float)yaw;
-    g.yaw_sd_rad = (float)(sd / DEG);
-    g.week = h->week;
-    g.tow_ms = h->tow_ms;
-    if (nav_push_gnss(&g)) {
-        s_hdg_used++;
-    }
-    imu_calib_gnss_heading(h->t_valid_us, (float)yaw, (float)(sd / DEG), false);
-}
-
-static const char *fix_name(uint32_t pos_type)
-{
-    switch (pos_type) {
-    case UM980_TYPE_NONE:           return "none";
-    case UM980_TYPE_SINGLE:         return "single";
-    case UM980_TYPE_PSRDIFF:        return "dgps";
-    case UM980_TYPE_SBAS:           return "sbas";
-    case UM980_TYPE_L1_FLOAT:
-    case UM980_TYPE_IONOFREE_FLOAT:
-    case UM980_TYPE_NARROW_FLOAT:   return "rtk-float";
-    case UM980_TYPE_L1_INT:
-    case UM980_TYPE_WIDE_INT:
-    case UM980_TYPE_NARROW_INT:     return "rtk-fixed";
-    default:                        return pos_type >= UM980_TYPE_PPP_CONVERGING ? "ppp" : "other";
-    }
 }
 
 static const char *model_name(void)
@@ -781,153 +557,16 @@ static void print_calib(void)
     }
 }
 
-/* The position the outputs use (the status report and /status.json now;
- * SW Maps and $PAOGI once they exist): the filter's while it runs on a live
- * IMU, else the receiver's own fix. INSLIB has no GNSS-only mode: after an
- * IMU loss it stops (mode NONE) until the IMU is back. */
-#define POS_IMU_FRESH_MS   200   /* INSLIB's IMU-loss timeout */
-#define POS_OUT_FRESH_US   1000000u
-#define POS_GNSS_FRESH_US  2000000u
-typedef struct {
-    const char *source;    /* "ins", "gnss" or "none" */
-    const char *fix;       /* the receiver's fix type when source is gnss */
-    double      lat_deg, lon_deg, h_ell_m;
-    /* Tractor / pole with ant_height_m above 0: lat/lon/h above are the
-     * ground point below the antenna. The antenna itself is in ant_*
-     * whenever source is not none, with or without a ground point. */
-    bool        ground;
-    float       ant_height_m;
-    bool        cab;       /* the cab-roll ground point (ground_point_cab()) */
-    float       chassis_roll_deg, chassis_pitch_deg; /* the TM171's, when cab */
-    bool        tilted;    /* the ground point used the attitude (gate passed) */
-    float       tilt_deg;  /* body down axis from the vertical, if an attitude */
-    float       axis_sd_deg; /* its 1-sigma from the INS, -1 = no INS attitude */
-    double      ant_lat_deg, ant_lon_deg, ant_h_ell_m;
-    /* Rodless pole (settings_rodless()): ant_height_m is the lidar's range
-     * plus its offset, range_sd_m the range's 1-sigma. hold names why there
-     * is no position although the antenna has one ("no range", "no
-     * attitude"), else NULL. */
-    bool        rodless;
-    float       range_sd_m;
-    const char *hold;
-} best_pos_t;
-
 /* now - t, 0 if t is later: the caller's now may be from before the
  * output or the epoch was taken. */
 static uint64_t age_us(uint64_t now, uint64_t t) { return t > now ? 0 : now - t; }
 
+/* The position the outputs use (position.h). */
 static void best_position(const nav_output_t *o, uint64_t now, best_pos_t *b)
 {
-    memset(b, 0, sizeof *b);
-    b->source = "none";
-    bool imu_live = o->imu_age_ms >= 0 && o->imu_age_ms < POS_IMU_FRESH_MS;
-    if (o->t_us != 0 && age_us(now, o->t_us) < POS_OUT_FRESH_US && o->pos_valid && imu_live) {
-        b->source = "ins";
-        b->lat_deg = o->llh[0] * DEG;
-        b->lon_deg = o->llh[1] * DEG;
-        b->h_ell_m = o->llh[2];
-    } else if (s_last_nav.pos_usable && age_us(now, s_last_nav.t_valid_us) < POS_GNSS_FRESH_US) {
-        b->source = "gnss";
-        b->fix = fix_name(s_last_nav.pos_type);
-        b->lat_deg = s_last_nav.lat_deg;
-        b->lon_deg = s_last_nav.lon_deg;
-        b->h_ell_m = s_last_nav.hgt_msl_m + (double)s_last_nav.undulation_m;
-    }
-
-    /* Ground point: the antenna height below the antenna (the filter's
-     * IMU point is first moved to the antenna by the lever arm). Along the
-     * body axes while the INS attitude is good enough
-     * (APP_GROUND_TILT_MAX_SD_DEG), else straight down, as for a levelled
-     * pole: the AHRS / ARS attitudes have no uncertainty to check, and a
-     * wrong yaw would throw a leaning pole's tip the wrong way. */
-    const bool rodless = settings_rodless(&s_settings, settings_platform(&s_boot_settings));
-    float h_ant = settings_ant_height(&s_settings, settings_platform(&s_boot_settings));
-    if (b->source[0] == 'n') return;
-    bool ins = b->source[0] == 'i';
-    double rpy[3] = { o->rpy_rad[0], o->rpy_rad[1], o->rpy_rad[2] };
-    double in[3] = { b->lat_deg / DEG, b->lon_deg / DEG, b->h_ell_m };
-
-    /* The antenna ($PAOGI sends it when there is no ground point): the
-     * filter's IMU point moved by the lever arm, or the receiver's fix. The
-     * lever arm is turned with the filter's attitude whenever there is one;
-     * the tilt gate below is for the pole's tip, not for the lever arm,
-     * whose horizontal part would be lost straight down. */
-    if (ins) {
-        double ant[3];
-        ground_point(in, o->rpy_valid ? rpy : NULL, s_settings.leverarm_m, ant);
-        b->ant_lat_deg = ant[0] * DEG;
-        b->ant_lon_deg = ant[1] * DEG;
-        b->ant_h_ell_m = ant[2];
-    } else {
-        b->ant_lat_deg = b->lat_deg;
-        b->ant_lon_deg = b->lon_deg;
-        b->ant_h_ell_m = b->h_ell_m;
-    }
-    if (rodless) {
-        /* The pole length from the lidar. Without a good range there is no
-         * position at all: never the antenna, never the rod's length. */
-        b->rodless = true;
-        lidar_range_out_t lr;
-        if (!s_lidar_ok || !lidar_range_get(&s_lidar_rng, now, &lr)) {
-            b->hold = "no range";
-            b->source = "none";
-            return;
-        }
-        h_ant = lidar_rodless_height(lr.range_m, s_settings.lidar_offset_m);
-        b->range_sd_m = lr.sd_m;
-    }
-    if (!(h_ant > 0.0f)) return; /* no ground point: lat/lon/h stay the output */
-    /* The pole axis in the body frame (pole_mount.h): the body down axis
-     * unless a learned one is in use. */
-    float u[3];
-    pole_mount_axis(u);
-    const double *att = NULL;
-    b->axis_sd_deg = -1.0f;
-    if (o->rpy_valid) {
-        /* The pole's tilt: the axis turned to NED, against the vertical. */
-        double cr = cos(rpy[0]), sr = sin(rpy[0]), cp = cos(rpy[1]), sp = sin(rpy[1]);
-        double cz = -sp * u[0] + sr * cp * u[1] + cr * cp * u[2];
-        b->tilt_deg = (float)(acos(cz > 1.0 ? 1.0 : (cz < -1.0 ? -1.0 : cz)) * DEG);
-        if (o->rpy_sd_valid) {
-            b->axis_sd_deg = (float)(ground_axis_sd(rpy, o->rpy_sd_rad) * DEG);
-            if (b->axis_sd_deg <= APP_GROUND_TILT_MAX_SD_DEG) att = rpy;
-        }
-    }
-    /* Rodless: a hand-held unit is not levelled, so straight down would put
-     * the point range * sin(tilt) off (26 cm at 1.5 m and 10 deg). No
-     * attitude passing the gate, no position. */
-    if (rodless && att == NULL) {
-        b->hold = "no attitude";
-        b->source = "none";
-        return;
-    }
-    /* From the antenna, along the axis with an attitude; straight down
-     * without one: a levelled pole's axis is the true vertical, not the
-     * IMU's. */
-    float off[3] = { 0.0f, 0.0f, h_ant };
-    if (att) {
-        for (int i = 0; i < 3; i++) off[i] = h_ant * u[i];
-    }
-    double ant[3] = { b->ant_lat_deg / DEG, b->ant_lon_deg / DEG, b->ant_h_ell_m }, gp[3];
-    /* Tractor with a front unit and a roll centre set: the part below the
-     * cab's roll centre follows the chassis (the TM171), not the cab. */
-    const float h_rc = s_settings.cab_roll_centre_m;
-    float ch_roll, ch_pitch;
-    if (att != NULL && settings_platform(&s_boot_settings) == APP_PLATFORM_TRACTOR && h_rc > 0.0f && h_rc < h_ant &&
-        front_imu_tilt(&s_fimu, now, 500000u, &ch_roll, &ch_pitch)) {
-        ground_point_cab(ant, att, ch_roll, ch_pitch, h_ant, h_rc, gp);
-        b->cab = true;
-        b->chassis_roll_deg = (float)(ch_roll * DEG);
-        b->chassis_pitch_deg = (float)(ch_pitch * DEG);
-    } else {
-        ground_point(ant, att, off, gp);
-    }
-    b->ground = true;
-    b->ant_height_m = h_ant;
-    b->tilted = att != NULL;
-    b->lat_deg = gp[0] * DEG;
-    b->lon_deg = gp[1] * DEG;
-    b->h_ell_m = gp[2];
+    const position_in_t in = { &s_settings, (int)settings_platform(&s_boot_settings), &s_last_nav,
+                               &s_lidar_rng, s_lidar_ok, &s_fimu };
+    position_best(&in, o, now, b);
 }
 
 /* $PAOGI at 10 Hz (paogi.h, plans/ethernet-w5500-agopenweb.md for the
@@ -1451,10 +1090,10 @@ static void print_status(uint64_t now, uint32_t baro_hz)
         const front_imu_stats_t *fs = &s_fimu.st;
         float r, p;
         const uint64_t tnow = time_us_64();
-        if (fs->batches || s_imu_src != IMU_SRC_ROOF) {
+        if (fs->batches || s_isrc.src != IMU_SRC_ROOF) {
             printf("      source %s (switches %lu)  front TM171: %lu batches, %lu samples, lost %lu, unit gaps %lu,"
                    " synced %lu, %s",
-                   s_imu_src == IMU_SRC_FRONT ? "FRONT TM171" : "roof TM210", (unsigned long)s_imu_switches,
+                   s_isrc.src == IMU_SRC_FRONT ? "FRONT TM171" : "roof TM210", (unsigned long)s_isrc.switches,
                    (unsigned long)fs->batches, (unsigned long)fs->samples, (unsigned long)fs->lost,
                    (unsigned long)fs->unit_gaps, (unsigned long)fs->synced,
                    front_imu_fresh(&s_fimu, tnow, APP_FRONT_IMU_FRESH_MS * 1000u) ? "live" : "not live");
@@ -1483,15 +1122,17 @@ static void print_status(uint64_t now, uint32_t baro_hz)
         printf("      warning: dual antenna is set, but a %s is fitted: running single\n", model_name());
     }
     if (gnss_rx_dual() && s_have_hdg) {
+        glue_heading_stats_t hs;
+        glue_heading_stats(&hs);
         printf("      heading %.2f deg  sd %.2f  pitch %.2f  %s  baseline %.3f m (median %.3f)"
                "  used %lu  gated %lu\n",
                (double)s_last_hdg.heading_deg, (double)s_last_hdg.sd_heading_deg,
-               (double)s_last_hdg.pitch_deg, fix_name(s_last_hdg.pos_type),
-               (double)s_last_hdg.length_m, (double)s_base_median_m, (unsigned long)s_hdg_used,
-               (unsigned long)s_hdg_gated);
+               (double)s_last_hdg.pitch_deg, glue_fix_name(s_last_hdg.pos_type),
+               (double)s_last_hdg.length_m, (double)hs.median_m, (unsigned long)hs.used,
+               (unsigned long)hs.gated);
     }
     if (s_have_nav) {
-        printf("      %s  sv %u/%u  hdop %.1f  age %.1f s  time %s\n", fix_name(s_last_nav.pos_type),
+        printf("      %s  sv %u/%u  hdop %.1f  age %.1f s  time %s\n", glue_fix_name(s_last_nav.pos_type),
                s_last_nav.n_used, s_last_nav.n_tracked, gs->dop_valid ? (double)gs->hdop : 0.0,
                (double)s_last_nav.diff_age_s, s_last_nav.t_from_pps ? "pps" : "arrival");
         if (s_last_nav.pos_usable) {
@@ -1541,6 +1182,14 @@ static void print_status(uint64_t now, uint32_t baro_hz)
                (unsigned long)c->idle_per_s, (unsigned long)c->work_per_s);
     }
     printf("      die %.1f C (on-chip sensor, uncalibrated)\n", (double)s_die_c);
+    {
+        mem_stats_t m;
+        mem_stats_get(&m);
+        printf("MEM   heap %lu B used now, peak %lu of %lu (%lu never taken)  core 0 stack %lu B (reserved %lu, room %lu)\n",
+               (unsigned long)m.heap_used, (unsigned long)m.heap_peak, (unsigned long)m.heap_size,
+               (unsigned long)m.heap_free, (unsigned long)m.stack0_used,
+               (unsigned long)m.stack0_reserved, (unsigned long)m.stack0_size);
+    }
 
     if (o.t_us == 0) {
         printf("NAV   starting\n");
@@ -1935,8 +1584,8 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         jw_null(&w, "temp_c");
         jw_null(&w, "qos");
     }
-    jw_str(&w, "source", s_imu_src == IMU_SRC_FRONT ? "front" : "roof");
-    jw_int(&w, "source_switches", s_imu_switches);
+    jw_str(&w, "source", s_isrc.src == IMU_SRC_FRONT ? "front" : "roof");
+    jw_int(&w, "source_switches", s_isrc.switches);
     {
         const front_imu_stats_t *fs = &s_fimu.st;
         float r, p;
@@ -1987,7 +1636,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     }
     jw_bool(&w, "dual_refused", gnss_rx_dual_refused());
     if (s_have_nav) {
-        jw_str(&w, "fix", fix_name(s_last_nav.pos_type));
+        jw_str(&w, "fix", glue_fix_name(s_last_nav.pos_type));
         jw_int(&w, "sv_used", s_last_nav.n_used);
         jw_int(&w, "sv_tracked", s_last_nav.n_tracked);
         if (gs->dop_valid) {
@@ -2012,15 +1661,17 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_end(&w, '}');
 
     if (gnss_rx_dual() && s_have_hdg) {
+        glue_heading_stats_t hs;
+        glue_heading_stats(&hs);
         jw_obj(&w, "heading");
         jw_num(&w, "heading_deg", (double)s_last_hdg.heading_deg, 2);
         jw_num(&w, "sd_deg", (double)s_last_hdg.sd_heading_deg, 2);
         jw_num(&w, "pitch_deg", (double)s_last_hdg.pitch_deg, 2);
-        jw_str(&w, "fix", fix_name(s_last_hdg.pos_type));
+        jw_str(&w, "fix", glue_fix_name(s_last_hdg.pos_type));
         jw_num(&w, "baseline_m", (double)s_last_hdg.length_m, 3);
-        jw_num(&w, "median_m", (double)s_base_median_m, 3);
-        jw_int(&w, "used", s_hdg_used);
-        jw_int(&w, "gated", s_hdg_gated);
+        jw_num(&w, "median_m", (double)hs.median_m, 3);
+        jw_int(&w, "used", hs.used);
+        jw_int(&w, "gated", hs.gated);
         jw_end(&w, '}');
     }
 
@@ -2078,6 +1729,20 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_load(&w, "core1", &o.load);
     jw_num(&w, "die_temp_c", (double)s_die_c, 1);
     jw_end(&w, '}');
+
+    {
+        mem_stats_t m;
+        mem_stats_get(&m);
+        jw_obj(&w, "mem");
+        jw_int(&w, "heap_size_b", m.heap_size);
+        jw_int(&w, "heap_peak_b", m.heap_peak);
+        jw_int(&w, "heap_used_b", m.heap_used);
+        jw_int(&w, "heap_free_b", m.heap_free);
+        jw_int(&w, "stack0_size_b", m.stack0_size);
+        jw_int(&w, "stack0_reserved_b", m.stack0_reserved);
+        jw_int(&w, "stack0_used_b", m.stack0_used);
+        jw_end(&w, '}');
+    }
 
     jw_obj(&w, "nav");
     if (o.t_us == 0) {
@@ -2500,7 +2165,7 @@ static void front_batch(const uint8_t *payload, size_t len, uint64_t t_arrival_u
     }
     front_imu_sample_t smp[FLOW_IMU_BATCH_MAX];
     const unsigned k = front_imu_batch(&s_fimu, &b, t_arrival_us, smp);
-    if (s_imu_src != IMU_SRC_FRONT) return;
+    if (s_isrc.src != IMU_SRC_FRONT) return;
     for (unsigned i = 0; i < k; i++) {
         nav_imu_t n;
         memset(&n, 0, sizeof n);
@@ -2525,26 +2190,8 @@ static void imu_source_poll(uint64_t now)
     const bool roof_live = tm210_state(&s_imu) == TM210_ST_RUN && s_last_imu.t_us != 0 &&
                            (now < s_last_imu.t_us || now - s_last_imu.t_us < fresh);
     const bool front_live = front_imu_fresh(&s_fimu, now, fresh);
-    if (roof_live) {
-        if (s_roof_live_since == 0) s_roof_live_since = now;
-        s_roof_lost_since = 0;
-    } else {
-        if (s_roof_lost_since == 0) s_roof_lost_since = now;
-        s_roof_live_since = 0;
-    }
-    imu_src_t want = s_imu_src;
-    if (s_imu_src == IMU_SRC_ROOF) {
-        if (!roof_live && front_live && s_settings.front_imu_backup && now > FRONT_IMU_BOOT_WAIT_US &&
-            now - s_roof_lost_since >= APP_FRONT_IMU_BACKUP_AFTER_MS * 1000u) {
-            want = IMU_SRC_FRONT;
-        }
-    } else if (roof_live && (!front_live || !s_settings.front_imu_backup ||
-                             now - s_roof_live_since >= APP_FRONT_IMU_BACKUP_BACK_MS * 1000u)) {
-        want = IMU_SRC_ROOF;
-    }
-    if (want == s_imu_src) return;
-    s_imu_src = want;
-    s_imu_switches++;
+    if (!imu_source_step(&s_isrc, now, roof_live, front_live, s_settings.front_imu_backup)) return;
+    const imu_src_t want = s_isrc.src;
     nav_params_t p;
     nav_params_from_settings(&p, &s_settings);
     nav_set_params(&p);
@@ -2668,6 +2315,7 @@ static void handle_config_cmd(uint64_t now)
 
 int main(void)
 {
+    mem_stats_init(); /* paint core 0's stack first, while it is shallow */
     reset_reason_init();
     stdio_init_all();
 
@@ -2908,17 +2556,9 @@ int main(void)
         tm210_sample_t is;
         while (tm210_poll(&s_imu, &is)) {
             nav_imu_t n;
-            n.t_us = is.t_us;
-            n.dt_s = is.dt_s;
-            for (int i = 0; i < 3; i++) {
-                n.acc[i] = is.acc[i];
-                n.gyr[i] = is.gyr[i];
-                n.mag[i] = is.mag[i];
-            }
-            n.mag_new = is.mag_new;
             imu_calib_push(&is, tm210_stats(&s_imu)); /* raw, before the correction */
-            imu_calib_correct(n.gyr, tm210_stats(&s_imu));
-            if (s_imu_src == IMU_SRC_ROOF) {
+            glue_imu_to_nav(&is, tm210_stats(&s_imu), &n);
+            if (s_isrc.src == IMU_SRC_ROOF) {
                 nav_push_imu(&n);
                 field_io_imu(&n);
                 usb_log_imu(&n, is.gap);
@@ -2936,7 +2576,7 @@ int main(void)
         for (;;) {
             bool have_nav = gnss_rx_poll(&gn);
             if (gnss_rx_take_heading(&gh)) {
-                forward_heading(&gh);
+                glue_heading(&gh, &s_settings);
                 usb_log_heading(&gh);
                 s_last_hdg = gh;
                 s_have_hdg = true;
@@ -2945,7 +2585,7 @@ int main(void)
             if (!have_nav) {
                 break;
             }
-            forward_gnss(&gn);
+            glue_gnss(&gn);
             usb_log_gnss(&gn);
             field_io_gnss(&gn);
             s_last_nav = gn;

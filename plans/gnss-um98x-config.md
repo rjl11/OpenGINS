@@ -45,7 +45,7 @@ Related: [rp2350-feasibility.md](rp2350-feasibility.md) (port layout), [rtcm-ove
 This project uses 20 Hz on both, so the lower maximum rate of the UM982 costs nothing here.
 
 ## Antenna mode
-- **Default:** `APP_GNSS_ANTENNA_MODE` in `firmware/app/app_config.h`, `single` unless the build says otherwise.
+- **Default:** `APP_GNSS_ANTENNA_MODE` in `firmware/core/app_config.h`, `single` unless the build says otherwise.
 - **Override:** the web config page stores the mode in the flash config struct ([web-config-server.md](web-config-server.md)). "Revert to defaults" returns to the compile-time value.
 - **When it applies:** it is read once at boot. A change needs a reboot, like the Wi-Fi settings. This keeps the target table and the filter's `automotive_mode` fixed while running.
 - **Effective mode** from the setting and the receiver found at Identify:
@@ -179,7 +179,7 @@ Logs:
 - **Bandwidth:** BESTNAVB is about 24 + 128 + 4 B, so at 20 Hz about 3.1 kB/s, under 7 % of 460800. HWSTATUSB adds about 24 + 44 + 4 B per second. In dual mode UNIHEADINGB adds about 24 + 44 + 4 B at 20 Hz, about 1.4 kB/s, so COM1 TX carries about 4.5 kB/s in total, about 10 % of 460800.
 - **Height:** BESTNAV reports height above MSL plus the undulation. INSLIB wants ellipsoidal height = hgt + undulation; convert in the parser.
 
-## Boot state machine (core 0, `firmware/drivers/um980/um980_cfg.c`)
+## Boot state machine (core 0, `firmware/core/drivers/um980/um980_cfg.c`)
 1. **Detect:**
    - Set UART1 to 460800, send `VERSIONB`, and wait up to 500 ms for a VERSION frame (sync `AA 44 B5`, msg ID 37).
    - If there is no reply, scan 115200, 921600, 230400, 57600, 38400, 19200 and 9600.
@@ -274,9 +274,9 @@ Everything here runs on core 0 ([rtos-decision.md](rtos-decision.md)): detection
 
 ## Firmware status
 Done in the first demo (`firmware/`, built and run on a UM980 on the bench, see the bench results below; not yet on a UM982):
-- `APP_GNSS_ANTENNA_MODE` in `firmware/app/app_config.h`, set from CMake with `-DGNSS_ANTENNA_MODE=single|dual` (default single).
-- `firmware/drivers/um980/um980_cfg.c`: Identify accepts both receivers and picks the effective mode, the signal-group command and the target items; provisioning and the fast-path check follow the mode (`HEADING VARIABLELENGTH` and UNIHEADINGB only in dual). UM982 single uses the dual group (`3 6`, or `4 5` below build 10979), as in the target table. `CONFIG PVTALG MULTI` is sent on both receivers and is required in the fast-path check.
-- `firmware/drivers/um980/um980.c` decodes UNIHEADINGB; `firmware/app/main.c` applies the fixed-type check, the baseline-length median gate, `baseline_yaw_b` (`APP_BASELINE_YAW_DEG`) and the σ floor, and sends the heading to core 1 as its own queue item with its own time of validity and delay. Core 1 fills `m.yaw` from it.
+- `APP_GNSS_ANTENNA_MODE` in `firmware/core/app_config.h`, set from CMake with `-DGNSS_ANTENNA_MODE=single|dual` (default single).
+- `firmware/core/drivers/um980/um980_cfg.c`: Identify accepts both receivers and picks the effective mode, the signal-group command and the target items; provisioning and the fast-path check follow the mode (`HEADING VARIABLELENGTH` and UNIHEADINGB only in dual). UM982 single uses the dual group (`3 6`, or `4 5` below build 10979), as in the target table. `CONFIG PVTALG MULTI` is sent on both receivers and is required in the fast-path check.
+- `firmware/core/drivers/um980/um980.c` decodes UNIHEADINGB; `firmware/app/main.c` applies the fixed-type check, the baseline-length median gate, `baseline_yaw_b` (`APP_BASELINE_YAW_DEG`) and the σ floor, and sends the heading to core 1 as its own queue item with its own time of validity and delay. Core 1 fills `m.yaw` from it.
 - `firmware/app/nav_core1.c` starts the filter at once from the setting and re-initialises only in the mismatch case. `APP_MODEL_WAIT_MS` is gone.
 
 - The antenna-mode override from the web page, in flash, applied after a reboot ([web-config-server.md](web-config-server.md)).
@@ -574,7 +574,7 @@ Same UM980 (R4.10Build25621, SG 2) on miniPi over COM3 at 115200. Each command b
 
 - **`CONFIG` lists an item once it has been set, with any value, including the default.** An item never set since the last load doesn't appear. So "not listed" means "not set", not "set to the default".
 - **The new lines come in the middle of the reply**, after `DGPS` and before `RTCMB1CB2A`. `COM1`, `COM2` and `COM3` stay at the end, so `$CONFIG,COM3` is still the last line. The firmware ends the reply after 300 ms of silence, so it doesn't depend on this order.
-- **For the firmware:** on a UM980 that has been provisioned, `PSRVELDRPOS DISABLE` would be listed, so it could become a required fast-path item like PVTALG. The line survives `SAVECONFIG` and a power cycle (next section). It stays optional for now, as in `firmware/drivers/um980/um980_cfg.c`, until the UM982 has been checked.
+- **For the firmware:** on a UM980 that has been provisioned, `PSRVELDRPOS DISABLE` would be listed, so it could become a required fast-path item like PVTALG. The line survives `SAVECONFIG` and a power cycle (next section). It stays optional for now, as in `firmware/core/drivers/um980/um980_cfg.c`, until the UM982 has been checked.
 
 ## Bench results (2026-11-12, UM980 SAVECONFIG persistence)
 Same UM980 on miniPi over COM3 at 115200. Starting from the saved as-received state (19 `$CONFIG` lines, neither item listed), the script sent `CONFIG PSRVELDRPOS DISABLE`, `CONFIG PVTALG MULTI` and `SAVECONFIG`, then `RESET`. After that, the module's USB-C cable was unplugged for about 5 s and plugged back in (a real power cycle: the module has no other supply).

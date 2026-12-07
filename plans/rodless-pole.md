@@ -2,7 +2,7 @@
 
 ## Context
 
-On the survey pole platform the output point (GGA / RMC / GST to SW Maps, `$PAOGI`) is the ground point a fixed `ant_height_m` below the antenna, along the tilted pole axis (`best_position()` in `firmware/app/main.c`, `firmware/app/ground_point.c`, [pole-tilt-aiding.md](pole-tilt-aiding.md)). Rodless mode takes the rod away. A TF-Luna mounted under the antenna looks down the pole axis and measures the distance to the ground, and that range becomes the pole length, live. The user walks with the unit in the hand at any height, points it at the ground, and SW Maps logs the spot under the beam.
+On the survey pole platform the output point (GGA / RMC / GST to SW Maps, `$PAOGI`) is the ground point a fixed `ant_height_m` below the antenna, along the tilted pole axis (`best_position()` in `firmware/app/main.c`, `firmware/core/ground_point.c`, [pole-tilt-aiding.md](pole-tilt-aiding.md)). Rodless mode takes the rod away. A TF-Luna mounted under the antenna looks down the pole axis and measures the distance to the ground, and that range becomes the pole length, live. The user walks with the unit in the hand at any height, points it at the ground, and SW Maps logs the spot under the beam.
 
 Decided with the user (2026-12-05):
 
@@ -24,13 +24,13 @@ The TF-Luna runs in its I2C mode (its pin 5 to GND before power-on, firmware 1.0
 ## Firmware
 
 - **Driver** `firmware/drivers/tfluna/` (core 0, after the BMP581's pattern). I2C with timeouts. Init checks the signature "LUNA" and the firmware, then sets continuous ranging at 100 Hz (not saved in the sensor). The manual's 100 ms wait before the settings are read back is done by the first poll 120 ms later, so core 0 never sleeps for it. `tfluna_poll()` reads the ten data registers once per frame and keeps a result only when the sensor's tick moved. Its timestamp is the read time minus half a frame. The validity rules are the front unit reader's: Amp below 100 weak, above 32768 overloaded, under 0.2 m or over 8 m out of range.
-- **Range** `firmware/app/lidar_range.c` (no SDK calls, host test `firmware/tools/test_lidar_range.c`). The median of the good readings of the last 100 ms (`APP_LIDAR_WINDOW_US`). It is valid only while the newest good reading is at most 200 ms old (`APP_LIDAR_MAX_AGE_US`) and at least half the window's readings were good. Its 1-sigma is the larger of the readings' scatter and the rated figure. The height is `lidar_offset_m` + range.
+- **Range** `firmware/core/lidar_range.c` (no SDK calls, host test `firmware/tools/test_lidar_range.c`). The median of the good readings of the last 100 ms (`APP_LIDAR_WINDOW_US`). It is valid only while the newest good reading is at most 200 ms old (`APP_LIDAR_MAX_AGE_US`) and at least half the window's readings were good. Its 1-sigma is the larger of the readings' scatter and the rated figure. The height is `lidar_offset_m` + range.
 - **Settings** (version 14): `pole_len_src` (fixed / lidar) and `lidar_offset_m`, both applied live. `settings_rodless()` is true for lidar on the survey pole platform in effect since boot; `ant_height_m` is then unused. On the config page both show only on the survey pole, and the antenna height is hidden while the pole runs rodless.
-- **Output** (`best_position()` in `main.c`), while rodless:
+- **Output** (`position_best()` in `core/position.c`), while rodless:
   - With no valid range, there is no position ("no range" in the `POS` line and as `position.hold` in `/status.json`). GGA then carries the time with quality 0 and empty fields, RMC status V, and GST no sigmas, so SW Maps can't log a point (host test `test_nmea_out.c`).
   - The "straight down without a good attitude" fallback is off: no attitude passing `APP_GROUND_TILT_MAX_SD_DEG`, no position ("no attitude"). A hand-held unit is rarely level, and straight down would be `range * sin(tilt)` off (26 cm at 1.5 m and 10°). The gate also covers the yaw (`ground_axis_sd()`), which comes from the INS alone here: the GNSS track while walking, or the magnetometer.
   - The GST tilt term scales with the measured height, and the range's sigma is added to the down sigma.
-- **Pole aiding off.** No planted tip, so `pole_aid` is off and the tip lever arm is the antenna's (`nav_params_from_settings()`). Switching modes re-initialises the filter. `pole_mount` stays active so its learned axis is still applied; it learns nothing new without planted episodes.
+- **Pole aiding off.** No planted tip, so `pole_aid` is off and the tip lever arm is the antenna's (`nav_params_build()`). Switching modes re-initialises the filter. `pole_mount` stays active so its learned axis is still applied; it learns nothing new without planted episodes.
 - **Status:** the `LIDAR` USB status line and `lidar` in `/status.json` (rate, range, sd, good / all readings in the window, the last reading's state and Amp, the weak / overload / out-of-range counts, I2C errors, re-inits). The USB log has a `LIDAR` record (log version 3), decoded by `firmware/tools/field_log.py` into `lidar.csv`.
 
 ## Limits to keep in mind

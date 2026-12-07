@@ -150,7 +150,7 @@ void Reader::handle(const Packet& pk)
         flow_imu_sample_t& s = batch_.s[batch_.n++];
         s.dt_us = static_cast<uint16_t>((t - batch_t0_ns_) / 1000);
         // Gravity output (like the TM210's): FLU gravity -> FRD specific
-        // force is (-x, y, z) times g (firmware/drivers/tm210, acc_is_gravity).
+        // force is (-x, y, z) times g (firmware/core/drivers/tm210, acc_is_gravity).
         constexpr float k_g = 9.80665f;
         s.acc[0] = -r.acc_flu_g[0] * k_g;
         s.acc[1] = r.acc_flu_g[1] * k_g;

@@ -1,6 +1,6 @@
 # Calibration
 
-What each calibration on the web page's **Calibration** tab (`/calib.html`) does, what it needs from you, and what the buttons do. The design and the maths are in [plans/imu-auto-calibration.md](../plans/imu-auto-calibration.md) (IMU) and [plans/pole-tilt-aiding.md](../plans/pole-tilt-aiding.md) (pole axis); the thresholds are the `APP_CALIB_*` and `APP_POLE_MOUNT_*` values in `firmware/app/app_config.h`. Most of those thresholds are start values, not yet tuned on measured data.
+What each calibration on the web page's **Calibration** tab (`/calib.html`) does, what it needs from you, and what the buttons do. The design and the maths are in [plans/imu-auto-calibration.md](../plans/imu-auto-calibration.md) (IMU) and [plans/pole-tilt-aiding.md](../plans/pole-tilt-aiding.md) (pole axis); the thresholds are the `APP_CALIB_*` and `APP_POLE_MOUNT_*` values in `firmware/core/app_config.h`. Most of those thresholds are start values, not yet tuned on measured data.
 
 ## How it works
 

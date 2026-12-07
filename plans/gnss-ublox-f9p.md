@@ -44,7 +44,7 @@ Effect on the system:
 - **Ground speed below 10 cm/s:** the release note says `NAV-PVT` heading of motion is not updated; use the velocity vector, as we already do for the UM980's course.
 
 ## Firmware impact
-A new driver `firmware/drivers/ublox_f9p/`, the same pattern as `firmware/drivers/um980/` (config struct for the UART, polled from core 0, one output struct per epoch). Core 1 and INSLIB see no change: the app fills the same filter inputs from either driver.
+A new driver `firmware/core/drivers/ublox_f9p/`, the same pattern as `firmware/core/drivers/um980/` (config struct for the UART, polled from core 0, one output struct per epoch). Core 1 and INSLIB see no change: the app fills the same filter inputs from either driver.
 
 - **Detection at boot:** today the `um980` driver searches the baud rate and identifies the model with `VERSIONA`. Add a UBX probe on the same UART1: `UBX-MON-VER` poll at 38400, 115200, 460800 and 921600. A reply with `MOD=ZED-F9P` selects the u-blox driver; `FWVER` and `PROTVER` go to the status page as the UM98x build does. Neither probe disturbs the other receiver: a UM98x ignores binary `B5 62` frames it can't parse, an F9P ignores an unknown NMEA-style command (to check on the bench).
 - **Configuration from the MCU** with `UBX-CFG-VALSET` (the release note says the legacy `CFG-*` messages must not be used), written to RAM and BBR and flash, then read back with `CFG-VALGET` and compared, as the UM98x boot check does with `CONFIG`. A first target set (keys from the HPG 1.51 interface description, to fill in when writing the driver):
@@ -152,12 +152,12 @@ The bench board on miniPi's USB, the same window antenna as "Bench results", RTC
 - Both receiver figures (`MON-SYS` CPU load, latency) are new on 1.50 / 1.51; `MON-SYS` came about once a second at 10 Hz.
 
 ## Driver status (2026-12-04)
-`firmware/drivers/ublox_f9p/` is written and built into the firmware through `firmware/app/gnss_rx.c` (below). It has run against a receiver only through a USB bridge to UART1 ("On the Pico" below), not yet with the board wired to UART1:
+`firmware/core/drivers/ublox_f9p/` is written and built into the firmware through `firmware/core/gnss_rx.c` (below). It has run against a receiver only through a USB bridge to UART1 ("On the Pico" below), not yet with the board wired to UART1:
 - `ubx.c`: framing, `NAV-PVT` + `NAV-HPPOSLLH` joined per epoch, the GPS week and leap seconds from the UTC date (`NAV-PVT` carries no week), `MON-VER`, `CFG-VALSET` / `CFG-VALGET`, the target list (equal to `ubx_cfg.py`'s). Host test `firmware/tools/test_ubx.c`; replaying run 3's raw log through it gives the same 6002 epochs, all fixed, week 2447, 18 leap seconds.
 - `rtcm_msm.c`: the NavIC MSM fix on whole frames. Host test `firmware/tools/test_rtcm_msm.c`; on 12 epochs captured from our base its output is byte for byte the same as `ubx_cfg.py --msm-fix`'s, which got the fix on the bench.
 - `ublox_f9p.c`: PPS time tags, the state machine (detect the baud with `MON-VER` at 460800, 38400, 115200, 230400, 921600, 9600; check the 68 keys in RAM; write them to RAM + BBR + flash, the baud rate last on its own, then check again; at most two writes, then it runs as it is with an error), RTCM through the MSM fix. Run through the USB bridge; not yet with the time pulse.
 
-`firmware/app/gnss_rx.c` owns both drivers. At boot the `um980` baud search and the F9P's `MON-VER` probe take turns until one answers (the `um980` first, so a Unicore unit boots as before), and that driver keeps UART1 until reboot. F9P epochs go to the existing paths as `um980_nav_t`:
+`firmware/core/gnss_rx.c` owns both drivers. At boot the `um980` baud search and the F9P's `MON-VER` probe take turns until one answers (the `um980` first, so a Unicore unit boots as before), and that driver keeps UART1 until reboot. F9P epochs go to the existing paths as `um980_nav_t`:
 - fix type: RTK fixed / float from carrSoln, DGNSS from diffSoln, else single, so the sigma floors (`APP_GNSS_FLOOR_*`) and the GGA quality work as for the UM98x;
 - sigmas: `hAcc` for north and east each (the horizontal figure on each axis, √2 above a per-axis split), `vAcc` up, `sAcc` for the speeds; RTK fixed still has no floor of its own beyond INSLIB's, which the indoor bench says is too optimistic for the F9P too (to be revisited outdoors);
 - course and speed from the NED velocity, the correction age from the last RTCM frame forwarded, PDOP in place of HDOP (HDOP ≤ PDOP);

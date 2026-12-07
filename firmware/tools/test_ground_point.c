@@ -1,7 +1,7 @@
-/* Host test for firmware/app/ground_point.c. Build and run from the repo root:
+/* Host test for firmware/core/ground_point.c. Build and run from the repo root:
  *
  *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_ground_point.c \
- *       firmware/app/ground_point.c -lm -o temp/test_ground_point
+ *       firmware/core/ground_point.c -lm -o temp/test_ground_point
  *   temp/test_ground_point
  */
 #include <math.h>

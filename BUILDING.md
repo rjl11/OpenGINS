@@ -19,6 +19,8 @@ sudo apt install cmake ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi bui
 
 On Windows, Raspberry Pi's Pico SDK installer or the VS Code Pico extension gives the toolchain, CMake, Ninja and picotool. If the build can't find them, open a new shell: an old one may still have the `Path` and `PICO_SDK_PATH` from before the install.
 
+WSL 2 on Windows works as a Linux host: install the packages above in its Ubuntu, clone the Pico SDK 2.3.1 (with its submodules) and picotool 2.3.1 inside WSL, build picotool there and set `PICO_SDK_PATH` and `picotool_DIR` in `~/.profile`. Without `libusb-1.0-0-dev` picotool builds without USB support, which the firmware build doesn't need. Build from the Windows checkout (`/mnt/c/...`) into a folder in the WSL file system (`cmake -S firmware -B ~/build/<name> -G Ninja`); WSL 2 reaches Windows files through a file share, so a build folder under `/mnt/c` is slower.
+
 ## Get the code
 
 ```bash
@@ -162,33 +164,16 @@ python3 firmware/tools/ble_bench.py --url http://<unit address> --secs 20
 
 ## Host tests
 
-The calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, AgOpenGPS PGN, clock sync, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code is plain C that also builds on a PC. Each test exits with 0 when all checks pass. From the repo root (`temp/` is git-ignored):
+Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, AgOpenGPS PGN, clock sync, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
 
 ```bash
-mkdir -p temp
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_fit.c firmware/app/imu_calib_fit.c -lm -o temp/test_imu_calib_fit && temp/test_imu_calib_fit
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_acc.c firmware/app/imu_calib_acc.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_acc && temp/test_imu_calib_acc
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_mag.c firmware/app/imu_calib_mag.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_mag && temp/test_imu_calib_mag
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_magchk.c firmware/app/imu_calib_magchk.c -lm -o temp/test_imu_calib_magchk && temp/test_imu_calib_magchk
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_rot.c firmware/app/imu_calib_rot.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_rot && temp/test_imu_calib_rot
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_pole_aid.c firmware/app/pole_aid.c -lm -o temp/test_pole_aid && temp/test_pole_aid
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_pole_mount.c firmware/app/pole_aid.c firmware/app/pole_mount_fit.c firmware/app/imu_calib_lsq.c -lm -o temp/test_pole_mount && temp/test_pole_mount
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_ground_point.c firmware/app/ground_point.c -lm -o temp/test_ground_point && temp/test_ground_point
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_lidar_range.c firmware/app/lidar_range.c -lm -o temp/test_lidar_range && temp/test_lidar_range
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_paogi.c firmware/app/paogi.c -lm -o temp/test_paogi && temp/test_paogi
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_nmea_out.c firmware/app/nmea_out.c firmware/app/paogi.c -lm -o temp/test_nmea_out && temp/test_nmea_out
-gcc -O2 -Wall -Wextra -I firmware/app/web firmware/tools/test_jsonw.c firmware/app/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_rtcm_frame.c firmware/app/rtcm_frame.c -o temp/test_rtcm_frame && temp/test_rtcm_frame
-gcc -O2 -Wall -Wextra -I firmware/drivers/ublox_f9p firmware/tools/test_ubx.c firmware/drivers/ublox_f9p/ubx.c -lm -o temp/test_ubx && temp/test_ubx
-gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/ublox_f9p firmware/tools/test_rtcm_msm.c firmware/drivers/ublox_f9p/rtcm_msm.c firmware/app/rtcm_frame.c -o temp/test_rtcm_msm && temp/test_rtcm_msm
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_aog_pgn.c firmware/app/aog_pgn.c firmware/app/rtcm_src.c -o temp/test_aog_pgn && temp/test_aog_pgn
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_clock_sync.c firmware/app/clock_sync.c -lm -o temp/test_clock_sync && temp/test_clock_sync
-gcc -O2 -Wall -Wextra -I firmware/app -I common firmware/tools/test_front_link.c firmware/app/front_link.c firmware/app/clock_sync.c -lm -o temp/test_front_link && temp/test_front_link
-gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/flow_io -I common firmware/app/flow_nav.c firmware/tools/test_flow_nav.c -lm -o temp/test_flow_nav && temp/test_flow_nav
-gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/flow_io -I common firmware/app/front_imu.c firmware/tools/test_front_imu.c -lm -o temp/test_front_imu && temp/test_front_imu
-gcc -O2 -Wall -Wextra -I common firmware/tools/test_flow_link.c -o temp/test_flow_link && temp/test_flow_link
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_speed_ppm.c firmware/app/speed_ppm.c -lm -o temp/test_speed_ppm && temp/test_speed_ppm
-gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_geoid.c firmware/app/geoid.c firmware/app/geoid_grid.c -lm -o temp/test_geoid && temp/test_geoid geoid/SWEN17_RH2000.txt
+sh firmware/tools/run_host_tests.sh
+```
+
+Without a host gcc (on Windows, say), run it on a Linux host or in WSL; `CC` picks another compiler. In WSL (Ubuntu, with the packages above) it runs on the Windows checkout as it is (WSL starts in the current folder), from PowerShell in the repo root:
+
+```powershell
+wsl -d Ubuntu -- sh firmware/tools/run_host_tests.sh
 ```
 
 The same frame is checked on the Pi side by `pi/flow/build/test_flow` and `python3 pi/flow/python/test_flow_link.py`. Change `common/flow_link.h` and both sides in one commit.
@@ -241,10 +226,10 @@ python3 f9p_rate_ana.py um982_20Hz.csv
 
 ## Geoid table for another area
 
-`firmware/app/geoid_grid.c` is generated: Lantmäteriet's SWEN17_RH2000 grid (in `geoid/`, CC0) cut to a radius around the RTK base, because the whole grid doesn't fit in flash. To make it for your own base:
+`firmware/core/geoid_grid.c` is generated: Lantmäteriet's SWEN17_RH2000 grid (in `geoid/`, CC0) cut to a radius around the RTK base, because the whole grid doesn't fit in flash. To make it for your own base:
 
 ```bash
-python firmware/tools/geoid_cut.py geoid/SWEN17_RH2000.txt --lat <base latitude> --lon <base longitude> --radius-km 100 -o firmware/app/geoid_grid.c
+python firmware/tools/geoid_cut.py geoid/SWEN17_RH2000.txt --lat <base latitude> --lon <base longitude> --radius-km 100 -o firmware/core/geoid_grid.c
 ```
 
 Then rebuild, and run `test_geoid` above to check the cut against the source grid. The model only covers Sweden; outside the cut the firmware uses the receiver's own geoid undulation. See [geoid/README.md](geoid/README.md).
@@ -256,5 +241,6 @@ Then rebuild, and run `test_geoid` above to check the cut against the source gri
 - **The filter's hot path and the timestamping ISRs live in SRAM** (`__not_in_flash_func` or the linker override); check with `check_ram_path.py` after each build.
 - **Every pin, bus instance and baud rate is in `firmware/app/board_pins.h`.** No other file names a GPIO number; drivers get their pins through their config structs.
 - **GP16–21 (SPI0) are the W5500 Ethernet option**, driven only while "Ethernet fitted" is on in the web config (always on a plain Pico 2, `PICO_BOARD=pico2`). **ADC input 3 / GP29 must never be read**: the CYW43439 shares it.
-- **Drivers** are Pico SDK static libraries in `firmware/drivers/<name>/`, each with its own `CMakeLists.txt`; `firmware/drivers/bmp581` is the pattern. Vendor code is a git submodule in `external/`.
+- **Shared code** goes in `firmware/core/` (no Pico SDK, lwIP, TinyUSB or CYW43 header; time, interrupts, PPS and flash through `firmware/core/port/`); Pico-only code in `firmware/app/`.
+- **Drivers** are Pico SDK static libraries in `firmware/drivers/<name>/`, each with its own `CMakeLists.txt`; `firmware/drivers/bmp581` is the pattern. The TM210, UM98x and ZED-F9P drivers are shared code in `firmware/core/drivers/`, compiled into the app directly. Vendor code is a git submodule in `external/`.
 - **The UM980 / UM982 is configured by the firmware at boot.** Never lock one of its ports (`CONFIG RXTYPE` can brick the receiver). Its own firmware is updated with Unicore's UPrecise over the module's USB-C, never from the Pico.

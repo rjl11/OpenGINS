@@ -56,7 +56,7 @@ The reasons for each are in [plans/gnss-um98x-config.md](../plans/gnss-um98x-con
 
 ### ZED-F9P target
 
-68 configuration keys, the same in the firmware (`firmware/drivers/ublox_f9p/ubx.c`) and the bench tool (`firmware/tools/ubx_cfg.py`):
+68 configuration keys, the same in the firmware (`firmware/core/drivers/ublox_f9p/ubx.c`) and the bench tool (`firmware/tools/ubx_cfg.py`):
 
 | Item | Value |
 |---|---|
@@ -84,7 +84,7 @@ All 68 keys exist in HPG 1.13, 1.50 and 1.51, so the same target works on each.
 
 RTCM 3 arrives from AgOpenWeb over Ethernet, from SW Maps over Bluetooth, or on USB. The Pico puts the bytes back into frames, checks each frame's CRC, keeps one source at a time (web setting **source**, [settings.md](settings.md#corrections-rtcm)), and sends whole frames to the receiver between its own commands.
 
-**The NavIC fix (ZED-F9P).** A base that sends MSM messages for every system often ends each epoch on the NavIC message (1137), the only one with the "more messages follow" bit clear. The F9P doesn't decode NavIC. On **HPG 1.13** it then never sees an epoch end and never uses the corrections: `RXM-RTCM` says every message was used, but the solution stays without corrections. The firmware therefore drops NavIC MSMs (1131–1137) on their way to an F9P and, when the dropped one ended the epoch, marks the last MSM kept as the end and recomputes its CRC (`firmware/drivers/ublox_f9p/rtcm_msm.c`; `ubx_cfg.py log --msm-fix` on the bench). **HPG 1.51 doesn't need it**: with the base's NavIC passed through unchanged it fixed as quickly as with the fix. The firmware applies the fix to every F9P anyway; on 1.51 it only removes messages the receiver wouldn't use. The UM98x decodes NavIC and gets the frames unchanged.
+**The NavIC fix (ZED-F9P).** A base that sends MSM messages for every system often ends each epoch on the NavIC message (1137), the only one with the "more messages follow" bit clear. The F9P doesn't decode NavIC. On **HPG 1.13** it then never sees an epoch end and never uses the corrections: `RXM-RTCM` says every message was used, but the solution stays without corrections. The firmware therefore drops NavIC MSMs (1131–1137) on their way to an F9P and, when the dropped one ended the epoch, marks the last MSM kept as the end and recomputes its CRC (`firmware/core/drivers/ublox_f9p/rtcm_msm.c`; `ubx_cfg.py log --msm-fix` on the bench). **HPG 1.51 doesn't need it**: with the base's NavIC passed through unchanged it fixed as quickly as with the fix. The firmware applies the fix to every F9P anyway; on 1.51 it only removes messages the receiver wouldn't use. The UM98x decodes NavIC and gets the frames unchanged.
 
 ## Related settings
 
@@ -99,7 +99,7 @@ On the web config page ([settings.md](settings.md)):
 | Corrections: source | Which RTCM source feeds the receiver. |
 | Reconfigure GNSS | UM98x: resets the receiver and sends the full configuration again. F9P: detection and check start over. |
 
-Build options ([BUILDING.md](../BUILDING.md#build-options)): `GNSS_ANTENNA_MODE` (single / dual default) and `PLATFORM`. In [`firmware/app/app_config.h`](../firmware/app/app_config.h), `APP_GNSS_FLOOR_*` set the smallest position and velocity sigma the filter gets per fix type (RTK fixed 2 cm horizontal / 3 cm vertical, float 25 / 40 cm, DGPS 50 cm / 1 m, single 1 / 1.5 m), because neither receiver's own sigmas cover its real error (below).
+Build options ([BUILDING.md](../BUILDING.md#build-options)): `GNSS_ANTENNA_MODE` (single / dual default) and `PLATFORM`. In [`firmware/core/app_config.h`](../firmware/core/app_config.h), `APP_GNSS_FLOOR_*` set the smallest position and velocity sigma the filter gets per fix type (RTK fixed 2 cm horizontal / 3 cm vertical, float 25 / 40 cm, DGPS 50 cm / 1 m, single 1 / 1.5 m), because neither receiver's own sigmas cover its real error (below).
 
 The receiver's state, fix, satellites, correction age and sigmas are on the Details page, GNSS card ([details.md](details.md#gnss)).
 

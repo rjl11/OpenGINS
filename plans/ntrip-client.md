@@ -90,7 +90,7 @@ Each phase is one commit. No code before it is asked for.
 1. **Protocol core and host test:** `ntrip_proto.c`, `firmware/tools/test_ntrip.c`, listed in `BUILDING.md`. Cases from AgOpenWeb's behaviour: the 2.0 request with and without a login and GGA; `ICY 200 OK` and one line break followed by `0xD3…`; an `ICY` line alone, then a pause; `SOURCETABLE 200 OK`; HTTP 200 with `Content-Type: gnss/sourcetable`; HTTP 200 with `<html`; 401, 404, 503, `ERROR - Bad Password`; 400 then the 1.0 retry; a chunked body split at every byte offset, and a "chunked" stream that is not; a header over 1 KB; the backoff steps and their reset; no corrections against stream lost; the GGA's checksum and hemispheres.
 2. **lwIP transport (Wi-Fi, and Ethernet on a plain Pico 2):** `ntrip_net_lwip.c`, `ntrip.c`, `gnss_rx_tx_free()`, the settings, the config page, the `rtcm_src` source, the status. Builds: `pico2_w`; `pico2_w` with `WEB_MODE=off` (NTRIP left out, no lwIP); `pico2`.
 3. **W5500 TCP on a Pico 2 W:** `w5500_tcp_*()` in `firmware/drivers/w5500` (register sequence after `external/ioLibrary_Driver/Ethernet/socket.c`, reference only), `firmware/app/dns_query.c` with a host-tested parser, the `eth_dns` setting, `ntrip_net_w5500.c`; the TCP socket gets 4 KB of the chip's 16 KB RX memory.
-4. **Docs:** `docs/settings.md`, the links bullet in `CLAUDE.md`, the module entries in `firmware/CLAUDE.md`.
+4. **Docs:** `docs/settings.md`, the links bullet in `CLAUDE.md`, the module entries in `firmware/MODULES.md`.
 
 ## Verification
 - Host: `test_ntrip`, and the existing `test_rtcm_frame` and `test_aog_pgn` (which covers `rtcm_src.c`).

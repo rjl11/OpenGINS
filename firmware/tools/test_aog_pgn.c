@@ -1,8 +1,8 @@
 /*
- * Host test for app/aog_pgn.c (AgOpenGPS scan / hello replies) and
- * app/rtcm_src.c (one RTCM correction source at a time).
+ * Host test for core/aog_pgn.c (AgOpenGPS scan / hello replies) and
+ * core/rtcm_src.c (one RTCM correction source at a time).
  *
- *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_aog_pgn.c firmware/app/aog_pgn.c firmware/app/rtcm_src.c -o temp/test_aog_pgn && temp/test_aog_pgn
+ *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_aog_pgn.c firmware/core/aog_pgn.c firmware/core/rtcm_src.c -o temp/test_aog_pgn && temp/test_aog_pgn
  */
 #include <stdio.h>
 #include <string.h>

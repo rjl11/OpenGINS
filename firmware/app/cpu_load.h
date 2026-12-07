@@ -34,8 +34,7 @@
  * cpu_load_init() and cpu_load_pass() must run on the core being measured.
  * The SysTick wraps every 2^24 cycles (63 ms at 266 MHz); a pass that
  * time_us_64() shows long goes to the histogram's top bin instead, so a wrap
- * can't fake a short one. If FreeRTOS later takes the SysTick, use its idle
- * hook instead.
+ * can't fake a short one.
  *
  * Header only, so the functions inline into nav_core1.c and stay in SRAM.
  */
@@ -47,6 +46,8 @@
 
 #include "hardware/structs/systick.h"
 #include "pico/time.h"
+
+#include "cpu_load_result.h"
 
 #define CPU_LOAD_BIN_SHIFT 4u   /* histogram bins of 16 cycles (60 ns at 266 MHz) */
 #define CPU_LOAD_BINS      512u /* up to 8192 cycles (30.8 us at 266 MHz); longer goes to the top bin */
@@ -63,15 +64,6 @@ typedef struct {
     uint32_t hist[CPU_LOAD_BINS]; /* idle pass durations                */
     uint32_t frac[CPU_LOAD_BINS]; /* sum of the cycles below each bin's start */
 } cpu_load_t;
-
-typedef struct {
-    uint16_t load_permille;  /* 0..1000                                  */
-    uint32_t max_pass_us;    /* longest loop pass in the window          */
-    uint32_t idle_pass_ns;   /* typical idle pass (the cost used)        */
-    uint32_t idle_min_ns;    /* shortest idle pass                       */
-    uint32_t idle_per_s;     /* idle passes per second                   */
-    uint32_t work_per_s;     /* work passes per second                   */
-} cpu_load_result_t;
 
 static inline void cpu_load_clear(cpu_load_t *c)
 {

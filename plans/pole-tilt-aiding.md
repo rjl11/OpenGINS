@@ -2,7 +2,7 @@
 
 ## Context
 
-On a survey pole the output is the pole tip, not the antenna: the ground point `ant_height_m` below the antenna along the body down axis (`firmware/app/ground_point.c`, [web-config-server.md](web-config-server.md), version 5 settings). It follows the tilt only while the INS attitude is good, a 2° gate on the down axis's 1-sigma ([inslib-nav-suite.md](inslib-nav-suite.md), output table). With one antenna the pole has no heading source of its own: the course over ground is not its heading, so INSLIB's `automotive_mode` is off on the pole platform ([gnss-um98x-config.md](gnss-um98x-config.md)). Without help the yaw converges only slowly while walking, and the ground point stays "straight down" until it does.
+On a survey pole the output is the pole tip, not the antenna: the ground point `ant_height_m` below the antenna along the body down axis (`firmware/core/ground_point.c`, [web-config-server.md](web-config-server.md), version 5 settings). It follows the tilt only while the INS attitude is good, a 2° gate on the down axis's 1-sigma ([inslib-nav-suite.md](inslib-nav-suite.md), output table). With one antenna the pole has no heading source of its own: the course over ground is not its heading, so INSLIB's `automotive_mode` is off on the pole platform ([gnss-um98x-config.md](gnss-um98x-config.md)). Without help the yaw converges only slowly while walking, and the ground point stays "straight down" until it does.
 
 Two papers in `docs/survey-pole/` show how commercial and research tilt-RTK poles solve this:
 
@@ -17,7 +17,7 @@ Status: built and host-tested 2026-11-16 (the learned pole axis, item 5, too), n
 
 ## Design
 
-All on core 1, in `firmware/app/pole_aid.c/.h` (plain C, in SRAM with the filter), called from `nav_core1.c` on every IMU sample. Active only on the pole platform (in effect since boot) with `ant_height_m > 0`. The tip lever arm is the GNSS lever arm plus `(0, 0, ant_height_m)`: the pole runs along the body down axis.
+All on core 1, in `firmware/core/pole_aid.c/.h` (plain C, in SRAM with the filter), called from `nav_core1.c` on every IMU sample. Active only on the pole platform (in effect since boot) with `ant_height_m > 0`. The tip lever arm is the GNSS lever arm plus `(0, 0, ant_height_m)`: the pole runs along the body down axis.
 
 ### 1. Planted-tip detector
 
@@ -57,7 +57,7 @@ Once trusted, each new block only has to pass the field and dip tests (and the r
 
 ### 5. Pole axis in the IMU frame (learned mounting)
 
-Items 1–3 assume the pole runs along the body down axis. If the TM210 sits tilted by α on the pole (the real axis is the line from the tip to the antenna), every tilted point is off by `L·sin α` sideways, in a direction that turns with the pole: 1° is 3.5 cm at 2 m. This is the error a two-face check shows (the same point with the pole turned 180°). It is learned in the background from the planted episodes, in `firmware/app/pole_mount_fit.c` (the fit, host test `firmware/tools/test_pole_mount.c`) and `firmware/app/pole_mount.c` (record, boot decision, web actions, core 0).
+Items 1–3 assume the pole runs along the body down axis. If the TM210 sits tilted by α on the pole (the real axis is the line from the tip to the antenna), every tilted point is off by `L·sin α` sideways, in a direction that turns with the pole: 1° is 3.5 cm at 2 m. This is the error a two-face check shows (the same point with the pole turned 180°). It is learned in the background from the planted episodes, in `firmware/core/pole_mount_fit.c` (the fit, host test `firmware/tools/test_pole_mount.c`) and `firmware/core/pole_mount.c` (record, boot decision, web actions, core 0).
 
 | Offset | Effect on the ground point | Seen from | Done |
 |---|---|---|---|
@@ -96,7 +96,7 @@ The INS yaw was off by −60° to +90°.
 
 ### Not done
 
-The gyro and accelerometer scale factors (the other states in the Wuhan EKF): INSLIB has no scale states. The background calibration (`firmware/app/imu_calib*.c`, [imu-auto-calibration.md](imu-auto-calibration.md)) already learns them on the pole from poses and rotations and applies them at boot, so nothing has to be redone at each start.
+The gyro and accelerometer scale factors (the other states in the Wuhan EKF): INSLIB has no scale states. The background calibration (`firmware/core/imu_calib*.c`, [imu-auto-calibration.md](imu-auto-calibration.md)) already learns them on the pole from poses and rotations and applies them at boot, so nothing has to be redone at each start.
 
 ## Status output
 

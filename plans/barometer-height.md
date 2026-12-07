@@ -52,7 +52,7 @@ A patched INSLIB that applies the whole drift once it exceeds the margin (a hard
 
 ## What changed (2026-11-18)
 
-- Web setting "offset barometer sigma" (`settings_t.offset_baro_sd_m`, settings version 9), default `APP_HEIGHT_OFFSET_BARO_SD_M` = 0.1 m, set as `local_gnss_cfg.local_stddev_m` in `filter_init()` (`nav_core1.c`), **only with the barometric INS height**. With the GNSS height the offset's σ reaches no output, and INSLIB's 2 m averages more pairs (2 cm against 4 cm rms handover error).
+- Web setting "offset barometer sigma" (`settings_t.offset_baro_sd_m`, settings version 9), default `APP_HEIGHT_OFFSET_BARO_SD_M` = 0.1 m, set as `local_gnss_cfg.local_stddev_m` in `filter_init()` (`nav_filter.c`), **only with the barometric INS height**. With the GNSS height the offset's σ reaches no output, and INSLIB's 2 m averages more pairs (2 cm against 4 cm rms handover error).
 - The other offset settings (1 s, 1.5×, INSLIB's 0.3 m/√s) now apply with either height source; before, the barometric height used INSLIB's 10 s, 3×.
 - 0.1 m rather than the slightly better 0.05 m because in motion the ISA model error grows with the height change, and a σ that is too small turns real pairs into outliers (chi² downweighting).
 

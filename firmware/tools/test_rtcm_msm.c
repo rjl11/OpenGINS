@@ -1,8 +1,8 @@
 /*
- * Host test for drivers/ublox_f9p/rtcm_msm.c (the NavIC MSM epoch fix). The
- * CRC is checked with app/rtcm_frame.c's own CRC-24Q.
+ * Host test for core/drivers/ublox_f9p/rtcm_msm.c (the NavIC MSM epoch fix). The
+ * CRC is checked with core/rtcm_frame.c's own CRC-24Q.
  *
- *   gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/ublox_f9p firmware/tools/test_rtcm_msm.c firmware/drivers/ublox_f9p/rtcm_msm.c firmware/app/rtcm_frame.c -o temp/test_rtcm_msm && temp/test_rtcm_msm
+ *   gcc -O2 -Wall -Wextra -I firmware/app -I firmware/core/drivers/ublox_f9p firmware/tools/test_rtcm_msm.c firmware/core/drivers/ublox_f9p/rtcm_msm.c firmware/core/rtcm_frame.c -o temp/test_rtcm_msm && temp/test_rtcm_msm
  */
 #include <stdio.h>
 #include <string.h>

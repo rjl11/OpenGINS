@@ -75,6 +75,13 @@ static inline int uart_dma_getc(uart_dma_t *u)
     return c;
 }
 
+/* Every platform's uart_dma.h has these two: the drivers read the port
+ * through them, never its fields. */
+/* True when every byte up to the last snapshot has been read. */
+static inline bool uart_dma_rx_empty(const uart_dma_t *u) { return u->rx_rd == u->rx_wr; }
+/* The time of the last snapshot (port_time_us()). */
+static inline uint64_t uart_dma_rx_time(const uart_dma_t *u) { return u->rx_snap_us; }
+
 /* Discards all received bytes. */
 void uart_dma_rx_flush(uart_dma_t *u);
 

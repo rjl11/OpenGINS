@@ -17,7 +17,7 @@
 
 #include "app_config.h"
 #include "flow_nav.h"
-#include "nav_core1.h"
+#include "nav_api.h"
 #include "settings.h"
 #include "um980.h"
 #if APP_WEB_BUILT

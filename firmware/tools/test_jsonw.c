@@ -1,8 +1,8 @@
-/* Host test for firmware/app/web/jsonw.c: the structure and escapes, and
+/* Host test for firmware/core/web/jsonw.c: the structure and escapes, and
  * jw_num against "%.*f" over many values. Build and run from the repo root:
  *
- *   gcc -O2 -Wall -Wextra -I firmware/app/web firmware/tools/test_jsonw.c \
- *       firmware/app/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw
+ *   gcc -O2 -Wall -Wextra -I firmware/core/web firmware/tools/test_jsonw.c \
+ *       firmware/core/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw
  */
 #include <math.h>
 #include <stdio.h>

@@ -36,10 +36,10 @@ the receiver alone is in WGS84 / ITRF and is a few decimetres off SWEREF 99.
 
 The whole grid is too big for the Pico's flash, so `firmware/tools/geoid_cut.py`
 cuts out the area around the RTK base and writes it as int16 millimetres to
-`firmware/app/geoid_grid.c`. The current cut is 100 km around the base at
+`firmware/core/geoid_grid.c`. The current cut is 100 km around the base at
 58N 12E, at full resolution: 182 × 172 points, 61 KB.
 
-The code in `firmware/app/geoid.c` interpolates bilinearly between the four
+The code in `firmware/core/geoid.c` interpolates bilinearly between the four
 nearest grid points. Lantmäteriet names bicubic splines as one suitable method.
 They also say bilinear interpolation on the four nearest nodes gives a slightly
 larger error, but one that is very small next to the model's uncertainty.
@@ -50,7 +50,7 @@ Outside the cut, the firmware falls back to the receiver's own geoid. The field
 To make the table again, for example for another base or radius, run this from the repo root:
 
 ```bash
-python firmware/tools/geoid_cut.py geoid/SWEN17_RH2000.txt --lat <base latitude> --lon <base longitude> --radius-km 100 -o firmware/app/geoid_grid.c
+python firmware/tools/geoid_cut.py geoid/SWEN17_RH2000.txt --lat <base latitude> --lon <base longitude> --radius-km 100 -o firmware/core/geoid_grid.c
 ```
 
 Then check the table against the source with `firmware/tools/test_geoid.c`. The

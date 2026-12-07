@@ -1,6 +1,6 @@
 # Teensy 4.1 port: the INS merged into the AiO autosteer firmware
 
-> **Status: planned 2026-12-06, no code yet.** Decisions taken with the user on 2026-12-06 are marked "(decided)"; the last four are in "Answers from the user" at the end. Everything else is a proposal for the builder to confirm or change. Figures marked "estimate" are not measured.
+> **Status: planned 2026-12-06; Phase 0 (the shared core, below) written 2026-12-06, host-tested and built for both Picos, bench check pending. No Teensy code yet.** Decisions taken with the user on 2026-12-06 are marked "(decided)"; the last four are in "Answers from the user" at the end. Everything else is a proposal for the builder to confirm or change. Figures marked "estimate" are not measured.
 
 ## Context
 The AgOpenGPS "All-in-One" (AiO) boards carry a Teensy 4.1 that runs the autosteer and talks to AgOpenGPS / AgOpenWeb over Ethernet. This plan ports our firmware (INSLIB `nav_suite`, the receiver drivers, the calibration, `$PAOGI`) from the Pico 2 W to that Teensy. The INS runs **inside the autosteer firmware** on the AiO v4.5 board, so one board gives AgOpenGPS an INS solution with no separate unit.
@@ -209,7 +209,7 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
 | `firmware/teensy/` | the Teensy application glue: `ins_aio.cpp` (start-up, the sensor tick, the filter interrupt, the scheduler tasks), `nav_isr.c` (`nav_core1.c`'s loop body as a function called from the filter interrupt), `board_teensy.h` (pins, ports, IRQ numbers, priorities; the Teensy's `board_pins.h`), `web_ins.cpp` (the Teensy back end of `web.h` on New Dawn's `SimpleWebManager`: `web_set_doc()`, `web_set_post_handler()`, `web_locked()`, `web_json_scratch()`; serves our pages), `library.json` | PlatformIO, as a library |
 | `firmware/teensy/bench/` | a PlatformIO project of its own: our INS alone on a bare Teensy 4.1 (TM171, a receiver, PPS, USB status text), for bring-up before the merge | PlatformIO |
 
-- **`nav_core1.c` split:** its loop body (pop, build the epoch, `nav_suite_update()`, publish) moves to `firmware/core/nav_filter.c` as `nav_filter_step()` and `nav_filter_idle_check()`. The Pico's core 1 loop then calls them, and the Teensy's filter interrupt calls them too. This is the change that most needs care in phase 0. The Pico's SRAM placement (`__not_in_flash_func`) comes from a `CORE_HOT` macro (the Pico's RAM attribute, empty on the Teensy).
+- **`nav_core1.c` split:** its loop body (pop, build the epoch, `nav_suite_update()`, publish) moves to `firmware/core/nav_filter.c`. As written in Phase 0: `nav_filter_start()`, `nav_filter_set()`, `nav_filter_imu()`, `nav_filter_idle()` and `nav_filter_output()`, with the queues passed in as `nav_filter_io_t`. The Pico's core 1 loop calls them, and the Teensy's filter interrupt will too. The Pico keeps it in SRAM through `firmware/link/default_text_excludes.incl` (no attribute in the source); code the Teensy may leave in flash carries `CORE_COLD` instead (empty on the Pico), since the Teensy runs from RAM by default.
 - **`main.c`:** stays Pico-only. The Teensy gets its own, much smaller, glue in `ins_aio.cpp`, which calls the same core modules. Logic that `main.c` holds today and both need (for example `best_position()`, `imu_source_poll()`, the 10 Hz `$PAOGI` fill) moves to `firmware/core/` first, as functions taking their inputs as arguments.
 - **Driver state machines:** `tm210.c`, `um980.c` / `um980_cfg.c`, `ublox_f9p.c` and `gnss_rx.c` use the time and the UART only through the port layer after phase 0, and move to `firmware/core/drivers/`. `pulse_in`, `flow_io`, `bmp581` (I2C), `tfluna`, `w5500` and `ap_servers` stay Pico-only for now.
 - **The EasyProfile driver:** `tm210` becomes `easyprofile` with a model profile (TM210, TM171): Setting layout guard, the raw packet, the RPY length (16 bytes on the TM171), the rates and bauds, and the noise figures. `pi/flow/src/tm171.cpp` (C++, host-tested on a real TM171) is the reference for the TM171's details; port the facts, keep the C driver. Plan: [imu-tm210-config.md](imu-tm210-config.md), which gets a "TM171 as the main IMU" section.
@@ -239,7 +239,7 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
 - **Network settings:** New Dawn owns the IP, subnet and its web server; our `eth_*` and Wi-Fi settings fields are ignored on the Teensy (kept in the struct for the shared format).
 - **Our pages:** `status.html`, `config.html` and `calib.html` from `firmware/app/web/www/` are served by New Dawn's `SimpleWebManager` under `/ins/` (`/ins/status.html` …), as `PROGMEM` strings generated at build time. A PlatformIO `extra_scripts` step turns `www/` into a header, like the Pico's build does.
   - Same JSON endpoints under `/ins/`: `status.json`, `config.json`, POST `config`, and the calibration commands.
-  - Written by `jsonw.c` and `config_web.c` unchanged: `config_web.c` already goes only through `web.h` (`firmware/app/web/config_web.c`), so the Teensy needs a back end of `web.h` (`web_ins.cpp`), not a change to `config_web.c`. The lwIP parts are all in `web.c`.
+  - Written by `jsonw.c` and `config_web.c` unchanged: `config_web.c` already goes only through `web.h` (`firmware/core/web/config_web.c`), so the Teensy needs a back end of `web.h` (`web_ins.cpp`), not a change to `config_web.c`. The lwIP parts are all in `web.c`.
   - New Dawn's home page gets a link to `/ins/status.html`.
 - **Page contents:** the Teensy hides the pole, rodless, Bluetooth, Wi-Fi, NMEA-on-USB, W5500 and "Ethernet fitted" settings. `config.html` already hides fields per platform; add a `board` field to `/config.json` so the page hides what the Teensy doesn't have.
 - **Blocking:** New Dawn's web server can block the loop (issue #46). Our handlers must not add to it: `/ins/status.json` is assembled in three passes as on the Pico (`main.c`, "three loop passes") or served from a buffer built at 1 Hz.
@@ -287,8 +287,59 @@ If step 2 fails or needs more than a board profile, stop and decide with the use
 4. Split `nav_core1.c` into `firmware/core/nav_filter.c` plus the Pico's core 1 loop.
 5. Move `best_position()`, `imu_source_poll()`, the `$PAOGI` tick logic and the parser-to-filter glue (`ins_glue.c`, above) out of `main.c` into core functions.
 6. Move `config_web.c` and `jsonw.c` to the core; `web.c` stays the Pico's `web.h` back end.
-7. Add `CORE_ROM` and `CORE_HOT`.
-8. Update `firmware/CLAUDE.md` (module list, the core / port / app split), the root `CLAUDE.md` ("Firmware layout and build"), `BUILDING.md` (test include paths), `firmware/CMakeLists.txt`.
+7. Add `CORE_ROM`, `CORE_COLD` and `CORE_NOINIT` (`port.h`; `CORE_COLD` replaced the planned `CORE_HOT`, see the `nav_core1.c` split above).
+8. Update `firmware/MODULES.md` (module list), `firmware/CLAUDE.md` (the core / port / app split), the root `CLAUDE.md` ("Firmware rules"), `BUILDING.md` (test include paths), `firmware/CMakeLists.txt`.
+
+**Written 2026-12-06** (plan `docs/superpowers/plans/2026-12-06-teensy-phase0-shared-core.md`): steps 1–8, except the `$PAOGI` tick logic in step 5, which stays in `main.c` for now (its rules are already in `paogi.c`). Host tests pass, both boards build, `check_ram_path.py` is clean.
+
+**Bench check 2026-12-06** (the Pico 2 W on flow with the TM210, the BMP581 and the UM982 single antenna, RTCM from the base over USB, SWD flashing without erasing the records; 10 min each, `/status.json` at 5, 7.5 and 10 min):
+
+| | baseline `c81128e` | Phase 0 `73099be` |
+|---|---|---|
+| Settings record / calibration record | seq 59 from flash / record 793–794 | seq 59 from flash / record 795–796 (read, then saved on as usual) |
+| INS | FULL, RTK fixed, 1 reinit | FULL, RTK fixed, 1 reinit |
+| `pps_edges` | 316 / 466 / 611 (1 Hz) | 316 / 466 / 611 (1 Hz) |
+| Core 1 load | 9.5–9.9 % | 9.7 % |
+| `update_us` mean / max | 114–118 / 544–560 | 115–117 / 543–553 |
+| Queue drops | none | none |
+| `/status.json` keys | | identical |
+| **Core 0 load** | **17.8–18.0 %** | **21.6–22.2 %** |
+| Core 0 idle pass, min / mean | 12.4 / 19.0 us | 18.6 / 24.5 us |
+
+Everything matches except core 0's load, about 4 points higher (the gate was ±1 %). The work passes are the same (930–937 a second); the empty pass of the main loop got slower. Short runs per commit (150 s): `c81128e` 17.9 %, `b47538d` (port layer) 20.2 %, `1a979f4` (framers, flash records) 21.0 %, Phase 0 22 %. Not the layout as such: 2 KB of padding in the baseline and 4 KB in Phase 0 moved neither. A PC-sampling profile over SWD (3000 samples each) shows no new hot spot: the extra time is spread over the polling calls and small getters core 0 runs from flash, so it looks like more XIP cache misses from the code spread over more files, not new work. Core 1, the filter, is unchanged.
+
+**XIP cache counters, 2026-12-07** (Pico 2 W on flow, same bench inputs, RTCM from the base; `XIP_CTRL` CTR_HIT / CTR_ACC at `0x400c800c` / `0x400c8010` cleared and read over SWD around a 60 s window, 3 windows per build; the counters count every flash fetch, core 0 and DMA alike, and are 32-bit so they ended near 4.2 G, short of saturating):
+
+| | baseline `c81128e` | Phase 0 `73099be` |
+|---|---|---|
+| Flash accesses per 60 s | 4.04–4.19 G | 3.20–3.25 G |
+| Hit rate | 98.0–98.2 % | 96.8 % |
+| Misses per 60 s | 77–80 M | 103–104 M |
+| Core 0 idle pass, min | 12.1–12.5 us | 18.4–19.4 us |
+
+Phase 0 fetches about 20 % fewer words from flash (more time spent per fetch, fewer idle passes: 40–48 k a second against 32–34 k) yet misses about 33 % more, +0.4 M a second. At a rough 30–40 cycles per refill (an estimate, not measured) that is 12–17 M of core 0's 266 M cycles a second, 4–6 points, which fits the 4 points. So the extra load is XIP cache misses. The `/status.json` load figure itself moves a lot between 5 s windows (9.6 to 22 % on the same build), so it was not used here. **SRAM test, 2026-12-07** (same bench; `default_text_excludes.incl` extended with core 0's polled files: `gnss_rx`, `imu_source`, `field_io`, `usb_log`, `eth`, `front_link`, `paogi`, `pole_mount`, `position`, `ins_glue`, `clock_sync`, `rtcm_frame`, `rtcm_src`, `flow_nav`, `front_imu`, `lidar_range`, `nmea_out`, the `tm210`, `um980` and `ublox_f9p` drivers, `uart_dma`, `bmp581`, `tfluna`, `pulse_in`, `flow_io`; about 45 KB; `main.c` and `imu_calib.c` left in flash):
+
+| | Phase 0 `73099be` | same, polled files in SRAM |
+|---|---|---|
+| Hit rate | 96.8 % | 98.3 % |
+| Misses per 60 s | 103–104 M | 67 M |
+| Core 0 load (status.json) | 22 % | 13.5–13.7 % |
+| Core 0 idle pass, min / mean | 18.4–19.4 / 24–25 us | 12.2–12.5 / 16.1–16.5 us |
+
+The misses fall below the baseline's (77–80 M) and the load below its 18 %, so the extra load was flash fetches. The cost is heap: a first try with `main.c` as well (about 91 KB moved) left 3.7 KB of heap and panicked in `check_alloc` at boot (the stock build has 94 KB of heap; this one about 32 KB). Not kept as a change. The heap peaks at 11.9 KB (the `mem` figures, `7386d04`), so this set would still fit with about 20 KB to spare, but the optimisation level below did better without it.
+
+**Optimisation level, 2026-12-07** (same bench, 2 min after each SWD flash, three 40 s windows of `/status.json` every 5 s and the XIP counters, scaled to 60 s; core 0's own sources only, through `APP_CORE0_OPT` in `firmware/CMakeLists.txt`; the core 1 path, the ISR drivers and the SDK stay `-O3`):
+
+| core 0 sources at | `-O3` (`7386d04`) | `-Os` (`58de4c7`) | `-O2` (`3b75b8b`) |
+|---|---|---|---|
+| Polled flash code | 172 KB | 123 KB | 141 KB |
+| Core 0 load | 19.7–21.3 % | 35.4–41.9 % | 15.3–16.1 % |
+| Hit rate / misses per 60 s | 98.0 % / 80 M | 96.9 % / 97 M | 97.6 % / 89 M |
+| Core 0 idle pass, min / mean | 12.9–14.1 / 18.3–19.2 us | 14.9–15.9 / 19.5–19.7 us | 15.9–16.9 / 21.1–22.9 us |
+| Core 0 longest pass | 2.4–2.9 ms | | 1.9 ms |
+| Core 1 load, `update_us` mean / max | 9.7 %, 116 / 546 | 9.9 %, 118 / 547 | 9.6 %, 113 / 552 |
+
+INS FULL, no queue drops or ring overflows in each. `-O2` is the default since `3b75b8b`, below the pre-Phase 0 baseline's 18 %. It misses the cache more than `-O3` and still loads core 0 less, so the misses are not the whole story: `-O3`'s larger, unrolled per-sample code costs more than the misses it saves, and `-Os`'s slower code far more. The `-O3` figure the same day (20 %, 98.0 % hits) is lower than 2026-12-06's 22 % (96.8 %) on `73099be`; not investigated.
 
 **Done when:** every host test passes; `pico2_w` and `pico2` both build; `check_ram_path.py` reports nothing; a Pico on the bench gives the same status figures as before the refactor (INSLIB FULL with the receiver, same CPU load ± 1 %, same `update_us`). One commit per step, so a regression is easy to bisect.
 

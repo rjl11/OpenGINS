@@ -1,7 +1,7 @@
 /*
  * The front camera unit over the Pico 2 W's Wi-Fi (station or AP): a UDP PCB
  * on APP_ETH_FRONT_PORT on the CYW43439's lwIP, the via FRONT_VIA_WIFI of
- * app/front_link.h. So the unit and the Pico find each other on any Wi-Fi
+ * core/front_link.h. So the unit and the Pico find each other on any Wi-Fi
  * network, DHCP included: the Pico's beacon goes to the subnet broadcast of
  * the station and the AP netif, and the unit's datagrams come back to the
  * address the beacon came from.

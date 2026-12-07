@@ -93,35 +93,11 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive  # INSLIB for test_nav_filter
 
       - name: Run host tests
-        run: |
-          set -e
-          mkdir -p temp
-          CC="gcc -O2 -Wall -Wextra"
-          $CC -I firmware/app firmware/tools/test_imu_calib_fit.c firmware/app/imu_calib_fit.c -lm -o temp/test_imu_calib_fit && temp/test_imu_calib_fit
-          $CC -I firmware/app firmware/tools/test_imu_calib_acc.c firmware/app/imu_calib_acc.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_acc && temp/test_imu_calib_acc
-          $CC -I firmware/app firmware/tools/test_imu_calib_mag.c firmware/app/imu_calib_mag.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_mag && temp/test_imu_calib_mag
-          $CC -I firmware/app firmware/tools/test_imu_calib_magchk.c firmware/app/imu_calib_magchk.c -lm -o temp/test_imu_calib_magchk && temp/test_imu_calib_magchk
-          $CC -I firmware/app firmware/tools/test_imu_calib_rot.c firmware/app/imu_calib_rot.c firmware/app/imu_calib_lsq.c -lm -o temp/test_imu_calib_rot && temp/test_imu_calib_rot
-          $CC -I firmware/app firmware/tools/test_pole_aid.c firmware/app/pole_aid.c -lm -o temp/test_pole_aid && temp/test_pole_aid
-          $CC -I firmware/app firmware/tools/test_pole_mount.c firmware/app/pole_aid.c firmware/app/pole_mount_fit.c firmware/app/imu_calib_lsq.c -lm -o temp/test_pole_mount && temp/test_pole_mount
-          $CC -I firmware/app firmware/tools/test_ground_point.c firmware/app/ground_point.c -lm -o temp/test_ground_point && temp/test_ground_point
-          $CC -I firmware/app firmware/tools/test_lidar_range.c firmware/app/lidar_range.c -lm -o temp/test_lidar_range && temp/test_lidar_range
-          $CC -I firmware/app firmware/tools/test_paogi.c firmware/app/paogi.c -lm -o temp/test_paogi && temp/test_paogi
-          $CC -I firmware/app firmware/tools/test_nmea_out.c firmware/app/nmea_out.c firmware/app/paogi.c -lm -o temp/test_nmea_out && temp/test_nmea_out
-          $CC -I firmware/app/web firmware/tools/test_jsonw.c firmware/app/web/jsonw.c -lm -o temp/test_jsonw && temp/test_jsonw
-          $CC -I firmware/app -I firmware/drivers/flow_io -I common firmware/app/flow_nav.c firmware/tools/test_flow_nav.c -lm -o temp/test_flow_nav && temp/test_flow_nav
-          $CC -I common firmware/tools/test_flow_link.c -o temp/test_flow_link && temp/test_flow_link
-          $CC -I firmware/app -I common firmware/tools/test_front_link.c firmware/app/front_link.c firmware/app/clock_sync.c -lm -o temp/test_front_link && temp/test_front_link
-          $CC -I firmware/app firmware/tools/test_rtcm_frame.c firmware/app/rtcm_frame.c -o temp/test_rtcm_frame && temp/test_rtcm_frame
-          $CC -I firmware/drivers/ublox_f9p firmware/tools/test_ubx.c firmware/drivers/ublox_f9p/ubx.c -lm -o temp/test_ubx && temp/test_ubx
-          $CC -I firmware/app -I firmware/drivers/ublox_f9p firmware/tools/test_rtcm_msm.c firmware/drivers/ublox_f9p/rtcm_msm.c firmware/app/rtcm_frame.c -o temp/test_rtcm_msm && temp/test_rtcm_msm
-          $CC -I firmware/app firmware/tools/test_aog_pgn.c firmware/app/aog_pgn.c firmware/app/rtcm_src.c -o temp/test_aog_pgn && temp/test_aog_pgn
-          $CC -I firmware/app firmware/tools/test_clock_sync.c firmware/app/clock_sync.c -lm -o temp/test_clock_sync && temp/test_clock_sync
-          $CC -I firmware/app -I firmware/drivers/flow_io -I common firmware/app/front_imu.c firmware/tools/test_front_imu.c -lm -o temp/test_front_imu && temp/test_front_imu
-          $CC -I firmware/app firmware/tools/test_speed_ppm.c firmware/app/speed_ppm.c -lm -o temp/test_speed_ppm && temp/test_speed_ppm
-          $CC -I firmware/app firmware/tools/test_geoid.c firmware/app/geoid.c firmware/app/geoid_grid.c -lm -o temp/test_geoid && temp/test_geoid geoid/SWEN17_RH2000.txt
+        run: sh firmware/tools/run_host_tests.sh
 
       - name: Flow link test (Python side)
         run: python3 pi/flow/python/test_flow_link.py

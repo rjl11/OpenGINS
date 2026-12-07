@@ -1,9 +1,9 @@
 /*
- * Host test of firmware/app/imu_calib_fit.c (plans/imu-auto-calibration.md,
+ * Host test of firmware/core/imu_calib_fit.c (plans/imu-auto-calibration.md,
  * Phase 1). Build and run on any host with a C compiler:
  *
  *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_imu_calib_fit.c \
- *       firmware/app/imu_calib_fit.c -lm -o test_imu_calib_fit && ./test_imu_calib_fit
+ *       firmware/core/imu_calib_fit.c -lm -o test_imu_calib_fit && ./test_imu_calib_fit
  *
  * Exit code 0 = all checks passed.
  */

@@ -57,7 +57,7 @@
 
 #include "eth.h" /* eth_rtcm_out_fn */
 #include "flow_io.h"
-#include "nav_core1.h"
+#include "nav_api.h"
 #include "pulse_in.h"
 #include "um980.h"
 

@@ -1,9 +1,9 @@
 /*
- * Host test for drivers/ublox_f9p/ubx.c (UBX framing, NAV-PVT /
+ * Host test for core/drivers/ublox_f9p/ubx.c (UBX framing, NAV-PVT /
  * NAV-HPPOSLLH decoding, CFG-VALSET / VALGET, the target configuration).
  * Positions are made up.
  *
- *   gcc -O2 -Wall -Wextra -I firmware/drivers/ublox_f9p firmware/tools/test_ubx.c firmware/drivers/ublox_f9p/ubx.c -lm -o temp/test_ubx && temp/test_ubx
+ *   gcc -O2 -Wall -Wextra -I firmware/core/drivers/ublox_f9p firmware/tools/test_ubx.c firmware/core/drivers/ublox_f9p/ubx.c -lm -o temp/test_ubx && temp/test_ubx
  */
 #include <math.h>
 #include <stdio.h>

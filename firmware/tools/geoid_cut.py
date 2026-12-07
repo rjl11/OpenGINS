@@ -6,11 +6,11 @@ SWEN17_RH2000.txt: a header "lat_south lat_north lon_west lon_east dlat dlon"
 (degrees), then the heights in metres, row by row from the north edge
 southwards, each row from west to east.
 
-The output (firmware/app/geoid_grid.c) holds the cut-out rows from south to
-north as int16 millimetres from an offset, read by firmware/app/geoid.c.
+The output (firmware/core/geoid_grid.c) holds the cut-out rows from south to
+north as int16 millimetres from an offset, read by firmware/core/geoid.c.
 
     python firmware/tools/geoid_cut.py geoid/SWEN17_RH2000.txt \\
-        --lat <base latitude> --lon <base longitude> --radius-km 100 -o firmware/app/geoid_grid.c
+        --lat <base latitude> --lon <base longitude> --radius-km 100 -o firmware/core/geoid_grid.c
 """
 import argparse
 import math
@@ -68,8 +68,9 @@ def main():
         # Whole degrees (truncated): the header is in the repo, so it should not give the exact centre.
         f.write(f" * Area: {a.radius_km:g} km around {math.floor(a.lat)}N {math.floor(a.lon)}E, "
                 f"{nr} x {nc} points, heights {lo:.3f}..{hi:.3f} m. */\n\n")
-        f.write('#include "geoid.h"\n\n')
-        f.write(f"static const int16_t s_mm[{nr} * {nc}] = {{\n")
+        f.write('#include "geoid.h"\n#include "port.h"\n\n')
+        # CORE_ROM: the Teensy keeps the table in flash instead of RAM1.
+        f.write(f"static const int16_t s_mm[{nr} * {nc}] CORE_ROM = {{\n")
         for row in mm:
             for i in range(0, nc, 12):
                 f.write("    " + ", ".join(str(v) for v in row[i:i + 12]) + ",\n")

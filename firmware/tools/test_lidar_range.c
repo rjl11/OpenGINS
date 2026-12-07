@@ -1,6 +1,6 @@
-/* Host test for firmware/app/lidar_range.c (the rodless pole's range).
+/* Host test for firmware/core/lidar_range.c (the rodless pole's range).
  * Build and run from the repo root:
- *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_lidar_range.c firmware/app/lidar_range.c -lm -o temp/test_lidar_range && temp/test_lidar_range
+ *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_lidar_range.c firmware/core/lidar_range.c -lm -o temp/test_lidar_range && temp/test_lidar_range
  */
 #include <math.h>
 #include <stdio.h>

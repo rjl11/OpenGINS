@@ -27,7 +27,7 @@ RAW_LEN = 40
 STATUS_LEN = 12
 SETTING_LEN = 20
 
-# Setting object, TM210 layout (firmware/drivers/tm210/tm210.c).
+# Setting object, TM210 layout (firmware/core/drivers/tm210/tm210.c).
 SW_STATUS_OUT = 1 << 5
 SW_RAW_OUT = 1 << 6
 SW_QUAT_OUT = 1 << 8

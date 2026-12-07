@@ -76,10 +76,10 @@ Evidence for the accelerometer sign, from another project: the AgOpenWeb-HAT IMU
 
 Do the sign/unit conversion in the parser so all later data is plain FRD SI. Put the **physical mounting** (TM210 not aligned with the vehicle) into config as `mount_rpy_deg` and compose it into `imu_acc_misalignment` / `imu_gyr_misalignment` with `imu_mount_compose()` from `external/INSLIB/tools/imu_mount.h`.
 
-Magnetometer: the TM210 samples it at 75 Hz but repeats it in every 800 Hz packet. Set `mag.is_valid` only when the value changes. It is fed to INSLIB from boot (user decision 2026-11-13, `APP_FEED_MAG` in `firmware/app/app_config.h`): the AHRS and the INS both use it, INSLIB applies its own World Magnetic Model for the declination, and the INS estimates the hard-iron bias. The on-vehicle calibration (step 4 below) refines it later ([inslib-nav-suite.md](inslib-nav-suite.md), "Magnetometer").
+Magnetometer: the TM210 samples it at 75 Hz but repeats it in every 800 Hz packet. Set `mag.is_valid` only when the value changes. It is fed to INSLIB from boot (user decision 2026-11-13, `APP_FEED_MAG` in `firmware/core/app_config.h`): the AHRS and the INS both use it, INSLIB applies its own World Magnetic Model for the declination, and the INS estimates the hard-iron bias. The on-vehicle calibration (step 4 below) refines it later ([inslib-nav-suite.md](inslib-nav-suite.md), "Magnetometer").
 
 ## INSLIB noise parameters
-The firmware defaults (`APP_*_PSD`, `APP_*_BIAS_RW` in `firmware/app/app_config.h`) are the measured values from our own Allan run below. Settings saved from the web page are kept in flash and override them.
+The firmware defaults (`APP_*_PSD`, `APP_*_BIAS_RW` in `firmware/core/app_config.h`) are the measured values from our own Allan run below. Settings saved from the web page are kept in flash and override them.
 
 | Parameter | Measured (in use) | Datasheet start value | Start value derivation |
 |---|---|---|---|
@@ -122,7 +122,7 @@ The firmware defaults (`APP_*_PSD`, `APP_*_BIAS_RW` in `firmware/app/app_config.
 | Accel bias random walk | 3.2e-5 m/s²/√s | 3.2e-5 | 2.4e-5 |
 
 - **Against the first run:** the white noise agrees within 10 % on x and y (z 25 % lower), and the accelerometer figures within the tool's factor-2 accuracy. The gyro curve again still falls at the longest trusted averaging time (3,450 s); the tool now puts the +1/2 branch near 8,600 s, which needs about 72 h of static data. So the gyro bias instability and random walk are again upper bounds, lower than the first run's (worst axis 1.8e-7 against 6.8e-7): this record has no knock or settling, and the bound is set by how far the curve reaches, not by a measured random walk.
-- **Suggested values** from the tool: gyro PSD 8.6e-8, accel PSD 2.1e-6, gyro bias random walk 2e-7 (upper bound), accel 4e-5. All match the values in use (table above) within the tool's accuracy, so `firmware/app/app_config.h` is unchanged. The gyro bias random walk in use (7e-7) stays above the bench bound on purpose; its field value comes from the temperature test ([TODO.md](../TODO.md), "gyro bias vs temperature").
+- **Suggested values** from the tool: gyro PSD 8.6e-8, accel PSD 2.1e-6, gyro bias random walk 2e-7 (upper bound), accel 4e-5. All match the values in use (table above) within the tool's accuracy, so `firmware/core/app_config.h` is unchanged. The gyro bias random walk in use (7e-7) stays above the bench bound on purpose; its field value comes from the temperature test ([TODO.md](../TODO.md), "gyro bias vs temperature").
 - **Files** (on dietpi, not in the repo): `~/allan/tm210_20261114/` holds `raw.bin`, `imu.csv`, `allan_default.txt`, `allan_skip2h.txt`, `allan.pdf`, `allan_skip2h.pdf`.
 
 **A measured comparison (TM171, not our TM210).** The AgOpenWeb-HAT evaluation (same document, §8.4) ran a 2 h Allan test on a TM171 on 2026-11-06, at 24–26 °C:

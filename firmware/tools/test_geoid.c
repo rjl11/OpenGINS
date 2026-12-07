@@ -1,11 +1,11 @@
-/* Host test for firmware/app/geoid.c against the generated grid.
+/* Host test for firmware/core/geoid.c against the generated grid.
  *
  * Checks the lookup at grid points and cell centres, the edges, outside
  * points, and (with the source grid as an argument) every 7th grid point of
  * the cut against SWEN17_RH2000.txt itself. Build and run from the repo root:
  *
  *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_geoid.c \
- *       firmware/app/geoid.c firmware/app/geoid_grid.c -lm -o temp/test_geoid
+ *       firmware/core/geoid.c firmware/core/geoid_grid.c -lm -o temp/test_geoid
  *   temp/test_geoid geoid/SWEN17_RH2000.txt
  */
 #include <math.h>

@@ -4,18 +4,18 @@
  *
  *  - Socket 0: $PAOGI out, one sentence per datagram, to the subnet
  *    broadcast on APP_ETH_PAOGI_PORT (AgOpenWeb's module port 9999). The
- *    sentence is the one main.c also sends on USB (app/paogi.h).
+ *    sentence is the one main.c also sends on USB (core/paogi.h).
  *  - Socket 1: RTCM in on APP_ETH_RTCM_PORT (2233), unicast and broadcast,
  *    from AgOpenWeb's NTRIP client. The datagrams are pieces of the stream,
- *    so frames are put back together and CRC-checked (app/rtcm_frame.h);
+ *    so frames are put back together and CRC-checked (core/rtcm_frame.h);
  *    each good frame goes to the rtcm_out callback, which passes it through
- *    the correction-source arbiter (app/rtcm_src.h) to the receiver's COM1.
+ *    the correction-source arbiter (core/rtcm_src.h) to the receiver's COM1.
  *  - Socket 2: the front camera unit on APP_ETH_FRONT_PORT (5800,
- *    plans/front-camera-unit.md), the via FRONT_VIA_ETH of app/front_link.h:
+ *    plans/front-camera-unit.md), the via FRONT_VIA_ETH of core/front_link.h:
  *    each datagram goes to front_link_rx() with its arrival time, and
  *    front_link sends through this socket (unit settings and the discovery
  *    beacon to the subnet broadcast, clock sync requests to the unit).
- *  - Socket 3: AgOpenGPS / AgOpenWeb module PGNs on UDP 8888 (app/aog_pgn.h):
+ *  - Socket 3: AgOpenGPS / AgOpenWeb module PGNs on UDP 8888 (core/aog_pgn.h):
  *    the scan request is answered to 255.255.255.255:9999, so a scan also
  *    finds the unit on another subnet; the hello to the subnet broadcast.
  *  - Link up/down from the W5500 PHY; the MAC comes from the RP2350's
@@ -74,7 +74,7 @@ typedef struct {
     uint8_t  rtcm_src_ip[4];
     unsigned rtcm_last_type;    /* message number of the last good frame  */
 
-    uint32_t front_datagrams;   /* to the front unit's port (app/front_link.h) */
+    uint32_t front_datagrams;   /* to the front unit's port (core/front_link.h) */
 
     uint32_t aog_scans;         /* scan requests answered                 */
     uint32_t aog_hellos;        /* hellos answered                        */

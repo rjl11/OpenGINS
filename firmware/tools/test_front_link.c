@@ -1,10 +1,10 @@
 /*
- * Host test for app/front_link.c: the discovery beacon on every via while
+ * Host test for core/front_link.c: the discovery beacon on every via while
  * there is no unit, adoption by the first unit message (never by another
  * Pico's beacon), a second sender ignored, the move to a new address after
  * FRONT_LINK_GONE_US, unicast settings and the clock sync on the unit's via.
  *
- *   gcc -O2 -Wall -Wextra -I firmware/app -I common firmware/tools/test_front_link.c firmware/app/front_link.c firmware/app/clock_sync.c -lm -o temp/test_front_link && temp/test_front_link
+ *   gcc -O2 -Wall -Wextra -I firmware/app -I common firmware/tools/test_front_link.c firmware/core/front_link.c firmware/core/clock_sync.c -lm -o temp/test_front_link && temp/test_front_link
  */
 #include <stdio.h>
 #include <string.h>

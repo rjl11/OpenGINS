@@ -1,6 +1,6 @@
-/* Host test for firmware/app/speed_ppm.c (edge-timed raw pulses per metre).
+/* Host test for firmware/core/speed_ppm.c (edge-timed raw pulses per metre).
  * Build and run from the repo root:
- *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_speed_ppm.c firmware/app/speed_ppm.c -lm -o temp/test_speed_ppm && temp/test_speed_ppm
+ *   gcc -O2 -Wall -Wextra -I firmware/app firmware/tools/test_speed_ppm.c firmware/core/speed_ppm.c -lm -o temp/test_speed_ppm && temp/test_speed_ppm
  */
 #include <math.h>
 #include <stdio.h>
