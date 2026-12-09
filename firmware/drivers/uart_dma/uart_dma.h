@@ -34,6 +34,7 @@ typedef struct {
     uint32_t     overruns;    /* UART FIFO overruns seen                    */
     uint32_t     rx_count;    /* DMA byte counter at the last snapshot      */
     uint32_t     rx_overflows; /* times the ring was lapped; data discarded */
+    uint32_t     rx_resets;   /* flushes and baud changes: rx_rd jumped     */
 
     uint8_t     *tx_buf;      /* the caller's, a power of two in size       */
     uint32_t     tx_mask;     /* size - 1                                   */
@@ -88,6 +89,12 @@ void uart_dma_rx_flush(uart_dma_t *u);
 /* Queues bytes for transmit. Returns false (and sends nothing) if they do not
  * all fit. */
 bool uart_dma_write(uart_dma_t *u, const void *data, size_t len);
+
+/* Bytes a uart_dma_write() can queue now (a write must fit whole). */
+static inline size_t uart_dma_tx_free(const uart_dma_t *u)
+{
+    return u->tx_mask - ((u->tx_head - u->tx_tail) & u->tx_mask);
+}
 
 /* True when the TX ring is empty and the UART has shifted out the last bit. */
 bool uart_dma_tx_idle(const uart_dma_t *u);

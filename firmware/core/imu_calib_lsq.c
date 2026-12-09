@@ -109,7 +109,10 @@ static void normal_eq(int np, const double *p, const double *p0, const double *s
 void lsq_solve(int np, const double *p0, const double *sd, const double *start, int nobs,
                lsq_resid_fn f, void *ctx, double *p_out, double *sd_out, lsq_info_t *info)
 {
-    double p[LSQ_MAX_PAR], h[LSQ_MAX_PAR * LSQ_MAX_PAR], g[LSQ_MAX_PAR];
+    /* h static (core 0 only, not reentrant): 1.1 KB off the deepest stack
+     * path of core 0, the magnetometer fit. */
+    static double h[LSQ_MAX_PAR * LSQ_MAX_PAR];
+    double p[LSQ_MAX_PAR], g[LSQ_MAX_PAR];
     memcpy(p, start ? start : p0, sizeof(double) * (size_t)np);
 
     double c = cost(np, p, p0, sd, nobs, f, ctx);

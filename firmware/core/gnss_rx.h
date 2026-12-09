@@ -62,7 +62,14 @@ bool gnss_rx_poll(um980_nav_t *out);
 bool gnss_rx_take_heading(um980_heading_t *out);
 
 bool gnss_rx_send_rtcm(const uint8_t *frame, size_t len);
+/* Bytes COM1's TX ring can take now (0 before gnss_rx_init()): the NTRIP
+ * client sends only that much on, so TCP holds the rest (app/ntrip.h). */
+size_t gnss_rx_tx_free(void);
 void gnss_rx_reconfigure(void);
+
+/* Raw observations for the SD log at hz (1, 2, 5, 10; 0 = off), in the
+ * receiver's RAM only: um980_set_obs() / f9p_set_obs(). */
+void gnss_rx_set_obs(unsigned hz);
 
 gnss_rx_kind_t gnss_rx_kind(void);
 /* "UM980", "UM982", "ZED-F9P", or NULL while none is identified. */

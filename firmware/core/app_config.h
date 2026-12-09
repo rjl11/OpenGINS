@@ -451,6 +451,28 @@
  * (settings_t.ntp_server, plans/ntp-server.md): 1 = on. It answers
  * "unsynchronised" until the PPS and an epoch give it the time. */
 #define APP_NTP_SERVER              1
+
+/* The SD card log (settings_t.sd_log .., plans/sd-card-logging.md): off
+ * until the bench steps pass; when on, with the raw TM210 and receiver
+ * bytes and the RTCM in, in files of 256 MiB (about 35 min at 130 kB/s). */
+#define APP_SD_LOG                  0
+#define APP_SD_RAW_IMU              1
+#define APP_SD_RAW_GNSS             1
+#define APP_SD_RTCM                 1
+#define APP_SD_FILE_MIB             256
+/* The receiver's raw observations for post-processing
+ * (settings_t.gnss_raw_obs_hz): off by default. 10 Hz on a UM98x adds about
+ * 15 kB/s on COM1 (estimate, not yet measured; 460800 baud carries 46 kB/s). */
+#define APP_GNSS_RAW_OBS_HZ         0
+
+/* The NTRIP client (app/ntrip.h, plans/ntrip-client.md): off until set up on
+ * the web page; network auto (the Wi-Fi station on a Pico 2 W, the W5500 on
+ * a plain Pico 2); NTRIP's usual port; the receiver's GGA to the caster
+ * every 10 s (VRS and nearest-base casters need it). */
+#define APP_NTRIP_ON                0
+#define APP_NTRIP_NET               0
+#define APP_NTRIP_PORT              2101u
+#define APP_NTRIP_GGA_S             10u
 #ifndef APP_WIFI_STA_SSID
 #define APP_WIFI_STA_SSID           "MyWiFi"
 #endif

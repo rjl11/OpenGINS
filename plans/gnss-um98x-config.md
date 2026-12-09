@@ -151,6 +151,8 @@ Read 2026-11-13. None of these items changes the target configuration; they are 
 - **More product types in `VERSION`** (§7.5.2, updated in R1.16): besides 17 = UM982 and 18 = UM980, for example 40 = UMD982, 64 = UM980C, 65 = UM982C and 94 = UM982A. Identify accepts only 17 and 18, so a module built on one of the variants is reported as "unsupported receiver". Decide when one turns up (open question).
 
 ## Target configuration
+Not part of the target: the raw observation logs for the SD log (`OBSVMCMPB` and the ephemerides `ONCHANGED`, web setting "raw observations"), set in RAM in the RUN state only and ignored by the boot check's UNILOGLIST count ([sd-card-logging.md](sd-card-logging.md), step 7).
+
 | Item | UM980 single | UM982 single | UM982 dual | Why |
 |---|---|---|---|---|
 | Signals | `CONFIG SIGNALGROUP 2` | `CONFIG SIGNALGROUP 3 6` on build ≥ 10979, else `4 5` (same as dual) | `CONFIG SIGNALGROUP 3 6` on build ≥ 10979 (as the module ships), else `4 5` | All constellations and frequencies. The UM982 refuses `2 0` (bench results 2026-11-12), so UM982 single keeps the dual group and leaves the heading unused (no `CONFIG HEADING`, no UNIHEADINGB). `5 0` and `7 0` are accepted and turn the slave off. On the sky, `7 0` tracks the most master signals (about 119, against about 110 on `3 6`) but no Galileo E6, and gives BESTNAVB at 20 Hz with the plan's logs (bench results 2026-11-12, sky test and `7 0` rate test). `3 6` also gives 20 Hz, UNIHEADINGB included (`3 6` rate test). Confirm with RTCM coming in and the slave antenna connected |

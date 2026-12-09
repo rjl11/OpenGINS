@@ -1,5 +1,8 @@
 #include "reset_reason.h"
 
+#include <stdio.h>
+
+#include "fault_guard.h"
 #include "hardware/structs/powman.h"
 #include "hardware/watchdog.h"
 #include "pico/platform/sections.h"
@@ -22,12 +25,25 @@
 static uint32_t __uninitialized_ram(s_warm);
 static uint32_t s_raw;
 static const char *s_reason = "unknown";
+static char s_fault[48];
 
 void reset_reason_init(void)
 {
     s_raw = powman_hw->chip_reset;
     const bool warm = s_warm == WARM_MAGIC;
     s_warm = WARM_MAGIC;
+    /* First: our own fault handler rebooted through the watchdog. */
+    unsigned core;
+    uint32_t cfsr;
+    if (fault_guard_take(&core, &cfsr)) {
+        if (cfsr & FAULT_GUARD_CFSR_STKOF) {
+            snprintf(s_fault, sizeof s_fault, "stack overflow, core %u", core);
+        } else {
+            snprintf(s_fault, sizeof s_fault, "hard fault, core %u, CFSR 0x%08lx", core, (unsigned long)cfsr);
+        }
+        s_reason = s_fault;
+        return;
+    }
     if (watchdog_caused_reboot()) {
         /* A timeout only once watchdog_enable() is in use; the reboot action
          * (web page, USB command) uses watchdog_reboot(). */

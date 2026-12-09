@@ -231,6 +231,11 @@ static const float_field_t k_onoff[] = {
     FF("nmea_usb", nmea_usb),
     FF("nmea_eth", nmea_eth),
     FF("ntp_server", ntp_server),
+    FF("sd_log", sd_log),
+    FF("sd_raw_imu", sd_raw_imu),
+    FF("sd_raw_gnss", sd_raw_gnss),
+    FF("sd_rtcm", sd_rtcm),
+    FF("ntrip_on", ntrip_on),
 };
 
 /* IPv4 addresses as dotted quads, uint8_t[4] in settings_t. */
@@ -238,6 +243,7 @@ static const float_field_t k_ipv4[] = {
     FF("eth_ip", eth_ip),
     FF("eth_mask", eth_mask),
     FF("eth_gw", eth_gw),
+    FF("eth_dns", eth_dns),
 };
 
 static bool parse_ipv4(const char *v, uint8_t out[4])
@@ -292,14 +298,84 @@ static const char *apply_field(settings_t *s, const char *key, const char *val, 
         }
     }
     if (strcmp(key, "rtcm_src") == 0) {
-        for (unsigned m = RTCM_SRC_MODE_AUTO; m <= RTCM_SRC_MODE_USB; m++) {
+        for (unsigned m = RTCM_SRC_MODE_AUTO; m <= RTCM_SRC_MODE_NTRIP; m++) {
             if (strcmp(val, rtcm_src_mode_name(m)) == 0) {
                 s->rtcm_src = (uint8_t)m;
                 return NULL;
             }
         }
-        snprintf(err, cap, "rtcm_src: auto, ethernet, bluetooth or usb");
+        snprintf(err, cap, "rtcm_src: auto, ethernet, bluetooth, usb or ntrip");
         return err;
+    }
+    if (strcmp(key, "ntrip_net") == 0) {
+        if (strcmp(val, "auto") == 0) s->ntrip_net = 0;
+        else if (strcmp(val, "wifi") == 0) s->ntrip_net = 1;
+        else if (strcmp(val, "ethernet") == 0) s->ntrip_net = 2;
+        else { snprintf(err, cap, "NTRIP network: auto, wifi or ethernet"); return err; }
+        return NULL;
+    }
+    if (strcmp(key, "ntrip_mode") == 0) {
+        if (strcmp(val, "ntrip") == 0) s->ntrip_mode = SETTINGS_NTRIP_MODE_NTRIP;
+        else if (strcmp(val, "tcp") == 0) s->ntrip_mode = SETTINGS_NTRIP_MODE_TCP;
+        else { snprintf(err, cap, "NTRIP mode: ntrip or tcp"); return err; }
+        return NULL;
+    }
+    if (strcmp(key, "ntrip_port") == 0 || strcmp(key, "ntrip_gga_s") == 0) {
+        bool port = key[6] == 'p';
+        char *end = (char *)val;
+        unsigned long x = (*val >= '0' && *val <= '9') ? strtoul(val, &end, 10) : 100000ul;
+        if (*end != '\0' || (port ? (x == 0 || x > 65535u) : x > 600u)) {
+            snprintf(err, cap, port ? "NTRIP port: 1 .. 65535" : "NTRIP GGA interval: 0 (never) .. 600 s");
+            return err;
+        }
+        if (port) s->ntrip_port = (uint16_t)x;
+        else s->ntrip_gga_s = (uint16_t)x;
+        return NULL;
+    }
+    {
+        /* The caster's name, the mount point and the login: printable text,
+         * no spaces in the name. */
+        static const struct { const char *key; uint16_t offset, max; } k_str[] = {
+            { "ntrip_host", (uint16_t)offsetof(settings_t, ntrip_host), SETTINGS_NTRIP_HOST_MAX },
+            { "ntrip_mount", (uint16_t)offsetof(settings_t, ntrip_mount), SETTINGS_NTRIP_STR_MAX },
+            { "ntrip_user", (uint16_t)offsetof(settings_t, ntrip_user), SETTINGS_NTRIP_STR_MAX },
+            { "ntrip_pass", (uint16_t)offsetof(settings_t, ntrip_pass), SETTINGS_NTRIP_STR_MAX },
+        };
+        for (size_t i = 0; i < sizeof k_str / sizeof k_str[0]; i++) {
+            if (strcmp(key, k_str[i].key) != 0) continue;
+            size_t n = strlen(val);
+            bool ok = n <= k_str[i].max;
+            for (size_t j = 0; ok && j < n; j++) {
+                unsigned char ch = (unsigned char)val[j];
+                if (ch < 0x20 || ch == 0x7f || (i == 0 && ch == ' ')) ok = false;
+            }
+            if (!ok) {
+                snprintf(err, cap, "%s: at most %u printable characters%s", key, (unsigned)k_str[i].max,
+                         i == 0 ? ", no spaces" : "");
+                return err;
+            }
+            snprintf((char *)s + k_str[i].offset, (size_t)k_str[i].max + 1u, "%s", val);
+            return NULL;
+        }
+    }
+    if (strcmp(key, "gnss_raw_obs_hz") == 0) {
+        unsigned long x = strcmp(val, "off") == 0 ? 0 : strtoul(val, NULL, 10);
+        if (x != 0 && x != 1 && x != 2 && x != 5 && x != 10) {
+            snprintf(err, cap, "raw observations: off, 1, 2, 5 or 10 Hz");
+            return err;
+        }
+        s->gnss_raw_obs_hz = (uint8_t)x;
+        return NULL;
+    }
+    if (strcmp(key, "sd_file_mib") == 0) {
+        char *end = (char *)val;
+        unsigned long x = (*val >= '0' && *val <= '9') ? strtoul(val, &end, 10) : 0;
+        if (*end != '\0' || x < 16u || x > 4095u) {
+            snprintf(err, cap, "SD file size: 16 .. 4095 MiB");
+            return err;
+        }
+        s->sd_file_mib = (uint16_t)x;
+        return NULL;
     }
     if (strcmp(key, "nmea_rate_hz") == 0 || strcmp(key, "nmea_eth_port") == 0) {
         bool rate = key[5] == 'r';
@@ -612,6 +688,13 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_str(w, "nmea_eth", s->nmea_eth ? "on" : "off");
     jw_int(w, "nmea_eth_port", s->nmea_eth_port);
     jw_str(w, "ntp_server", s->ntp_server ? "on" : "off");
+    jw_str(w, "sd_log", s->sd_log ? "on" : "off");
+    jw_str(w, "sd_raw_imu", s->sd_raw_imu ? "on" : "off");
+    jw_str(w, "sd_raw_gnss", s->sd_raw_gnss ? "on" : "off");
+    jw_str(w, "sd_rtcm", s->sd_rtcm ? "on" : "off");
+    jw_int(w, "sd_file_mib", s->sd_file_mib);
+    if (s->gnss_raw_obs_hz) jw_int(w, "gnss_raw_obs_hz", s->gnss_raw_obs_hz);
+    else jw_str(w, "gnss_raw_obs_hz", "off");
     jw_num(w, "cab_roll_centre_m", (double)s->cab_roll_centre_m, 3);
     jw_str(w, "sensor_baro", s->sensor_baro ? "on" : "off");
     jw_str(w, "sensor_mag", s->sensor_mag ? "on" : "off");
@@ -620,9 +703,9 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_str(w, "eth_fitted", s->eth_fitted ? "on" : "off");
     const char *rs = rtcm_src_mode_name(s->rtcm_src);
     jw_str(w, "rtcm_src", rs ? rs : "auto");
-    static const char *const k_ip_keys[] = { "eth_ip", "eth_mask", "eth_gw" };
-    const uint8_t *const ips[] = { s->eth_ip, s->eth_mask, s->eth_gw };
-    for (int i = 0; i < 3; i++) {
+    static const char *const k_ip_keys[] = { "eth_ip", "eth_mask", "eth_gw", "eth_dns" };
+    const uint8_t *const ips[] = { s->eth_ip, s->eth_mask, s->eth_gw, s->eth_dns };
+    for (int i = 0; i < 4; i++) {
         snprintf(t, sizeof t, "%u.%u.%u.%u", ips[i][0], ips[i][1], ips[i][2], ips[i][3]);
         jw_str(w, k_ip_keys[i], t);
     }
@@ -636,6 +719,15 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_str(w, "wifi_mode", wifi_mode_name(s->wifi_mode));
     jw_str(w, "sta_ssid", s->sta_ssid);
     jw_bool(w, "sta_password_set", s->sta_password[0] != '\0');
+    jw_str(w, "ntrip_on", s->ntrip_on ? "on" : "off");
+    jw_str(w, "ntrip_net", s->ntrip_net == 1 ? "wifi" : s->ntrip_net == 2 ? "ethernet" : "auto");
+    jw_str(w, "ntrip_mode", s->ntrip_mode == SETTINGS_NTRIP_MODE_TCP ? "tcp" : "ntrip");
+    jw_str(w, "ntrip_host", s->ntrip_host);
+    jw_int(w, "ntrip_port", s->ntrip_port);
+    jw_str(w, "ntrip_mount", s->ntrip_mount);
+    jw_str(w, "ntrip_user", s->ntrip_user);
+    jw_bool(w, "ntrip_pass_set", s->ntrip_pass[0] != '\0');
+    jw_int(w, "ntrip_gga_s", s->ntrip_gga_s);
     jw_end(w, '}');
 }
 

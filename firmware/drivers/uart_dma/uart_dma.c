@@ -21,6 +21,7 @@ bool uart_dma_init(uart_dma_t *u, uart_inst_t *uart, unsigned tx_pin, unsigned r
     u->overruns = 0;
     u->rx_count = 0;
     u->rx_overflows = 0;
+    u->rx_resets = 0;
     u->tx_buf = tx_buf;
     u->tx_mask = (1u << tx_size_bits) - 1u;
     u->tx_head = 0;
@@ -69,6 +70,7 @@ uint64_t uart_dma_rx_snapshot(uart_dma_t *u)
     u->rx_wr = count & u->rx_mask;
     if (unread > u->rx_mask) { /* the ring was lapped: what it holds is mixed */
         u->rx_overflows++;
+        u->rx_resets++;
         u->rx_rd = u->rx_wr;
     }
     u->rx_snap_us = time_us_64();
@@ -86,6 +88,7 @@ void uart_dma_rx_flush(uart_dma_t *u)
     u->rx_count = rx_byte_count(u);
     u->rx_wr = u->rx_count & u->rx_mask;
     u->rx_rd = u->rx_wr;
+    u->rx_resets++;
 }
 
 void uart_dma_set_baud(uart_dma_t *u, unsigned baud)

@@ -32,8 +32,8 @@ button.on{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
 "use strict";
 /* Every object in /status.json becomes a card, in this order, the unknown
  * ones after; its scalars are rows, nested objects indented rows. */
-const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","eth","bt","usb","front","ntp","flow","speed","pole","lidar","calib","wifi","cpu","usb_log","rx_overflows"];
-const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",imu:"IMU (TM210)",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit",ntp:"NTP server"};
+const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","ntrip","eth","bt","usb","front","ntp","flow","speed","pole","lidar","calib","wifi","cpu","usb_log","sd","rx_overflows"];
+const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",ntrip:"NTRIP client",imu:"IMU (TM210)",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",sd:"SD card log",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit",ntp:"NTP server"};
 /* What is off, not fitted or not used on this platform is left out unless
  * "Show inactive" is ticked; the downloaded JSON always has everything.
  * CARD_ON: whether a whole card is shown. SUB_ON: whether a row or nested
@@ -45,11 +45,13 @@ const CARD_ON={
   bt:(o)=>!!o.on,
   usb:(o)=>!!o.nmea_on||o.rtcm_frames>0,
   usb_log:(o)=>!!o.on,
+  sd:(o)=>o.state!=="off"||o.errors>0,
   front:(o,d)=>d.platform!=="pole"&&(ON(o.age_ms)||o.datagrams>0),
   flow:(o,d)=>d.platform!=="pole"&&(!!o.enabled||!!o.link),
   speed:(o,d)=>d.platform!=="pole"&&!!o.enabled,
   lidar:(o)=>!!o.rodless,
   baro:(o)=>!!o.enabled,
+  ntrip:(o)=>o.state!=="off"&&o.state!=="not running",
 };
 function flowOn(d){return d.platform!=="pole"&&!!(d.flow&&(d.flow.enabled||d.flow.link));}
 function wheelOn(d){return d.platform!=="pole"&&!!(d.speed&&d.speed.enabled);}
@@ -59,12 +61,13 @@ function srcOn(o,src,d){
   if(o.mode===src)return true;
   if(src==="ethernet")return!!(d.eth&&d.eth.state!=="off");
   if(src==="bluetooth")return!!(d.bt&&d.bt.on);
+  if(src==="ntrip")return!!(d.ntrip&&d.ntrip.state!=="off"&&d.ntrip.state!=="not running");
   return!!(d.usb&&d.usb.nmea_on);
 }
 const SUB_ON={
   imu:{"front/":(o,d)=>d.platform!=="pole"&&(o.front&&o.front.batches>0||o.source==="front"),
        source_switches:(o,d)=>d.platform!=="pole"&&(o.source_switches>0||o.source==="front")},
-  corrections:{"ethernet/":(o,d)=>srcOn(o,"ethernet",d),"bluetooth/":(o,d)=>srcOn(o,"bluetooth",d),"usb/":(o,d)=>srcOn(o,"usb",d)},
+  corrections:{"ethernet/":(o,d)=>srcOn(o,"ethernet",d),"bluetooth/":(o,d)=>srcOn(o,"bluetooth",d),"usb/":(o,d)=>srcOn(o,"usb",d),"ntrip/":(o,d)=>srcOn(o,"ntrip",d)},
   eth:{front_datagrams:(o,d)=>d.platform!=="pole",aog_scans:(o,d)=>d.platform==="tractor",aog_hellos:(o,d)=>d.platform==="tractor"},
   ntp:{eth_datagrams:(o,d)=>!!(d.eth&&d.eth.state!=="off"),eth_int_stamps:(o,d)=>!!(d.eth&&d.eth.state!=="off"),
        eth_send_errors:(o,d)=>!!(d.eth&&d.eth.state!=="off")},

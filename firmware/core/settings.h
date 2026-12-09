@@ -36,10 +36,13 @@
  * bytes, up to the front TM171 mounting) and version 12 (244 bytes, the same
  * size as version 13: nmea_usb took tail padding) and version 13 (244 bytes,
  * up to nmea_usb) and version 14 (248 bytes, up to the lidar offset) and
- * version 15 (252 bytes, up to the NMEA UDP port) are read with the newer
- * fields at their defaults.
+ * version 15 (252 bytes, up to the NMEA UDP port) and version 16 (256 bytes,
+ * up to the NTP server; the SD log fields took its tail padding) and
+ * version 17 (260 bytes, up to the SD file size) and version 18 (264 bytes,
+ * up to the raw observation rate; the NTRIP switches took its tail padding)
+ * are read with the newer fields at their defaults.
  * (platform_p1 was added without a bump: see there.) */
-#define SETTINGS_VERSION    16
+#define SETTINGS_VERSION    19
 #define SETTINGS_V1_SIZE    140u
 #define SETTINGS_V2_SIZE    160u
 #define SETTINGS_V3_SIZE    164u
@@ -57,6 +60,11 @@
 #define SETTINGS_V13_FIELDS 242u /* where pole_len_src starts: v13's bytes past it are padding */
 #define SETTINGS_V14_SIZE   248u
 #define SETTINGS_V15_SIZE   252u
+#define SETTINGS_V16_SIZE   256u
+#define SETTINGS_V16_FIELDS 253u /* where sd_log starts: v16's bytes past it are padding */
+#define SETTINGS_V17_SIZE   260u
+#define SETTINGS_V18_SIZE   264u
+#define SETTINGS_V18_FIELDS 261u /* where ntrip_on starts: v18's bytes past it are padding */
 
 /* settings_t.nmea_rate_hz: the rates allowed, each a divisor of core 1's
  * 10 Hz publish or a multiple of it whose period divides 100 ms
@@ -66,6 +74,12 @@
 /* settings_t.pole_len_src */
 #define SETTINGS_POLE_LEN_FIXED 0 /* the rod: ant_height_m                   */
 #define SETTINGS_POLE_LEN_LIDAR 1 /* rodless: the TF-Luna's range, plans/rodless-pole.md */
+
+/* settings_t.ntrip_mode */
+#define SETTINGS_NTRIP_MODE_NTRIP 0 /* an NTRIP caster: request, reply, then the stream */
+#define SETTINGS_NTRIP_MODE_TCP   1 /* a plain TCP stream of RTCM (RTKBase / str2str TCP server) */
+#define SETTINGS_NTRIP_HOST_MAX   63
+#define SETTINGS_NTRIP_STR_MAX    47 /* mount point, user, password */
 
 /* settings_t.height_src: where the INS takes its height from. */
 #define SETTINGS_HEIGHT_AUTO 0 /* by platform: GNSS on a survey pole, else the barometer */
@@ -157,7 +171,8 @@ typedef struct {
     uint8_t eth_gw[4];
     /* Which RTCM source feeds the receiver (core/rtcm_src.h,
      * RTCM_SRC_MODE_*): 0 auto (the first to deliver, until it goes
-     * silent), 1 Ethernet only, 2 Bluetooth only, 3 USB only. Applied live. */
+     * silent), 1 Ethernet only, 2 Bluetooth only, 3 USB only, 4 the NTRIP
+     * client only (version 19). Applied live. */
     uint8_t rtcm_src;
 
     /* Version 11. The front camera unit's TM171 against the vehicle body
@@ -215,6 +230,46 @@ typedef struct {
      * (core/ntp_server.h, plans/ntp-server.md), 1 = on; off drops every
      * request. Applied live. Default APP_NTP_SERVER. */
     uint8_t ntp_server;
+
+    /* Version 17. The SD card log (app/sd_log.h, plans/sd-card-logging.md):
+     * sd_log 1 = on (from boot, for as long as the unit is powered); what
+     * it takes besides the USB log's records, each 1 = on: the TM210's raw
+     * bytes, the receiver's raw COM1 bytes, the RTCM forwarded to the
+     * receiver; and the size of each LOG file [MiB], 16 .. 4095. Applied
+     * live (off closes the file cleanly; the size applies to the next file).
+     * Defaults APP_SD_LOG, APP_SD_RAW_IMU, APP_SD_RAW_GNSS, APP_SD_RTCM,
+     * APP_SD_FILE_MIB. sd_log .. sd_raw_gnss sit in version 16's tail
+     * padding. */
+    uint8_t sd_log;
+    uint8_t sd_raw_imu;
+    uint8_t sd_raw_gnss;
+    uint8_t sd_rtcm;
+    uint16_t sd_file_mib;
+
+    /* Version 18. The receiver's raw observations on COM1 for post-processing
+     * (OBSVMCMPB and ephemerides on a UM98x, RXM-RAWX and RXM-SFRBX on an
+     * F9P), set in its RAM only; they reach the SD log with sd_raw_gnss.
+     * 0 = off, or 1, 2, 5, 10 Hz. Applied live. Default APP_GNSS_RAW_OBS_HZ. */
+    uint8_t gnss_raw_obs_hz;
+    /* Version 19. The NTRIP client (app/ntrip.h, plans/ntrip-client.md):
+     * on (1) or off; the network (NTRIP_NET_* in app/ntrip_net.h: 0 auto,
+     * 1 Wi-Fi station, 2 Ethernet); the mode (SETTINGS_NTRIP_MODE_*); the
+     * caster's port and how often it gets the receiver's GGA [s, 0 = never];
+     * the W5500's DNS server for a caster given by name (its addresses are
+     * static); the caster's name or address, the mount point, the user name
+     * and the password (never sent back by /config.json). Applied live (a
+     * save restarts the session). Defaults APP_NTRIP_*, eth_dns = eth_gw's
+     * default. ntrip_on .. ntrip_mode sit in version 18's tail padding. */
+    uint8_t ntrip_on;
+    uint8_t ntrip_net;
+    uint8_t ntrip_mode;
+    uint16_t ntrip_port;
+    uint16_t ntrip_gga_s;
+    uint8_t eth_dns[4];
+    char ntrip_host[SETTINGS_NTRIP_HOST_MAX + 1];
+    char ntrip_mount[SETTINGS_NTRIP_STR_MAX + 1];
+    char ntrip_user[SETTINGS_NTRIP_STR_MAX + 1];
+    char ntrip_pass[SETTINGS_NTRIP_STR_MAX + 1];
 } settings_t;
 
 /* True when rate_hz is one of SETTINGS_NMEA_RATES. */

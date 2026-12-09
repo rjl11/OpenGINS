@@ -31,7 +31,11 @@ _Static_assert(offsetof(settings_t, pole_len_src) == SETTINGS_V13_FIELDS, "versi
 _Static_assert(offsetof(settings_t, lidar_offset_m) == SETTINGS_V13_SIZE, "version 13 must be a prefix");
 _Static_assert(offsetof(settings_t, nmea_rate_hz) == SETTINGS_V14_SIZE, "version 14 must be a prefix");
 _Static_assert(offsetof(settings_t, ntp_server) == SETTINGS_V15_SIZE, "version 15 must be a prefix");
-_Static_assert(sizeof(settings_t) == 256,"settings_t size changed: bump SETTINGS_VERSION");
+_Static_assert(offsetof(settings_t, sd_log) == SETTINGS_V16_FIELDS, "version 16's fields must be a prefix");
+_Static_assert(offsetof(settings_t, gnss_raw_obs_hz) == SETTINGS_V17_SIZE, "version 17 must be a prefix");
+_Static_assert(offsetof(settings_t, ntrip_on) == SETTINGS_V18_FIELDS, "version 18's fields must be a prefix");
+_Static_assert(offsetof(settings_t, ntrip_port) == SETTINGS_V18_SIZE, "version 18 must be a prefix");
+_Static_assert(sizeof(settings_t) == 480,"settings_t size changed: bump SETTINGS_VERSION");
 
 static flash_rec_t s_rec;
 static unsigned s_loaded_version; /* of the record settings_load() read, 0 = none */
@@ -101,6 +105,18 @@ void settings_defaults(settings_t *s)
     s->nmea_eth = APP_NMEA_ETH;
     s->nmea_eth_port = (uint16_t)APP_NMEA_ETH_PORT;
     s->ntp_server = APP_NTP_SERVER;
+    s->sd_log = APP_SD_LOG;
+    s->sd_raw_imu = APP_SD_RAW_IMU;
+    s->sd_raw_gnss = APP_SD_RAW_GNSS;
+    s->sd_rtcm = APP_SD_RTCM;
+    s->sd_file_mib = APP_SD_FILE_MIB;
+    s->gnss_raw_obs_hz = APP_GNSS_RAW_OBS_HZ;
+    s->ntrip_on = APP_NTRIP_ON;
+    s->ntrip_net = APP_NTRIP_NET;
+    s->ntrip_mode = SETTINGS_NTRIP_MODE_NTRIP;
+    s->ntrip_port = APP_NTRIP_PORT;
+    s->ntrip_gga_s = APP_NTRIP_GGA_S;
+    memcpy(s->eth_dns, k_gw, 4);
 }
 
 bool settings_nmea_rate_ok(unsigned rate_hz)
@@ -168,6 +184,9 @@ bool settings_load(settings_t *s)
         /* size: the record as stored; fields: the bytes that hold values
          * (versions 12 and 13 end in padding). */
         static const struct { uint16_t version, size, fields; } k_old[] = {
+            { 18, SETTINGS_V18_SIZE, SETTINGS_V18_FIELDS },
+            { 17, SETTINGS_V17_SIZE, 0 },
+            { 16, SETTINGS_V16_SIZE, SETTINGS_V16_FIELDS },
             { 15, SETTINGS_V15_SIZE, 0 },
             { 14, SETTINGS_V14_SIZE, 0 },
             { 13, SETTINGS_V13_SIZE, SETTINGS_V13_FIELDS },
@@ -203,6 +222,10 @@ bool settings_load(settings_t *s)
     /* Make sure the strings end, whatever is in flash. */
     s->sta_ssid[SETTINGS_SSID_MAX] = '\0';
     s->sta_password[SETTINGS_PW_MAX] = '\0';
+    s->ntrip_host[SETTINGS_NTRIP_HOST_MAX] = '\0';
+    s->ntrip_mount[SETTINGS_NTRIP_STR_MAX] = '\0';
+    s->ntrip_user[SETTINGS_NTRIP_STR_MAX] = '\0';
+    s->ntrip_pass[SETTINGS_NTRIP_STR_MAX] = '\0';
 #if !APP_BOARD_HAS_WIFI
     /* A plain Pico 2 needs the W5500, also with a record saved on a
      * Pico 2 W with Ethernet off. The Wi-Fi fields stay as they are, so the
@@ -345,6 +368,37 @@ const char *settings_validate(const settings_t *s)
     }
     if (s->ntp_server > 1) {
         return "NTP server: on or off";
+    }
+    if (s->sd_log > 1 || s->sd_raw_imu > 1 || s->sd_raw_gnss > 1 || s->sd_rtcm > 1) {
+        return "SD log: on or off";
+    }
+    if (s->sd_file_mib < 16 || s->sd_file_mib > 4095) {
+        return "SD file size: 16 .. 4095 MiB";
+    }
+    if (s->gnss_raw_obs_hz != 0 && s->gnss_raw_obs_hz != 1 && s->gnss_raw_obs_hz != 2 && s->gnss_raw_obs_hz != 5 &&
+        s->gnss_raw_obs_hz != 10) {
+        return "raw observations: off, 1, 2, 5 or 10 Hz";
+    }
+    if (s->ntrip_on > 1) {
+        return "NTRIP client: on or off";
+    }
+    if (s->ntrip_net > 2) {
+        return "NTRIP network: auto, wifi or ethernet";
+    }
+    if (s->ntrip_mode > SETTINGS_NTRIP_MODE_TCP) {
+        return "NTRIP mode: ntrip or tcp";
+    }
+    if (s->ntrip_port == 0) {
+        return "NTRIP port: 1 .. 65535";
+    }
+    if (s->ntrip_gga_s > 600) {
+        return "NTRIP GGA interval: 0 (never) .. 600 s";
+    }
+    if (s->ntrip_on && s->ntrip_host[0] == '\0') {
+        return "NTRIP caster: a name or an address";
+    }
+    if (s->ntrip_on && s->ntrip_mode == SETTINGS_NTRIP_MODE_NTRIP && s->ntrip_mount[0] == '\0') {
+        return "NTRIP mount point: needed in NTRIP mode";
     }
     if (s->pole_len_src > SETTINGS_POLE_LEN_LIDAR) {
         return "pole length: fixed or lidar";

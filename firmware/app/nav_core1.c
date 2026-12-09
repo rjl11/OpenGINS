@@ -1,4 +1,5 @@
 #include "cpu_load.h"
+#include "fault_guard.h"
 #include "nav_core1.h"
 
 #include <math.h>
@@ -97,6 +98,7 @@ static void core1_main(void)
     nav_imu_t imu;
     nav_params_t p;
 
+    fault_guard_set_limit(s_stack); /* overflow faults and reboots (fault_guard.h) */
     log_set_sink(log_sink);
     /* Lets core 0 pause this core while it writes the settings to flash. */
     flash_safe_execute_core_init();

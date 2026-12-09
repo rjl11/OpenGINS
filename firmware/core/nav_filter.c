@@ -235,15 +235,16 @@ static void attach_speed(ins_measurements_t *m, const nav_speed_t *sp)
     }
 }
 
-/* The INS position 1-sigma (north, east, down) from P = U diag(d) U', the
- * same sum as INSLIB's own udu_get_diag(), which is static: INSLIB has no
- * getter for it. U is unit upper triangular, column-major with n rows. */
-static bool ins_pos_stddev(const ins_t *f, float sd[3])
+/* Three INS state 1-sigmas from index first (INS_IDX_POS, INS_IDX_VEL) out
+ * of P = U diag(d) U', the same sum as INSLIB's own udu_get_diag(), which is
+ * static: INSLIB has no getter for it. U is unit upper triangular,
+ * column-major with n rows. */
+static bool ins_state_stddev(const ins_t *f, int first, float sd[3])
 {
     if (!f->is_initialized) return false;
     const int n = f->n;
     for (int i = 0; i < 3; i++) {
-        const int r = INS_IDX_POS + i;
+        const int r = first + i;
         float s = f->d[r];
         for (int k = r + 1; k < n; k++) {
             const float u = f->U[r + k * n];
@@ -268,7 +269,7 @@ void nav_filter_output(uint64_t now, nav_output_t *out)
        ellipsoid height takes the drift its offset filter has seen back off. */
     float h_ell;
     if (o->pos_valid && nav_suite_get_height_ellipsoid(&s_suite, &h_ell)) o->llh[2] = h_ell;
-    o->pos_sd_valid = o->pos_valid && ins_pos_stddev(&s_suite.ins, o->pos_sd_ned);
+    o->pos_sd_valid = o->pos_valid && ins_state_stddev(&s_suite.ins, INS_IDX_POS, o->pos_sd_ned);
     o->vel_valid = ins_is_ready(&s_suite.ins) && ins_get_velocity_ned(&s_suite.ins, o->vel_ned);
     o->height_valid = nav_suite_get_height(&s_suite, &o->height_m);
     o->bias_valid = ins_get_bias_gyr(&s_suite.ins, o->gyr_bias) &&
@@ -312,6 +313,29 @@ void nav_filter_output(uint64_t now, nav_output_t *out)
     o->mag_declination = a->declination_applied;
     o->mag_on_magnetic_north = a->yaw_on_magnetic_north;
     o->update_us_mean = s_update_count ? (uint32_t)(s_update_us_sum / s_update_count) : 0;
+
+    /* For tuning (nav_debug_t). */
+    nav_debug_t *g = &o->dbg;
+    g->valid = ins_state_stddev(&s_suite.ins, INS_IDX_POS, g->pos_sd_ned) &&
+               ins_state_stddev(&s_suite.ins, INS_IDX_VEL, g->vel_sd_ned);
+    if (!ins_get_rpy_stddev(&s_suite.ins, &g->rpy_sd_rad[0], &g->rpy_sd_rad[1], &g->rpy_sd_rad[2])) {
+        g->rpy_sd_rad[0] = g->rpy_sd_rad[1] = g->rpy_sd_rad[2] = 0.0f;
+    }
+    g->gnss_pos_res_m = d->last_gnss_pos_residual_m;
+    g->gnss_vel_res_mps = d->last_gnss_vel_residual_mps;
+    g->speed_res_mps = d->last_speed_residual_mps;
+    for (int i = 0; i < 3; i++) g->body_vel_res_mps[i] = d->last_body_vel_residual_mps[i];
+    g->n_gnss_seen = d->n_gnss_seen;
+    g->n_gnss_used = d->n_gnss_used;
+    g->n_gnss_rejected_noise = d->n_gnss_rejected_noise;
+    g->n_gnss_no_anchor = d->n_gnss_no_anchor;
+    g->n_gnss_large_residual = d->n_gnss_large_residual;
+    g->n_ins_downweighted = d->n_downweighted;
+    g->n_ahrs_downweighted = s_suite.ahrs.n_downweighted;
+    g->n_baro_downweighted = s_suite.baro_alt.n_downweighted;
+    g->n_auto_zupt = d->n_auto_zupt;
+    g->n_fuse_fail = d->n_fuse_fail;
+    g->n_overconfident = d->n_overconfident;
     *out = *o;
 
     o->update_us_max = 0;

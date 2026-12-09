@@ -60,6 +60,7 @@ add_subdirectory(drivers/inslib)
 add_subdirectory(drivers/pulse_in)
 add_subdirectory(drivers/flow_io)
 add_subdirectory(drivers/w5500)
+add_subdirectory(drivers/sd_card)
 
 add_executable(app
     app/main.c
@@ -93,6 +94,8 @@ add_executable(app
     core/pole_mount.c
     core/pole_mount_fit.c
     app/usb_log.c
+    app/sd_log.c
+    core/log_rec.c
     core/paogi.c
     core/nmea_out.c
     app/eth.c
@@ -104,6 +107,7 @@ add_executable(app
     core/ntp_server.c
     core/front_link.c
     app/reset_reason.c
+    app/fault_guard.c
     core/drivers/tm210/tm210.c
     core/drivers/tm210/tm210_ep.c
     core/drivers/um980/um980.c
@@ -208,6 +212,8 @@ if(WEB_MODE STREQUAL "always" OR WEB_MODE STREQUAL "switch")
         set(APP_WEB_MODE_VALUE 2)
     endif()
     target_sources(app PRIVATE app/web/web.c core/web/jsonw.c core/web/config_web.c)
+    # The NTRIP client on the same lwIP (plans/ntrip-client.md).
+    target_sources(app PRIVATE app/ntrip.c app/ntrip_net_lwip.c core/ntrip_proto.c)
     target_compile_definitions(app PRIVATE
         APP_WEB_MODE=${APP_WEB_MODE_VALUE}
         APP_WIFI_MODE=${APP_WIFI_MODE_VALUE}
@@ -326,6 +332,8 @@ target_link_libraries(app PRIVATE
     pulse_in
     flow_io
     w5500
+    sd_card
+    pico_rand
     pico_unique_id
 )
 
@@ -362,6 +370,7 @@ set_source_files_properties(${APP_CORE0_SOURCES}
     PROPERTIES COMPILE_OPTIONS ${APP_CORE0_OPT})
 target_compile_options(tfluna PRIVATE ${APP_CORE0_OPT})
 target_compile_options(w5500 PRIVATE ${APP_CORE0_OPT})
+target_compile_options(sd_card PRIVATE ${APP_CORE0_OPT})
 
 # Debug output on USB CDC. UART0 is the TM210, so stdio must never use it.
 pico_enable_stdio_usb(app 1)

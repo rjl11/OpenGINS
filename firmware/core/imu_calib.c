@@ -288,8 +288,11 @@ static int collect_mag(mcal_sample_t *out, int *bin_of)
  * position for the WMM or with too few samples. */
 static bool solve_mag(mcal_ell_t *ell, mcal_cal_t *cal, int *n_out, float *cov_out)
 {
-    mcal_sample_t smp[MAG_BINS];
-    int bin_of[MAG_BINS];
+    /* Static (core 0 only, not reentrant): about 1.9 KB that would sit on
+     * core 0's stack under the whole fit (8 KB room, 2026-12-09). */
+    static mcal_sample_t smp[MAG_BINS];
+    static int bin_of[MAG_BINS];
+    static bool keep[MAG_BINS];
     int n = collect_mag(smp, bin_of);
     float f, incl;
     if (!wmm(&f, &incl, NULL) || (n < APP_CALIB_MAG_MIN_SAMPLES && s_p.ref.n == 0)) {
@@ -305,7 +308,6 @@ static bool solve_mag(mcal_ell_t *ell, mcal_cal_t *cal, int *n_out, float *cov_o
         .trim_tol = APP_CALIB_MAG_OUTLIER_REL, .admit_tol = APP_CALIB_MAG_OUTLIER_REL,
         .min_keep = APP_CALIB_MAG_MIN_SAMPLES,
     };
-    bool keep[MAG_BINS];
     const char *why;
     const int dropped = mcal_solve_robust(smp, n, &rc, ell, cal, keep, &why);
     if (dropped > 0) {

@@ -257,6 +257,19 @@ static void on_config_line(um980_t *g, const char *line)
     }
 }
 
+/* The raw observation logs (um980_set_obs()). */
+static const char *const k_obs_logs[] = { "OBSVMCMPB", "GPSEPHB", "GLOEPHB", "GALEPHB", "BDSEPHB", "BD3EPHB",
+                                          "QZSSEPHB" };
+#define N_OBS_LOGS (sizeof k_obs_logs / sizeof k_obs_logs[0])
+
+static bool is_obs_log(const char *name)
+{
+    for (size_t i = 0; i < N_OBS_LOGS; i++) {
+        if (strcmp(name, k_obs_logs[i]) == 0) return true;
+    }
+    return false;
+}
+
 /* UNILOGLIST: "<3" then "< BESTNAVB COM1 0.05" per log. The period is the
  * last token, so a trigger word in between does not matter. */
 static void on_loglist_line(um980_t *g, const char *line)
@@ -287,6 +300,10 @@ static void on_loglist_line(um980_t *g, const char *line)
     g->log_lines++;
     if (n < 3) {
         g->log_bad = true;
+        return;
+    }
+    if (strcmp(tok[1], "COM1") == 0 && is_obs_log(tok[0])) {
+        g->log_extra++; /* the SD log's, in RAM: not part of the target */
         return;
     }
     float period = strtof(tok[n - 1], NULL);
@@ -355,6 +372,41 @@ static void enter(um980_t *g, um980_state_t s)
     g->step = 0;
     g->retries = 0;
     g->script_pc = 0;
+    /* In RUN the observation logs follow obs_hz_want: stopped only if the
+     * last UNILOGLIST showed some (a Pico reboot without the receiver's). */
+    g->obs_hz_sent = s == UM980_ST_RUN && g->log_extra == 0 ? 0u : 0xFFu;
+    g->obs_pc = 0;
+}
+
+void um980_set_obs(um980_t *g, unsigned hz)
+{
+    uint8_t h = (hz == 1u || hz == 2u || hz == 5u || hz == 10u) ? (uint8_t)hz : 0u;
+    if (h != g->obs_hz_want) {
+        g->obs_hz_want = h;
+        g->obs_pc = 0;
+    }
+}
+
+/* One command of the observation sequence per call, in RUN. */
+static void obs_step(um980_t *g)
+{
+    if (g->obs_hz_sent == g->obs_hz_want) return;
+    char line[40];
+    const char *log = k_obs_logs[g->obs_pc];
+    if (g->obs_hz_want == 0) {
+        snprintf(line, sizeof line, "UNLOG COM1 %s", log);
+    } else if (g->obs_pc == 0) {
+        static const char *const k_period[] = { "", "1", "0.5", "", "", "0.2", "", "", "", "", "0.1" };
+        snprintf(line, sizeof line, "%s COM1 %s", log, k_period[g->obs_hz_want]);
+    } else {
+        snprintf(line, sizeof line, "%s COM1 ONCHANGED", log);
+    }
+    if (!um980_send_line(g, line)) return; /* TX ring full: next call */
+    if (++g->obs_pc >= N_OBS_LOGS) {
+        g->obs_pc = 0;
+        g->obs_hz_sent = g->obs_hz_want;
+        LOG(g, "raw observations %s", g->obs_hz_want ? "on" : "off");
+    }
 }
 
 static void enter_detect(um980_t *g, uint64_t now, uint32_t delay_us)
@@ -491,6 +543,7 @@ static void reset_check(um980_t *g)
     g->mode_ok = false;
     g->log_count = -1;
     g->log_lines = 0;
+    g->log_extra = 0;
     g->log_seen = 0;
     g->log_bad = false;
 }
@@ -505,7 +558,7 @@ static bool check_passed(um980_t *g)
     g->nmea_listed = optional == (LOG_BIT_GPGSA | LOG_BIT_GPGSV);
     want_logs |= optional;
     bool cfg_ok = (g->cfg_seen & need) == need && !g->cfg_bad;
-    bool logs_ok = g->log_count == n_logs && g->log_lines == n_logs && !g->log_bad &&
+    bool logs_ok = g->log_count - g->log_extra == n_logs && g->log_lines - g->log_extra == n_logs && !g->log_bad &&
                    g->log_seen == want_logs;
     if (!cfg_ok) {
         LOG(g, "check: CONFIG differs (items seen 0x%02lx, want 0x%02lx)",
@@ -722,6 +775,7 @@ void um980_cfg_step(um980_t *g, uint64_t now)
 
     case UM980_ST_RUN:
     default:
+        obs_step(g);
         /* A receiver that stops sending was unplugged or restarted. */
         if (g->stats.frames != g->win_nav0) {
             g->win_nav0 = g->stats.frames;
@@ -738,6 +792,7 @@ void um980_cfg_init(um980_t *g, uint64_t now)
 {
     g->state = UM980_ST_DETECT;
     g->log_count = -1;
+    g->obs_hz_sent = 0xFF;
     enter_detect(g, now, 0);
 }
 

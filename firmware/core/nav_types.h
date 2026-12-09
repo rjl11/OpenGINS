@@ -79,6 +79,24 @@ typedef enum {
 } nav_att_source_t;
 
 /* Published by core 1 every 100 ms. */
+/* The filter's own view for tuning (the SD log's NAV_DEBUG record,
+ * plans/sd-card-logging.md): its state 1-sigmas, the residuals INSLIB kept
+ * at the last fusion of each aid, and its fusion counters (ins_diag_t, the
+ * ahrs and baro_alt filters). Counters run since the filter started. */
+typedef struct {
+    bool     valid;            /* the INS is initialised                   */
+    float    pos_sd_ned[3];    /* [m]                                      */
+    float    vel_sd_ned[3];    /* [m/s]                                    */
+    float    rpy_sd_rad[3];
+    float    gnss_pos_res_m;   /* |position residual| at the last GNSS fusion */
+    float    gnss_vel_res_mps;
+    float    speed_res_mps;    /* ||v_n|| - z at the last speed fusion      */
+    float    body_vel_res_mps[3]; /* predicted - measured, body axes        */
+    uint32_t n_gnss_seen, n_gnss_used, n_gnss_rejected_noise, n_gnss_no_anchor, n_gnss_large_residual;
+    uint32_t n_ins_downweighted, n_ahrs_downweighted, n_baro_downweighted;
+    uint32_t n_auto_zupt, n_fuse_fail, n_overconfident;
+} nav_debug_t;
+
 typedef struct {
     uint64_t t_us;         /* when it was published, 0 = filter not started */
     int      mode;         /* nav_suite_mode_t                              */
@@ -133,6 +151,7 @@ typedef struct {
     uint32_t n_reinit;     /* filter (re)initialisations                    */
     uint64_t t_reinit_us;  /* time_us_64() of the last one                  */
     uint64_t t_settled_us; /* when this run's startup counts were cleared, 0 = not yet */
+    nav_debug_t dbg;       /* for tuning: the SD log's NAV_DEBUG record      */
 } nav_output_t;
 
 /* Filter settings from the web config page (settings.h). */

@@ -121,7 +121,20 @@ background:var(--bg);border-top:1px solid var(--line)}
 </section>
 <section data-apply="live"><h2>Corrections (RTCM)</h2>
 <p class="note">Only one source feeds the receiver; the other's frames are dropped. Applies live.</p>
-<label><span>source<small>auto: the first to deliver, until it is silent for 5 s</small></span><select name="rtcm_src" data-name="correction source"><option value="auto">auto</option><option value="ethernet">Ethernet (AgOpenWeb NTRIP)</option><option value="bluetooth" data-show="wifi">Bluetooth (phone)</option><option value="usb">USB (phone)</option></select></label>
+<label><span>source<small>auto: the first to deliver, until it is silent for 5 s</small></span><select name="rtcm_src" data-name="correction source"><option value="auto">auto</option><option value="ethernet">Ethernet (AgOpenWeb NTRIP)</option><option value="bluetooth" data-show="wifi">Bluetooth (phone)</option><option value="usb">USB (phone)</option><option value="ntrip">NTRIP client (this unit)</option></select></label>
+</section>
+<section data-apply="live"><h2>NTRIP client</h2>
+<p class="note">The unit's own NTRIP client: RTK corrections straight from a caster, or from a base's plain TCP stream, without a phone or AgOpenWeb. Over the Wi-Fi network (not the access point OpenGINS, which has no internet) on a Pico 2 W, over the W5500 on a plain Pico 2. Plain NTRIP only (port 2101), not NTRIPS. Its state is under "NTRIP client" on the status page. Applies live; saving restarts the connection.</p>
+<label><span>NTRIP client</span><select name="ntrip_on" data-name="NTRIP client"><option value="off">off</option><option value="on">on</option></select></label>
+<label data-show="ntrip"><span>network<small>auto: the Wi-Fi network on a Pico 2 W, the W5500 on a plain Pico 2</small></span><select name="ntrip_net" data-name="NTRIP network"><option value="auto">auto</option><option value="wifi" data-show="wifi">Wi-Fi network</option><option value="ethernet" data-show="noWifi">Ethernet (W5500)</option></select></label>
+<label data-show="ntrip"><span>mode<small>NTRIP: a caster with mount points; TCP: a plain stream of RTCM (an RTKBase or str2str TCP server)</small></span><select name="ntrip_mode" data-name="NTRIP mode"><option value="ntrip">NTRIP caster</option><option value="tcp">plain TCP</option></select></label>
+<label data-show="ntrip"><span>caster<small>name or IP address</small></span><input name="ntrip_host" data-name="NTRIP caster" maxlength="63" autocapitalize="off" spellcheck="false"></label>
+<label data-show="ntrip"><span>port<small>2101 for most casters</small></span><input name="ntrip_port" inputmode="numeric" data-name="NTRIP port"></label>
+<label data-show="ntripCaster"><span>mount point</span><input name="ntrip_mount" data-name="NTRIP mount point" maxlength="47" autocapitalize="off" spellcheck="false"></label>
+<label data-show="ntripCaster"><span>user name<small>empty for an open caster; RTK2go wants an e-mail address</small></span><input name="ntrip_user" data-name="NTRIP user" maxlength="47" autocapitalize="off" spellcheck="false"></label>
+<label data-show="ntripCaster"><span>password<small id="ntpwnote">empty = none</small></span><input name="ntrip_pass" data-name="NTRIP password" type="password" maxlength="47" placeholder="unchanged"></label>
+<label data-show="ntripCaster"><span>GGA interval<small>s, the receiver's position to the caster (VRS and nearest-base casters need it), 0 = never</small></span><input name="ntrip_gga_s" inputmode="numeric" data-name="NTRIP GGA interval"></label>
+<label data-show="ntripDns"><span>DNS server<small>for a caster given by name over the W5500 (its addresses are static)</small></span><input name="eth_dns" inputmode="decimal" data-name="Ethernet DNS server"></label>
 </section>
 <section data-apply="live"><h2>NMEA output</h2>
 <p class="note">GGA, RMC and GST from the INS (the same position as $PAOGI: the ground point when an antenna height is set) for other software, on USB and over Ethernet. Between GNSS epochs the position comes from the IMU, so the rate can be above the receiver's. $PAOGI and Bluetooth stay at 10 Hz. Applies live.</p>
@@ -133,6 +146,15 @@ background:var(--bg);border-top:1px solid var(--line)}
 <section data-apply="live"><h2>NTP server</h2>
 <p class="note">Time from the receiver's PPS for computers with no internet (the front camera unit, a tablet, a UAV companion): UDP 123 on Wi-Fi and Ethernet, stratum 1 while the PPS and a fix give the time, "unsynchronised" otherwise. On the access point OpenGINS, DHCP gives clients 192.168.4.1 as their NTP server. Applies live.</p>
 <label><span>NTP server<small>off: requests are dropped</small></span><select name="ntp_server" data-name="NTP server"><option value="on">on</option><option value="off">off</option></select></label>
+</section>
+<section data-apply="live"><h2>SD card log</h2>
+<p class="note">Every sensor sample, the INS output and the status text to a microSD card on SPI1 (GP14 / GP15 / GP28, CS GP9), with no computer attached: from boot for as long as the unit is powered, in files LOG00001.BIN, LOG00002.BIN, ... When the card is full the oldest LOG file is deleted; rename a file to keep it. Format the card exFAT. Take the card out to read the logs (firmware/tools/field_log.py decode). Applies live.</p>
+<label><span>SD log<small>off closes the file cleanly</small></span><select name="sd_log" data-name="SD log"><option value="off">off</option><option value="on">on</option></select></label>
+<label><span>raw IMU bytes<small>the TM210's stream as received, about 56 kB/s (doubles the log)</small></span><select name="sd_raw_imu" data-name="SD raw IMU"><option value="on">on</option><option value="off">off</option></select></label>
+<label><span>raw receiver bytes<small>everything from the receiver's COM1, for re-parsing and post-processing</small></span><select name="sd_raw_gnss" data-name="SD raw receiver"><option value="on">on</option><option value="off">off</option></select></label>
+<label><span>RTCM in<small>the corrections sent to the receiver (the base's data for post-processing)</small></span><select name="sd_rtcm" data-name="SD RTCM"><option value="on">on</option><option value="off">off</option></select></label>
+<label><span>file size<small>MiB per file, 16 .. 4095; applies to the next file</small></span><input name="sd_file_mib" inputmode="numeric" data-name="SD file size"></label>
+<label><span>raw observations<small>the receiver's carrier-phase observations and ephemerides on COM1 (into "raw receiver bytes"), for post-processing (PPK) with the RTCM in; set in the receiver's RAM only</small></span><select name="gnss_raw_obs_hz" data-name="raw observations"><option value="off">off</option><option value="1">1 Hz</option><option value="2">2 Hz</option><option value="5">5 Hz</option><option value="10">10 Hz</option></select></label>
 </section>
 <section data-apply="live" data-show="pole"><h2>SW Maps (phone)</h2>
 <p class="note">NMEA for SW Maps: GGA, RMC and GST at 10 Hz on Bluetooth (the pole tip, so set SW Maps' antenna height to 0), and the receiver's GSA and GSV at 1 Hz for the skyplot. RTCM from SW Maps' NTRIP client comes back the same way. Bluetooth LE ("Generic NMEA", Bluetooth LE) runs from boot on a Pico 2 W. For a phone on USB, turn on "NMEA on USB" under NMEA output (at its rate there).</p>
@@ -164,7 +186,7 @@ background:var(--bg);border-top:1px solid var(--line)}
 <script>
 "use strict";
 const f=document.getElementById("f"),msg=document.getElementById("msg");
-let cur=null,pwTouched=false,platformNow=null,imuFront=false,onAp=false,wifiBoard=true;
+let cur=null,pwTouched={},platformNow=null,imuFront=false,onAp=false,wifiBoard=true;
 const CONFIRM={defaults:"Erase the saved settings and go back to the build defaults?",reboot:"Reboot the unit now?",reconfigure_gnss:"Re-provision the GNSS receiver (UM98x: FRESET and the full sequence; ZED-F9P: check its settings and write them again where they differ)?",reconfigure_imu:"Run the IMU provisioning sequence again?",calib_reset:"Reset the whole IMU calibration to factory (all learned data and sets erased, no correction)? It applies at once and restarts the filter; the unit must be still."};
 function say(t,c){msg.textContent=t;msg.className=c||"";}
 const MAINT_NOTE=document.getElementById("maintnote").textContent;
@@ -201,7 +223,14 @@ const SHOW={
    * Bluetooth, and its W5500 is always on. Until it is known, shown. */
   wifi:()=>wifiBoard,
   noWifi:()=>!wifiBoard,
+  ntrip:()=>val("ntrip_on")==="on",
+  ntripCaster:()=>val("ntrip_on")==="on"&&val("ntrip_mode")==="ntrip",
+  /* The DNS server matters only on the W5500's lwIP (a plain Pico 2). */
+  ntripDns:()=>val("ntrip_on")==="on"&&!wifiBoard,
 };
+/* Write-only fields: sent only when typed in; the unit says whether one is set. */
+const PW={sta_password:["pwnote","set; empty = open network","none (open); empty = open network","sta_password_set"],
+          ntrip_pass:["ntpwnote","set; empty = none","none","ntrip_pass_set"]};
 function showFields(){for(const el of document.querySelectorAll("[data-show]"))el.hidden=!SHOW[el.dataset.show]();}
 /* What changing this field does. The TM171's position is the antenna lever
  * arm's base while it is the IMU in use (nav_params_from_settings()). */
@@ -255,7 +284,7 @@ function changedFields(){
   const o=[];
   for(const el of f.elements){
     if(!el.name)continue;
-    if(el.name==="sta_password"?pwTouched:(cur&&cur.settings[el.name]!==undefined&&String(cur.settings[el.name])!==el.value.trim()))o.push(el);
+    if(PW[el.name]?pwTouched[el.name]:(cur&&cur.settings[el.name]!==undefined&&String(cur.settings[el.name])!==el.value.trim()))o.push(el);
   }
   return o;
 }
@@ -279,7 +308,7 @@ function fill(d){
   cur=d;
   const s=d.settings;
   for(const el of f.elements){
-    if(!el.name||el.name==="sta_password")continue;
+    if(!el.name||PW[el.name])continue;
     if(s[el.name]!==undefined){
       el.value=s[el.name];
       const r=d.range&&d.range[el.name];
@@ -287,8 +316,8 @@ function fill(d){
     }
     el.classList.remove("changed");
   }
-  f.sta_password.value="";pwTouched=false;
-  document.getElementById("pwnote").textContent=s.sta_password_set?"set; empty = open network":"none (open); empty = open network";
+  pwTouched={};
+  for(const k in PW){f.elements[k].value="";document.getElementById(PW[k][0]).textContent=s[PW[k][3]]?PW[k][1]:PW[k][2];}
   let src="settings from "+(d.source==="flash"?"flash, record "+d.seq:"build defaults");
   if(d.reboot_pending.length)src+=" · reboot pending: "+d.reboot_pending.join(", ");
   document.getElementById("src").textContent=src;
@@ -348,7 +377,7 @@ async function send(params){
   say(t,/failed/.test(t)?"bad":(/reboot|already/.test(t)?"warn":"ok"));
 }
 f.addEventListener("input",e=>{
-  if(e.target.name==="sta_password")pwTouched=true;
+  if(PW[e.target.name])pwTouched[e.target.name]=true;
   if(cur&&e.target.name&&cur.settings[e.target.name]!==undefined)
     e.target.classList.toggle("changed",String(cur.settings[e.target.name])!==e.target.value.trim());
   update();
@@ -360,7 +389,7 @@ f.addEventListener("submit",e=>{
    * values (config_web.h), so a save from another tab in between is not
    * overwritten by this page's older copy. */
   const p={action:"save"};
-  for(const el of changedFields())p[el.name]=el.name==="sta_password"?el.value:el.value.trim();
+  for(const el of changedFields())p[el.name]=PW[el.name]?el.value:el.value.trim();
   send(p);
 });
 for(const b of document.querySelectorAll("button[data-a]")){

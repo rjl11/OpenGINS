@@ -74,6 +74,7 @@ static void set_state(f9p_t *g, f9p_state_t s, uint64_t now)
     g->step = 0;
     g->retries = 0;
     g->deadline_us = now;
+    g->obs_hz_sent = 0xFF; /* set again in RUN */
 }
 
 static bool send_frame(f9p_t *g, size_t len)
@@ -390,8 +391,31 @@ static void step_provision(f9p_t *g, uint64_t now)
     }
 }
 
+/* CFG-MSGOUT-UBX_RXM_RAWX_UART1 / _SFRBX_UART1 (interface description
+ * HPG 1.51): output every N navigation epochs, 0 = off. */
+#define KEY_MSGOUT_RAWX_UART1  0x209102a5u
+#define KEY_MSGOUT_SFRBX_UART1 0x20910232u
+
+void f9p_set_obs(f9p_t *g, unsigned hz)
+{
+    g->obs_hz_want = (hz == 1u || hz == 2u || hz == 5u || hz == 10u) ? (uint8_t)hz : 0u;
+}
+
+static void obs_step(f9p_t *g)
+{
+    if (g->obs_hz_sent == g->obs_hz_want || !uart_dma_tx_idle(g->port)) return;
+    /* The navigation rate is 10 Hz (CFG-RATE-MEAS 100 ms in the target). */
+    uint32_t every = g->obs_hz_want ? 10u / g->obs_hz_want : 0u;
+    ubx_cfg_item_t items[2] = { { KEY_MSGOUT_RAWX_UART1, every }, { KEY_MSGOUT_SFRBX_UART1, g->obs_hz_want ? 1u : 0u } };
+    if (send_frame(g, ubx_build_valset(g->tx, sizeof g->tx, UBX_LAYER_SET_RAM, items, 2))) {
+        g->obs_hz_sent = g->obs_hz_want;
+        if (g->cfg.verbose) printf("[f9p] raw observations %s\n", g->obs_hz_want ? "on" : "off");
+    }
+}
+
 static void step_run(f9p_t *g, uint64_t now)
 {
+    obs_step(g);
     if (now - g->last_rx_us > RUN_SILENCE_US) {
         if (g->cfg.verbose) printf("[f9p] silent for 5 s, detecting again\n");
         g->baud_idx = 0;

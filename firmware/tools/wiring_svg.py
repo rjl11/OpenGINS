@@ -5,7 +5,7 @@ Run from the repo root: python firmware/tools/wiring_svg.py docs/wiring.svg
 """
 import sys
 
-W, H = 1200, 1180
+W, H = 1200, 1200
 OX = 50
 P = 30                      # header pin pitch in the drawing
 Y0 = 190                    # y of pin 1 / pin 40
@@ -16,7 +16,7 @@ C = dict(
     tm="#2563eb", bmp="#15803d", um="#9333ea", v5="#dc2626", v3="#ea580c",
     gnd="#111827", swd_c="#f97316", swd_d="#ca8a04", ink="#1f2937",
     mute="#6b7280", board="#0b6b3a", board_edge="#064e2a", pad="#e5c55a",
-    box="#f8fafc", res="#f59e0b", flow="#0891b2", spd="#be185d",
+    box="#f8fafc", res="#f59e0b", flow="#0891b2", spd="#be185d", sd="#0d9488",
 )
 
 out = []
@@ -98,8 +98,8 @@ left = {1: "GP0", 2: "GP1", 3: "GND", 4: "GP2", 5: "GP3", 6: "GP4", 7: "GP5", 8:
 right = {40: "VBUS", 39: "VSYS", 38: "GND", 37: "3V3_EN", 36: "3V3(OUT)", 35: "ADC_VREF", 34: "GP28",
          33: "GND", 32: "GP27", 31: "GP26", 30: "RUN", 29: "GP22", 28: "GND", 27: "GP21", 26: "GP20",
          25: "GP19", 24: "GP18", 23: "GND", 22: "GP17", 21: "GP16"}
-used_l = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 14, 15, 16, 17, 18}
-used_r = {40, 38, 36}
+used_l = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+used_r = {40, 38, 36, 34}
 reserved = {27, 26, 25, 24, 22, 21}
 
 for pin, name in left.items():
@@ -222,6 +222,28 @@ for pin, row, jx, lab, col in [(16, 17, 425, "A (Hall, ISO 11786)", C["spd"]), (
 text(470, ly(16) - 7, "speed input A", 10, "middle", C["spd"])
 text(480, ly(17) - 7, "B", 10, "middle", C["spd"])
 
+# ---------------- microSD card (optional, SD card log) ----------------
+# SCK (GP14) and MOSI (GP15) run left past the speed sensor's jogs and down
+# to the card module below it; CS (GP9) is a net label (a wire would cross the
+# flow and speed rows); MISO (GP28) is on the right header.
+SDX0, SDX1 = 40, 300
+SDY0 = ly(20) + 34
+box(SDX0, SDY0, SDX1, SDY0 + 120, "microSD card (optional)",
+    ["3.3 V module, no level shifter; exFAT", "CS ← GP9 (pin 12) · DO → GP28 (pin 34)"], C["sd"])
+for pin, x, row_y, lab in [(19, 496, SDY0 + 42, "CLK ← GP14"), (20, 486, SDY0 + 58, "DI ← GP15 (MOSI)")]:
+    wire([(LPAD, ly(pin)), (x, ly(pin)), (x, row_y), (SDX1, row_y)], C["sd"], 2.2)
+    pinlabel(SDX1 - 8, row_y, lab, "end")
+    arrow(SDX1 + 60, row_y, C["sd"], "l")
+text((SDX1 + 486) / 2, SDY0 + 36, "SPI1 · 25 MHz", 10, "middle", C["sd"])
+y12 = ly(12)
+wire([(LPAD, y12), (LPAD - 40, y12)], C["sd"], 2.2)
+a(f'<rect x="{LPAD - 82}" y="{y12 - 9}" width="42" height="18" rx="4" fill="{C["sd"]}"/>')
+text(LPAD - 61, y12 + 4, "SD CS", 9.5, "middle", "#fff", "bold")
+y34 = ry(34)
+wire([(RPAD, y34), (BX1 + 50, y34)], C["sd"], 2.2)
+arrow(BX1 + 30, y34, C["sd"], "l")
+text(BX1 + 58, y34 + 4, "GP28 ← microSD DO (MISO), SPI1 RX (optional)", 11, fill=C["sd"], weight="bold")
+
 # ---------------- Power pins on the right ----------------
 for pin, lab, col in [(40, "5V", C["v5"]), (38, "GND", C["gnd"])]:
     y = ry(pin)
@@ -283,6 +305,8 @@ notes = [
     "(GP11 pull-up, STROBE- to GND).",
     "Speed input: never wire a 12 V tractor signal straight to GP12/GP13. One Hall pickup or ISO 11786 signal (130 pulses/m) on A; "
     "a quadrature encoder on A and B.",
+    "microSD: 3V3 and GND from the Pico (pin 36 / any GND), 10 µF + 100 nF at the socket, 10 kΩ pull-ups on DO, DAT1 and DAT2. "
+    "Use a hinged or latching socket on a tractor.",
 ]
 for i, n in enumerate(notes):
     text(-2, NY + 48 + i * 19, "• " + n, 11.5)

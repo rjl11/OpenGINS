@@ -132,11 +132,15 @@ function sensors(d){
     /* The receiver may get RTCM on another of its ports (COM3 from a PC,
      * COM2 from the companion): its own correction age says so. */
     const rx=g&&g.state==="run"&&/^(rtk|dgps|ppp)/.test(g.fix||"")&&has(g.age_s)&&g.age_s>=0;
-    add("corr",a?chip(age!==null&&age<3?"ok":"warn","Corrections",a==="ethernet"?"Ethernet":a==="usb"?"USB":"Bluetooth",
+    add("corr",a?chip(age!==null&&age<3?"ok":"warn","Corrections",a==="ethernet"?"Ethernet":a==="usb"?"USB":a==="ntrip"?"NTRIP":"Bluetooth",
         (age!==null?f(age,1," s ago"):"no frame yet")+" · "+src.frames+" frames"):
       rx?chip(g.age_s<5?"ok":"warn","Corrections","receiver",f(g.age_s,1," s old")+" · on another receiver port, not through this unit"):
-      chip("off","Corrections","none",r.mode==="auto"?"no RTCM from Bluetooth, USB or Ethernet":"no RTCM from "+r.mode));
+      chip("off","Corrections","none",r.mode==="auto"?"no RTCM from Bluetooth, USB, Ethernet or NTRIP":"no RTCM from "+r.mode));
   }
+  const nt=d.ntrip;
+  if(nt&&nt.state!=="off"&&nt.state!=="not running")
+    add("ntrip",nt.state==="streaming"?chip(nt.frames>0?"ok":"warn","NTRIP",nt.frames>0?"streaming":"connected",nt.caster+(nt.mount?"/"+nt.mount:"")+" · "+nt.frames+" frames"):
+      chip(nt.state==="gave up"?"bad":"warn","NTRIP",nt.state,nt.message||nt.caster));
   /* What this platform needs first moves to the top; the rest keeps its order. */
   const pri=CHIP_FIRST[d.platform]||CHIP_DEFAULT,rank=k=>{const x=pri.indexOf(k);return x<0?pri.length:x;};
   o.sort((x,y)=>rank(x[0])-rank(y[0]));

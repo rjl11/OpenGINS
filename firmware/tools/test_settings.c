@@ -32,6 +32,26 @@ int main(void)
     CHECK(s.nmea_rate_hz == APP_NMEA_RATE_HZ && s.nmea_eth == APP_NMEA_ETH &&
           s.nmea_eth_port == APP_NMEA_ETH_PORT);
     CHECK(s.ntp_server == APP_NTP_SERVER);
+    /* Version 17: the SD log. */
+    CHECK(s.sd_log == APP_SD_LOG && s.sd_raw_imu == APP_SD_RAW_IMU && s.sd_raw_gnss == APP_SD_RAW_GNSS &&
+          s.sd_rtcm == APP_SD_RTCM && s.sd_file_mib == APP_SD_FILE_MIB);
+    /* Version 18: raw observations. */
+    CHECK(s.gnss_raw_obs_hz == APP_GNSS_RAW_OBS_HZ);
+    {
+        settings_t b = s;
+        b.gnss_raw_obs_hz = 3;
+        CHECK(settings_validate(&b) != NULL);
+        b.gnss_raw_obs_hz = 10;
+        CHECK(settings_validate(&b) == NULL);
+    }
+    {
+        settings_t b = s;
+        b.sd_file_mib = 8;
+        CHECK(settings_validate(&b) != NULL);
+        b.sd_file_mib = 256;
+        b.sd_log = 2;
+        CHECK(settings_validate(&b) != NULL);
+    }
     CHECK(settings_validate(&s) == NULL);
     static const unsigned k_ok[] = { 1, 2, 5, 10, 20, 50 }, k_bad[] = { 0, 3, 4, 15, 25, 40, 100 };
     for (unsigned i = 0; i < sizeof k_ok / sizeof k_ok[0]; i++) {

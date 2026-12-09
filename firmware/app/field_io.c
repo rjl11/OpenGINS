@@ -9,6 +9,7 @@
 #include "nav_api.h"
 #include "pulse_in.h"
 #include "speed_ppm.h"
+#include "log_rec.h"
 #include "usb_log.h"
 
 /* ---- speed input -------------------------------------------------------- */
@@ -59,7 +60,7 @@ static void speed_edge(const pulse_edge_t *e)
     }
     s_last_lv = lv;
     s_have_lv = true;
-    usb_log_speed_edge(e);
+    log_rec_speed_edge(e->t_us, e->levels);
 }
 
 void field_io_gnss(const um980_nav_t *g)
@@ -143,7 +144,7 @@ static void flow_frame(const flow_frame_t *f)
 {
     if (f->type == FLOW_MSG_IMU_BATCH) {
         if (s_imu_batch_fn != NULL) s_imu_batch_fn(f->payload, f->len, f->t_arrival_us);
-        usb_log_flow_frame(f);
+        log_rec_flow_frame(f);
         return;
     }
     if (!s_flow_on) return;
@@ -156,7 +157,7 @@ static void flow_frame(const flow_frame_t *f)
         s_fl.have_last_cv = true;
         if (flow_nav_cam_vel(&s_fn, &s_fl.last_cv, f->t_arrival_us, &sp)) push_flow(&sp);
     }
-    usb_log_flow_frame(f);
+    log_rec_flow_frame(f);
 }
 
 /* ---- public ------------------------------------------------------------- */
@@ -269,7 +270,7 @@ bool field_io_poll(uint64_t now)
         else if (ev.kind == FLOW_EV_GAP) s_fw.gaps++;
         else if (ev.level == 0) s_fw.strobes++; /* falling = exposure start */
         flow_nav_event(&s_fn, &ev);
-        usb_log_flow_event(&ev);
+        log_rec_flow_event(&ev);
         worked = true;
     }
     flow_frame_t f;

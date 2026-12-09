@@ -10,7 +10,7 @@ GNSS + IMU fusion firmware for a universal navigation unit: agriculture (AgOpenG
 - **Standalone basics:** IMU (TM210, UART0, `plans/imu-tm210-config.md`; never send it calibration commands) and GNSS (UM980 / UM982 or u-blox ZED-F9P, detected at boot on UART1 = the receiver's COM1, `plans/gnss-um98x-config.md`, `plans/gnss-ublox-f9p.md`). Barometer (BMP581), W5500 Ethernet, front camera unit, wheel speed and the pole's TF-Luna lidar are optional and may be missing at boot or run time. Configuration is over the web page only (`plans/web-config-server.md`).
 - **Receiver rule:** the Pico uses only COM1 (commands, logs and RTCM in); never lock a receiver port (`CONFIG RXTYPE` risks bricking it). The MCU configures the receiver itself at boot.
 - **Filter:** INSLIB `nav_suite` (`external/INSLIB`, our fork; `plans/inslib-nav-suite.md`). No heap, ~13 KB worst-case stack.
-- **Outputs and links:** BLE NUS to SW Maps on the pole (`plans/rtcm-over-bluetooth.md`), `$PAOGI` on USB / UDP for AgOpenGPS, W5500 UDP (`plans/ethernet-w5500-agopenweb.md`; SPI0 GP16–21 are reserved for it), Wi-Fi web server (station, falling back to the open AP `OpenGINS`).
+- **Outputs and links:** BLE NUS to SW Maps on the pole (`plans/rtcm-over-bluetooth.md`), `$PAOGI` on USB / UDP for AgOpenGPS, W5500 UDP (`plans/ethernet-w5500-agopenweb.md`; SPI0 GP16–21 are reserved for it), Wi-Fi web server (station, falling back to the open AP `OpenGINS`), and the unit's own NTRIP client over Wi-Fi or the W5500 (`plans/ntrip-client.md`).
 
 ## Core split (all firmware code)
 

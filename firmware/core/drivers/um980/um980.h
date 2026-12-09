@@ -138,7 +138,13 @@ typedef struct {
     int       log_lines;
     uint32_t  log_seen;
     bool      log_bad;
+    int       log_extra;     /* listed observation / ephemeris logs (ignored) */
     uint32_t  win_nav0;
+
+    /* Raw observations for the SD log (um980_set_obs()), in RAM only. */
+    uint8_t   obs_hz_want;   /* 0 = off                                      */
+    uint8_t   obs_hz_sent;   /* what the receiver has; 0xFF = unknown         */
+    uint8_t   obs_pc;        /* next command of the sequence                  */
 
     uint64_t  rate_win_end_us;
     uint32_t  rate_count;
@@ -161,6 +167,14 @@ bool um980_take_heading(um980_t *g, um980_heading_t *out);
 
 /* Starts detection and provisioning again (the "Reconfigure GNSS" action). */
 void um980_reconfigure(um980_t *g);
+
+/* Raw observations on COM1 for post-processing (the SD log's RAW_GNSS,
+ * plans/sd-card-logging.md): OBSVMCMPB at hz (1, 2, 5 or 10; 0 = off) and the
+ * GPS, GLONASS, Galileo, BDS (B1I and B1C) and QZSS ephemerides on change,
+ * sent in state RUN only and never saved, so the boot check (which ignores
+ * these logs in UNILOGLIST) is unchanged. Applied again after every
+ * detection or provisioning. */
+void um980_set_obs(um980_t *g, unsigned hz);
 
 /* Queues one command line (CR LF is added). */
 bool um980_send_line(um980_t *g, const char *line);

@@ -17,6 +17,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "hardware/clocks.h"
 #include "pico/stdlib.h"
@@ -49,6 +50,7 @@
 #include "paogi.h"
 #include "pole_mount.h"
 #include "position.h"
+#include "fault_guard.h"
 #include "reset_reason.h"
 #include "settings.h"
 #include "tfluna.h"
@@ -59,6 +61,8 @@
 #include "ntp_server.h"
 #include "port_pps.h"
 #include "um980.h"
+#include "log_rec.h"
+#include "sd_log.h"
 #include "usb_log.h"
 #if APP_BT_BUILT
 #include "bt/bt_nus.h"
@@ -76,6 +80,11 @@
 #else
 #define APP_FRONT_WIFI 0
 #endif
+/* The NTRIP client runs on the web server's lwIP (app/ntrip.h). */
+#include "ntrip.h"
+#define APP_NTRIP_BUILT 1
+#else
+#define APP_NTRIP_BUILT 0
 #endif
 
 #define IMU_RX_BITS         13 /* 8 KB, about 146 ms at 56 kB/s (raw + Status) */
@@ -615,7 +624,9 @@ static eth_rtcm_result_t rtcm_offer(unsigned src, const uint8_t *frame, size_t l
     if (!rtcm_src_accept(&s_rtcm_src, src, time_us_64())) {
         return ETH_RTCM_NOT_SELECTED;
     }
-    return gnss_rx_send_rtcm(frame, len) ? ETH_RTCM_FORWARDED : ETH_RTCM_REFUSED;
+    if (!gnss_rx_send_rtcm(frame, len)) return ETH_RTCM_REFUSED;
+    log_rec_rtcm_in(time_us_64(), src, frame, (uint32_t)len);
+    return ETH_RTCM_FORWARDED;
 }
 
 static eth_rtcm_result_t rtcm_from_eth(const uint8_t *frame, size_t len)
@@ -626,6 +637,90 @@ static eth_rtcm_result_t rtcm_from_eth(const uint8_t *frame, size_t len)
 static eth_rtcm_result_t rtcm_from_usb(const uint8_t *frame, size_t len)
 {
     return rtcm_offer(RTCM_SRC_USB, frame, len);
+}
+
+#if APP_NTRIP_BUILT
+static bool s_ntrip_on; /* the client was started (lwIP runs) */
+
+static eth_rtcm_result_t rtcm_from_ntrip(const uint8_t *frame, size_t len)
+{
+    return rtcm_offer(RTCM_SRC_NTRIP, frame, len);
+}
+#endif
+
+/* Raw UART bytes into LOG_RAW_IMU / LOG_RAW_GNSS (the SD log): what the
+ * parsers read from the DMA ring this pass, taken from the ring after them,
+ * so the bytes are recorded exactly once and in order. A flush, baud change
+ * or lapped ring (rx_resets) skips the span. */
+typedef struct {
+    uint32_t rd, resets;
+} raw_tap_t;
+static raw_tap_t s_tap_imu, s_tap_gnss;
+
+static void raw_tap(uart_dma_t *u, raw_tap_t *tp, unsigned type)
+{
+    uint32_t rd = u->rx_rd;
+    if (u->rx_resets != tp->resets || !log_rec_wants(type)) {
+        tp->resets = u->rx_resets;
+        tp->rd = rd;
+        return;
+    }
+    const uint64_t t = u->rx_snap_us;
+    if (rd < tp->rd) { /* wrapped */
+        log_rec_raw(type, t, &u->rx_buf[tp->rd], u->rx_mask + 1u - tp->rd);
+        tp->rd = 0;
+    }
+    log_rec_raw(type, t, &u->rx_buf[tp->rd], rd - tp->rd);
+    tp->rd = rd;
+}
+
+/* CONFIG records at the start of each SD file (sd_log.h): who wrote the log
+ * and with which settings. */
+static void sd_config_records(log_sink_t *sink)
+{
+    char t[512];
+    char fw[32];
+    const char *fws = gnss_rx_firmware(fw, sizeof fw);
+    int n = snprintf(t, sizeof t,
+                     "fw=%s\nfw_date=%s\nboard=%s\nplatform=%s\nsys_hz=%lu\ngnss_model=%s\ngnss_firmware=%s\n"
+                     "gnss_antenna=%s\nimu=%s\nsettings_version=%u\n",
+                     app_fw_version, app_fw_date, APP_BOARD_NAME,
+                     settings_platform_name(settings_platform(&s_boot_settings)),
+                     (unsigned long)clock_get_hz(clk_sys), model_name() ? model_name() : "",
+                     fws ? fws : "", gnss_rx_dual() ? "dual" : "single", tm210_state_name(tm210_state(&s_imu)),
+                     (unsigned)SETTINGS_VERSION);
+    if (n > 0) log_rec_config(sink, LOG_CFG_TEXT, (const uint8_t *)t, (uint32_t)(n < (int)sizeof t ? n : (int)sizeof t - 1));
+    uint8_t b[2u + sizeof(settings_t)];
+    const uint16_t v = SETTINGS_VERSION;
+    memcpy(b, &v, 2);
+    memcpy(&b[2], &s_settings, sizeof s_settings);
+    log_rec_config(sink, LOG_CFG_SETTINGS, b, sizeof b);
+}
+
+/* File times on the card from the GNSS time (FAT layout, local = UTC). */
+static uint32_t sd_fattime(void)
+{
+    gnss_time_utc_t u;
+    uint64_t now = time_us_64();
+    if (gnss_time_utc(&s_gtime, now, now, &u) == GNSS_TIME_NONE) return 0;
+    time_t unix_s = (time_t)(u.ntp_s - 2208988800u);
+    struct tm tm;
+    if (gmtime_r(&unix_s, &tm) == NULL || tm.tm_year < 80) return 0;
+    return ((uint32_t)(tm.tm_year - 80) << 25) | ((uint32_t)(tm.tm_mon + 1) << 21) | ((uint32_t)tm.tm_mday << 16) |
+           ((uint32_t)tm.tm_hour << 11) | ((uint32_t)tm.tm_min << 5) | ((uint32_t)tm.tm_sec / 2u);
+}
+
+static void sd_apply(const settings_t *s)
+{
+    sd_log_config_t c = {
+        .on = s->sd_log != 0,
+        .raw_imu = s->sd_raw_imu != 0,
+        .raw_gnss = s->sd_raw_gnss != 0,
+        .rtcm = s->sd_rtcm != 0,
+        .file_mib = s->sd_file_mib,
+    };
+    sd_log_configure(&c);
+    gnss_rx_set_obs(s->gnss_raw_obs_hz);
 }
 
 /* Bluetooth runs this boot: a Pico 2 W on the survey pole (the platform in
@@ -1059,6 +1154,26 @@ static void print_usb(uint64_t now)
     printf("\n");
 }
 
+/* The SD line: the SD card log (sd_log.h), while it is on or has an error. */
+static void print_sd(void)
+{
+    sd_log_status_t d;
+    sd_log_status(&d);
+    if (strcmp(d.state, "off") == 0 && d.errors == 0) return;
+    printf("SD    %-15s", d.state);
+    if (d.card) printf(" %lu MiB %s", (unsigned long)d.card_mib, d.fs);
+    if (d.file_num) {
+        printf("  LOG%05lu %lu/%lu MiB  %lu B/s  free %lu MiB", (unsigned long)d.file_num,
+               (unsigned long)(d.file_used_kib / 1024u), (unsigned long)d.file_mib, (unsigned long)d.bytes_per_s,
+               (unsigned long)d.free_mib);
+    }
+    printf("  ring %lu/%lu  busy max %lu us  fs max %lu us  dropped %lu B  errors %lu",
+           (unsigned long)d.ring_max, (unsigned long)d.ring_size, (unsigned long)d.busy_max_us,
+           (unsigned long)d.fs_step_max_us, (unsigned long)d.dropped_bytes, (unsigned long)d.errors);
+    if (d.last_error[0] && strcmp(d.last_error, d.state) != 0) printf(" (%s)", d.last_error);
+    printf("\n");
+}
+
 /* The FRONT line: the front camera unit on Ethernet or Wi-Fi, or the beacon
  * while there is none. */
 static void print_front(uint64_t now)
@@ -1150,7 +1265,9 @@ static void print_ntp(uint64_t now)
 static void print_rtcm(uint64_t now)
 {
     const rtcm_src_t *r = &s_rtcm_src;
-    if (r->s[RTCM_SRC_ETH].t_last == 0 && r->s[RTCM_SRC_BT].t_last == 0) return;
+    bool any = false;
+    for (int k = 0; k < RTCM_SRC_N; k++) any |= r->s[k].t_last != 0;
+    if (!any) return;
     int a = rtcm_src_active(r, now);
     gnss_rx_stats_t gs_s;
     gnss_rx_stats(&gs_s);
@@ -1208,8 +1325,12 @@ static void print_status(uint64_t now, uint32_t baro_hz)
     print_eth(now);
     print_bt(now);
     print_usb(now);
+    print_sd();
     print_front(now);
     print_rtcm(now);
+#if APP_NTRIP_BUILT
+    if (s_ntrip_on) ntrip_client_print(now);
+#endif
     print_ntp(now);
 
     printf("IMU   %-15s %4lu Hz  crc %lu  gaps %lu  ", tm210_state_name(tm210_state(&s_imu)),
@@ -1602,6 +1723,34 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     {
         usb_log_status_t u;
         usb_log_status(&u, now);
+        sd_log_status_t d;
+        sd_log_status(&d);
+        jw_obj(&w, "sd");
+        jw_str(&w, "state", d.state);
+        jw_bool(&w, "card", d.card);
+        jw_int(&w, "card_mib", d.card_mib);
+        jw_str(&w, "fs", d.fs);
+        jw_int(&w, "free_mib", d.free_mib);
+        jw_int(&w, "file", d.file_num);
+        jw_int(&w, "file_mib", d.file_mib);
+        jw_int(&w, "file_used_kib", d.file_used_kib);
+        jw_int(&w, "files_made", d.files_made);
+        jw_int(&w, "files_deleted", d.files_deleted);
+        jw_int(&w, "bytes_per_s", d.bytes_per_s);
+        jw_int(&w, "ring_used", d.ring_used);
+        jw_int(&w, "ring_max", d.ring_max);
+        jw_int(&w, "busy_max_us", d.busy_max_us);
+        jw_arr(&w, "busy_hist");
+        for (int i = 0; i < 6; i++) jw_int(&w, NULL, d.busy_hist[i]);
+        jw_end(&w, ']');
+        jw_int(&w, "fs_step_max_us", d.fs_step_max_us);
+        jw_int(&w, "dropped_bytes", d.dropped_bytes);
+        jw_int(&w, "dropped_recs", d.dropped_recs);
+        jw_int(&w, "errors", d.errors);
+        jw_str(&w, "last_error", d.last_error);
+        if (d.minutes_left >= 0) jw_int(&w, "minutes_left", d.minutes_left);
+        else jw_null(&w, "minutes_left");
+        jw_end(&w, '}');
         jw_obj(&w, "usb");
         jw_bool(&w, "nmea_on", u.nmea_on);
         jw_int(&w, "nmea_sent", u.nmea_lines);
@@ -1720,6 +1869,9 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         jw_int(&w, "com1_refused", gs2->rtcm_dropped);
         jw_end(&w, '}');
     }
+#if APP_NTRIP_BUILT
+    if (s_ntrip_on) ntrip_client_json(&w, now);
+#endif
 
     jw_obj(&w, "imu");
     jw_str(&w, "state", tm210_state_name(tm210_state(&s_imu)));
@@ -2373,7 +2525,7 @@ static void front_batch(const uint8_t *payload, size_t len, uint64_t t_arrival_u
         memcpy(n.gyr, smp[i].gyr, sizeof n.gyr);
         nav_push_imu(&n);
         field_io_imu(&n);
-        usb_log_imu(&n, false);
+        log_rec_imu(&n, false);
         paogi_gyro(n.gyr);
     }
 }
@@ -2423,7 +2575,11 @@ static void apply_live(const settings_t *s)
     eth_apply_settings(io_settings(s));
     front_cfg_apply(io_settings(s));
     rtcm_src_set_mode(&s_rtcm_src, s->rtcm_src);
+#if APP_NTRIP_BUILT
+    if (s_ntrip_on) ntrip_client_apply(s, time_us_64());
+#endif
     ntp_server_enable(&s_ntp, s->ntp_server != 0);
+    sd_apply(s);
     if (s->nmea_usb != s_settings.nmea_usb) usb_nmea_apply(s);
     {
         const float k = 0.017453293f;
@@ -2512,8 +2668,57 @@ static void handle_config_cmd(uint64_t now)
 }
 #endif
 
+/* Boot reports, kept out of main(): their status structs (about 1.3 KB)
+ * would otherwise stay in main's frame under every call the loop makes. */
+static __noinline void print_boot_calib(void)
+{
+    imu_calib_status_t cs;
+    imu_calib_status(&cs);
+    printf("[calib] %s (record %lu)", cs.boot_note, (unsigned long)cs.rec_seq);
+    if (cs.applied) {
+        printf(": b0 %.4f %.4f %.4f deg/s at %.0f C, k %.5f %.5f %.5f deg/s/C",
+               (double)cs.use.b0[0] * DEG, (double)cs.use.b0[1] * DEG,
+               (double)cs.use.b0[2] * DEG, (double)APP_CALIB_T_REF_C,
+               (double)cs.use.k[0] * DEG, (double)cs.use.k[1] * DEG,
+               (double)cs.use.k[2] * DEG);
+    }
+    printf("\n");
+    printf("[calib] accelerometer: %s", cs.acc_boot_note);
+    if (cs.acc_applied) {
+        const float *q = cs.acc_use.p;
+        printf(" (%lu poses): scale %.4f %.4f %.4f  mis %.3f %.3f %.3f deg  bias %.4f %.4f %.4f m/s2",
+               (unsigned long)cs.acc_poses, (double)q[ACAL_SX], (double)q[ACAL_SY],
+               (double)q[ACAL_SZ], (double)q[ACAL_MXY] * DEG, (double)q[ACAL_MXZ] * DEG,
+               (double)q[ACAL_MYZ] * DEG, (double)q[ACAL_BX], (double)q[ACAL_BY],
+               (double)q[ACAL_BZ]);
+    }
+    printf("\n");
+    printf("[calib] magnetometer: %s\n", cs.mag_boot_note);
+    printf("[calib] gyro matrix: %s", cs.gyr_m_boot_note);
+    if (cs.gyr_m_applied) {
+        const float *g = cs.gyr_m;
+        printf(": %.5f %.5f %.5f / %.5f %.5f %.5f / %.5f %.5f %.5f", (double)g[0], (double)g[1],
+               (double)g[2], (double)g[3], (double)g[4], (double)g[5], (double)g[6], (double)g[7],
+               (double)g[8]);
+    }
+    printf("\n");
+}
+
+static __noinline void print_boot_pole(void)
+{
+    pole_mount_status_t ps;
+    pole_mount_status(&ps);
+    printf("[calib] pole axis: %s (record %lu)", ps.note, (unsigned long)ps.rec_seq);
+    if (ps.applied) {
+        printf(": tilt %.2f deg toward %.0f deg in the IMU x/y", (double)ps.use_tilt_deg,
+               (double)ps.use_azim_deg);
+    }
+    printf("\n");
+}
+
 int main(void)
 {
+    fault_guard_init_core0(); /* a stack overflow faults and reboots (fault_guard.h) */
     mem_stats_init(); /* paint core 0's stack first, while it is shallow */
     reset_reason_init();
     stdio_init_all();
@@ -2558,38 +2763,7 @@ int main(void)
 
     /* Learned gyro calibration: this boot's correction, before nav_start(). */
     imu_calib_init(s_settings.gyr_psd, s_settings.acc_psd, settings_platform(&s_settings));
-    {
-        imu_calib_status_t cs;
-        imu_calib_status(&cs);
-        printf("[calib] %s (record %lu)", cs.boot_note, (unsigned long)cs.rec_seq);
-        if (cs.applied) {
-            printf(": b0 %.4f %.4f %.4f deg/s at %.0f C, k %.5f %.5f %.5f deg/s/C",
-                   (double)cs.use.b0[0] * DEG, (double)cs.use.b0[1] * DEG,
-                   (double)cs.use.b0[2] * DEG, (double)APP_CALIB_T_REF_C,
-                   (double)cs.use.k[0] * DEG, (double)cs.use.k[1] * DEG,
-                   (double)cs.use.k[2] * DEG);
-        }
-        printf("\n");
-        printf("[calib] accelerometer: %s", cs.acc_boot_note);
-        if (cs.acc_applied) {
-            const float *q = cs.acc_use.p;
-            printf(" (%lu poses): scale %.4f %.4f %.4f  mis %.3f %.3f %.3f deg  bias %.4f %.4f %.4f m/s2",
-                   (unsigned long)cs.acc_poses, (double)q[ACAL_SX], (double)q[ACAL_SY],
-                   (double)q[ACAL_SZ], (double)q[ACAL_MXY] * DEG, (double)q[ACAL_MXZ] * DEG,
-                   (double)q[ACAL_MYZ] * DEG, (double)q[ACAL_BX], (double)q[ACAL_BY],
-                   (double)q[ACAL_BZ]);
-        }
-        printf("\n");
-        printf("[calib] magnetometer: %s\n", cs.mag_boot_note);
-        printf("[calib] gyro matrix: %s", cs.gyr_m_boot_note);
-        if (cs.gyr_m_applied) {
-            const float *g = cs.gyr_m;
-            printf(": %.5f %.5f %.5f / %.5f %.5f %.5f / %.5f %.5f %.5f", (double)g[0], (double)g[1],
-                   (double)g[2], (double)g[3], (double)g[4], (double)g[5], (double)g[6], (double)g[7],
-                   (double)g[8]);
-        }
-        printf("\n");
-    }
+    print_boot_calib();
 
     /* Pole axis (pole_mount.h): this boot's axis, before nav_start(). */
     {
@@ -2599,14 +2773,7 @@ int main(void)
          * planted episodes come then, so nothing new is learned. */
         pole_mount_init(plat == APP_PLATFORM_POLE && (h > 0.0f || settings_rodless(&s_settings, plat)),
                         s_settings.ant_height_m);
-        pole_mount_status_t ps;
-        pole_mount_status(&ps);
-        printf("[calib] pole axis: %s (record %lu)", ps.note, (unsigned long)ps.rec_seq);
-        if (ps.applied) {
-            printf(": tilt %.2f deg toward %.0f deg in the IMU x/y", (double)ps.use_tilt_deg,
-                   (double)ps.use_azim_deg);
-        }
-        printf("\n");
+        print_boot_pole();
     }
 
 #if APP_WEB_BUILT
@@ -2645,6 +2812,12 @@ int main(void)
 #endif
         config_web_init();
         config_web_publish(&s_settings, &s_boot_settings, s_settings_from_flash, NULL);
+        if (web_ok) {
+            /* Its session waits for a network; started by the settings. */
+            ntrip_client_init(rtcm_from_ntrip);
+            s_ntrip_on = true;
+            ntrip_client_apply(&s_settings, time_us_64());
+        }
         printf("[web] init %s in %lu ms\n", web_ok ? "done" : "failed",
                (unsigned long)((time_us_64() - t_web) / 1000u));
     }
@@ -2735,8 +2908,11 @@ int main(void)
     }
     eth_apply_settings(io_settings(&s_settings));
     front_cfg_apply(io_settings(&s_settings));
+    log_rec_init();
     usb_log_init();
     usb_log_set_rtcm(rtcm_from_usb);
+    if (!sd_log_init(sd_config_records, sd_fattime)) printf("[sd] no free DMA channel: SD log off\n");
+    sd_apply(&s_settings);
     usb_nmea_apply(&s_settings);
 
     nav_antenna_t ant_sent = dual_set ? NAV_ANT_DUAL : NAV_ANT_SINGLE;
@@ -2765,13 +2941,14 @@ int main(void)
             if (s_isrc.src == IMU_SRC_ROOF) {
                 nav_push_imu(&n);
                 field_io_imu(&n);
-                usb_log_imu(&n, is.gap);
+                log_rec_imu(&n, is.gap);
                 paogi_gyro(n.gyr);
             }
             noise_push(&is);
             s_last_imu = is;
             worked = true;
         }
+        raw_tap(&s_imu_port, &s_tap_imu, LOG_RAW_IMU);
         imu_source_poll(time_us_64());
 
         /* GNSS: epochs flow once the receiver is configured. */
@@ -2782,7 +2959,7 @@ int main(void)
             bool have_nav = gnss_rx_poll(&gn);
             if (gnss_rx_take_heading(&gh)) {
                 glue_heading(&gh, &s_settings);
-                usb_log_heading(&gh);
+                log_rec_heading(&gh);
                 s_last_hdg = gh;
                 s_have_hdg = true;
                 worked = true;
@@ -2794,16 +2971,24 @@ int main(void)
             gnss_time_epoch(&s_gtime, gn.week, gn.tow_ms, gn.t_valid_us, gn.t_from_pps,
                             gn.sol_status == UM980_SOL_COMPUTED, gn.leap_s);
             glue_gnss(&gn);
-            usb_log_gnss(&gn);
+            log_rec_gnss(&gn);
             field_io_gnss(&gn);
             s_last_nav = gn;
             s_have_nav = true;
+#if APP_NTRIP_BUILT
+            if (s_ntrip_on) {
+                gnss_rx_stats_t ns;
+                gnss_rx_stats(&ns);
+                ntrip_client_note_fix(&gn, gga_quality(gn.pos_type), ns.dop_valid ? ns.hdop : 0.0f);
+            }
+#endif
             if (gn.pos_usable) {
                 s_undulation_m = gn.undulation_m;
                 s_have_undulation = true;
             }
             worked = true;
         }
+        raw_tap(&s_gnss_port, &s_tap_gnss, LOG_RAW_GNSS);
         /* Once the receiver is identified, the filter follows the effective
          * mode. That differs from the setting only when dual is set and a
          * UM980 is fitted. */
@@ -2834,7 +3019,7 @@ int main(void)
             if (bmp581_poll(&s_baro, &bs)) {
                 nav_baro_t b = { .t_us = bs.t_us, .pressure_pa = bs.pressure_pa };
                 nav_push_baro(&b);
-                usb_log_baro(bs.t_us, bs.pressure_pa, bs.temperature_c);
+                log_rec_baro(bs.t_us, bs.pressure_pa, bs.temperature_c);
                 s_last_baro = bs;
                 worked = true;
             } else if (bmp581_stuck(&s_baro, now) && now >= next_baro_try) {
@@ -2857,7 +3042,7 @@ int main(void)
             tfluna_sample_t ls;
             if (tfluna_poll(&s_lidar, now, &ls)) {
                 lidar_range_push(&s_lidar_rng, ls.t_us, ls.range_m, ls.status == TFLUNA_OK_RANGE);
-                usb_log_lidar(ls.t_us, ls.range_m, ls.amp, (uint8_t)ls.status);
+                log_rec_lidar(ls.t_us, ls.range_m, ls.amp, (uint8_t)ls.status);
                 s_last_lidar = ls;
                 s_have_lidar = true;
                 worked = true;
@@ -2881,7 +3066,7 @@ int main(void)
         /* Wheel-speed edges and the flow link (field_io.h), then the USB
          * log: the filter output when core 1 published, commands, sending. */
         worked |= field_io_poll(now);
-        if (usb_log_on()) {
+        if (log_rec_wants(LOG_NAV) || log_rec_wants(LOG_NAV_DEBUG)) {
             /* At 10 Hz also while core 1 publishes faster for the NMEA
              * stream, so the log's NAV records keep their rate. */
             static uint32_t s_nav_seq;
@@ -2891,10 +3076,15 @@ int main(void)
                 s_nav_seq = seq;
                 nav_output_t o;
                 nav_get_output(&o);
-                if (out_due(&s_nav_last, o.t_us, OUT_10HZ_US, s_pub_us / 2u)) usb_log_nav(&o);
+                if (out_due(&s_nav_last, o.t_us, OUT_10HZ_US, s_pub_us / 2u)) {
+                    log_rec_nav(&o);
+                    log_rec_nav_debug(&o);
+                }
             }
         }
+        log_rec_poll(now);
         worked |= usb_log_poll(now);
+        worked |= sd_log_poll(now);
         worked |= eth_poll(now);
 #if APP_BT_BUILT
         if (s_bt_on) {
@@ -2935,6 +3125,9 @@ int main(void)
         if (s_web_on) {
             web_poll(now);
             handle_config_cmd(now);
+        }
+        if (s_ntrip_on) {
+            worked |= ntrip_client_poll(now);
         }
         if (s_reboot_at != 0 && now >= s_reboot_at) {
             printf("[config] reboot\n");

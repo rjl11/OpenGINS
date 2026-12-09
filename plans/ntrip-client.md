@@ -3,20 +3,23 @@
 ## Context
 Today the receiver's RTK corrections come from someone else's NTRIP client: SW Maps on the phone over Bluetooth or USB on the survey pole ([rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)), AgOpenWeb over UDP 2233 on the tractor ([ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)). This plan puts an NTRIP client on the Pico itself, so the unit gets corrections straight from a caster, or from our own base, over the Pico 2 W's Wi-Fi station or the W5500, with no phone or tablet in between. It feeds the same path as the other sources: `rtcm_frame.c` → `rtcm_src.c` → `gnss_rx_send_rtcm()` → COM1.
 
-Earlier plans said this was not coming to the Pico ([rtos-decision.md](rtos-decision.md), [rp2350-feasibility.md](rp2350-feasibility.md), "Later option"). It was planned on 2026-12-06 after checking the resources below. No code is written yet.
+Earlier plans said this was not coming to the Pico ([rtos-decision.md](rtos-decision.md), [rp2350-feasibility.md](rp2350-feasibility.md), "Later option"). It was planned on 2026-12-06 after checking the resources below.
+
+**Status (2026-12-09):** Phases 1 and 2 written: `core/ntrip_proto.c` (host test `test_ntrip.c`), `app/ntrip.c`, `app/ntrip_net_lwip.c`, settings version 19, the config page's "NTRIP client" section, the `ntrip` correction source, the `NTRIP` status line and `ntrip` in `/status.json`. The firmware builds for `pico2_w`, `pico2_w` with `WEB_MODE=off` and `pico2`, and `check_ram_path.py` is clean; nothing has run on a Pico yet, so every bench check in "Verification" is open. Phase 3 (Ethernet on a Pico 2 W) is not written: there `ntrip_net` = ethernet reports "ethernet not supported on a pico2_w yet".
 
 The behaviour is taken from AgOpenWeb's NTRIP client (`Shared/AgOpenWeb.Services/`, `develop` at `a5387de09`, 2026-12-06): `NtripClientService.cs`, `Ntrip/NtripSession.cs`, `Ntrip/NtripConnection.cs`, `Ntrip/NtripRequest.cs`, `Ntrip/NtripHeaderScanner.cs`, `NtripResponse.cs`, `Ntrip/NtripOutcome.cs`, `Ntrip/ConnectionErrors.cs`, `ChunkedDecoder.cs`, `NtripCredentials.cs` and `Plans/RTCM_FORWARDING_PLAN.md`. It is C# under Apache-2.0; we port the behaviour and write our own C.
 
 ## Resources
-Measured figures from the other plans:
-- **SRAM:** 97 KB of main SRAM free after the 2026-12-05 trim, pole build with Wi-Fi and Bluetooth ([web-config-server.md](web-config-server.md), "Memory layout").
-- **Flash:** about 760 KB used of 4 MB (same build).
+Measured on 2026-12-09 from `app.elf` of `main` at `c3313e1` (pole, `pico2_w`, web on, Bluetooth on, the SD logger built in, `arm-none-eabi-size -A` and `nm`):
+- **SRAM:** `.data` 136.1 KB + `.bss` 336.6 KB; the heap, from the end of the static data (`end`, `0x20078234`) to `__HeapLimit` (`0x20080000`), is **31.4 KB**; core 0's stack and the scratch banks take the last 8 KB. The heap's run-time peak was 11.9 KB on 2026-12-07, before the SD logger ([sd-card-logging.md](sd-card-logging.md)); if it is still about that, about **19 KB** is really spare. Check with the `MEM` status line on a unit logging to a card before relying on it.
+- **Flash:** `.text` 368.5 KB + `.rodata` 447.8 KB = 816 KB of 4 MB.
+- **Largest SRAM users**, where room can be found if needed: the SD log ring 48 KB ([sd-card-logging.md](sd-card-logging.md); 32 KB is enough without RAW_IMU), the USB log ring 16 KB (32 KB until 2026-12-09; heap then 47.4 KB, 44.6 KB after the static calibration buffers of the same day, [web-config-server.md](web-config-server.md), "Memory layout"), the web page's JSON buffers 42 KB (`s_doc` and `s_slot` in `web.c`), lwIP's pbuf pool 23.9 KB and heap 16 KB, the core 1 stack 20 KB (live peak 10 KB, INSLIB's worst case about 13 KB: leave it).
 - **Core 0 CPU:** 15–19 % with the log off ([wheel-odometry-aiding.md](wheel-odometry-aiding.md), "Field testing"; [rp2350-feasibility.md](rp2350-feasibility.md)). RTCM is 1–3 kB/s; framing it costs nothing measurable. Core 1 is not touched.
 - **lwIP** already has `LWIP_TCP`, `LWIP_DNS`, `LWIP_TCP_KEEPALIVE`, 6 TCP PCBs, a 16 KB heap, 16 pool pbufs and a 4 × MSS TCP window (`firmware/app/lwipopts.h`).
 
-Cost (estimate, not yet measured): flash 12–20 KB for the protocol core, two transports, settings, page and status; SRAM about 4 KB of our own state, plus lwIP's share (one more TCP PCB, the receive window held in pool pbufs).
+Cost (estimate, not yet measured): flash 12–20 KB for the protocol core, two transports, settings, page and status; SRAM 5–6 KB of our own state (session, header buffer, RTCM framer), plus lwIP's share (one more TCP PCB, about 200 bytes; the receive window is held in the pool pbufs already counted above). That leaves about 13 KB of the 19 KB, so the client fits next to the SD logger. Raising the pbuf pool ("lwIP sizing") would use most of that margin; trim one of the buffers above first.
 
-TLS (NTRIPS, port 2102) is left out. mbedTLS needs roughly 40–60 KB of SRAM per session (estimate), too much of the 97 KB; casters and RTKBase serve plain NTRIP on 2101.
+TLS (NTRIPS, port 2102) is left out. mbedTLS needs roughly 40–60 KB of SRAM per session (estimate), more than is left next to the SD logger; casters and RTKBase serve plain NTRIP on 2101.
 
 ## Limits found in the code
 1. **A Pico 2 W drives the W5500 through the chip's own sockets** (`ETH_STACK=sockets`; `lwip` on a Pico 2 W needs `WEB_MODE=off`, [pico-variants-and-options.md](pico-variants-and-options.md)). The `w5500` driver has UDP and MACRAW only (`w5500_udp_open()`, `w5500_macraw_open()`), so NTRIP over Ethernet on a Pico 2 W needs a TCP mode in the driver and a DNS query of our own. On a plain Pico 2 (`ETH_STACK=lwip`) it is the same lwIP code as on Wi-Fi.
@@ -81,7 +84,15 @@ About 230 bytes more in the flash record. `config.html` gets an "NTRIP client" s
 - `/status.json`: an `ntrip` object with the same, shown on the diagnostics page beside `corrections`.
 
 ### lwIP sizing
-To measure, not assumed: `MEMP_NUM_TCP_PCB` from 6 to 8 (httpd's listener, browsers, NTRIP). The NTRIP window can hold about 4 of the 16 pool pbufs; watch for page stalls while streaming, and raise `PBUF_POOL_SIZE` to 20–24 (6–12 KB more) only if the bench shows it.
+To measure, not assumed: `MEMP_NUM_TCP_PCB` from 6 to 8 (httpd's listener, browsers, NTRIP). The NTRIP window can hold about 4 of the 16 pool pbufs; watch for page stalls while streaming, and raise `PBUF_POOL_SIZE` to 20–24 (6–12 KB more) only if the bench shows it, and then only after freeing as much elsewhere ("Resources"): with the SD logger built in, the heap's margin would otherwise drop to a few KB.
+
+### As built (2026-12-09)
+- **Measured cost** (`pico2_w` pole build, `arm-none-eabi-size` of the objects): code 13.7 KB in flash (`ntrip_proto.c` 9.8 KB, `ntrip.c` 2.6 KB, `ntrip_net_lwip.c` 1.3 KB); SRAM 3.6 KB of `.bss` (the session with its 1 KB header and 768-byte request buffers, the RTCM framer) plus about 330 bytes for the two extra TCP PCBs. Heap after the build: 43.1 KB on `pico2_w` (on `main` at `dca3eed`, with the USB log ring at 16 KB), 48.8 KB on `pico2`. `/config.json` with long NTRIP strings: 3.9 KB of the 7 KB document buffer (host harness).
+- **Built only with the web server** (`APP_NTRIP_BUILT` = `APP_WEB_BUILT`): it needs lwIP, and the settings come from the page. With `WEB_MODE=switch` and the switch open, the client does not start.
+- **Network:** `ntrip_net_ready()` checks the Wi-Fi station's netif (up, link, address; not the AP) on a Pico 2 W, `eth_netif_get()` on a plain Pico 2, every main-loop pass; the TCP pcb is bound to that netif. A network that goes down closes the session ("no network"); its return starts an attempt at once. AgOpenWeb's "quiet for 3 s after a network change" rule is not built: the 10 s no-data timeout and TCP keepalive (15 s idle, 3 probes 5 s apart) catch a dead path.
+- **DNS:** the station gets its server by DHCP; on a plain Pico 2 `eth_dns` (default the gateway) is set with `dns_setserver()`.
+- **Backpressure** as planned: `ntrip.c`'s body callback hands the framer at most `gnss_rx_tx_free()` minus the bytes the framer already holds; the rest stays in the pbufs, unacknowledged. A close from the caster is reported only after the bytes before it are taken.
+- **GGA:** the receiver's own epoch (`ntrip_client_note_fix()` from `main.c`: position, GGA quality, satellites used, HDOP from STADOP), UTC from the GPS time of week less the leap seconds; the last fix stays after it is lost; none before the first.
 
 ## Phases
 Each phase is one commit. No code before it is asked for.

@@ -17,12 +17,15 @@
  *   GP6   GPIO in   <- UM980 PPS
  *   GP7   GPIO in   <- BMP581 INT
  *   GP8   PIO UART RX <- Pi flow program TX (plans/optical-flow-aiding.md)
+ *   GP9   GPIO out  -> microSD CS          (SD card logging, when fitted)
  *   GP10  PWM out   -> camera trigger (via a transistor to J3 TRIG+)
  *   GP11  GPIO in   <- camera strobe (J2 STROBE+, open collector, active low)
  *   GP12  GPIO in   <- speed input A: wheel / ISO 11786 pulses, or encoder A
  *   GP13  GPIO in   <- speed input B: quadrature encoder B (unused for one Hall)
  *                      (both behind an opto-isolated 12 V input stage,
  *                      plans/wheel-odometry-aiding.md)
+ *   GP14  SPI1 SCK  -> microSD CLK
+ *   GP15  SPI1 TX   -> microSD DI (CMD)
  *   GP16  SPI0 RX   <- W5500 MISO   (Ethernet, when fitted)
  *   GP17  GPIO out  -> W5500 CS
  *   GP18  SPI0 SCK  -> W5500 SCLK
@@ -31,6 +34,7 @@
  *   GP21  GPIO in   <- W5500 INTn   (not used yet, polled)
  *   GP22            reserved: web-mode switch (plans/web-config-server.md),
  *                   Pico 2 W only
+ *   GP28  SPI1 RX   <- microSD DO (DAT0)  (plans/sd-card-logging.md)
  *   GP23/24/25/29   Pico 2 W: used by the CYW43439. Plain Pico 2: the board's
  *                   own SMPS power-save, VBUS sense, LED and VSYS/3 (ADC3);
  *                   not used by the firmware either way
@@ -100,6 +104,16 @@
 #define PIN_W5500_MOSI        19
 #define PIN_W5500_RST         20
 #define PIN_W5500_INT         21
+
+/* microSD card on SPI1 (plans/sd-card-logging.md, drivers/sd_card), its own
+ * bus: SPI0 is the W5500's. GP28 is the only free SPI1 RX pin, which leaves
+ * GP26 / GP27 free as ADC inputs. No card-detect pin: the card is probed. */
+#define PIN_SD_SPI            spi1
+#define PIN_SD_SCK            14
+#define PIN_SD_MOSI           15
+#define PIN_SD_MISO           28
+#define PIN_SD_CS             9
+#define SD_SPI_HZ             25000000
 
 /* Reserved, not used by this build. Do not assign it to anything else. */
 #define PIN_WEB_MODE_SWITCH   22

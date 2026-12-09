@@ -129,6 +129,10 @@ typedef struct {
     uint64_t  rate_win_end_us;
     uint32_t  rate_count;
 
+    /* Raw observations for the SD log (f9p_set_obs()), in RAM only. */
+    uint8_t   obs_hz_want;  /* 0 = off                                      */
+    uint8_t   obs_hz_sent;  /* what the receiver has; 0xFF = unknown         */
+
     f9p_stats_t stats;
 } f9p_t;
 
@@ -146,6 +150,13 @@ void f9p_reconfigure(f9p_t *g);
 /* Queues one whole RTCM frame for UART1, through the MSM epoch fix.
  * Accepted only in state RUN; false otherwise or when the TX ring is full. */
 bool f9p_send_rtcm(f9p_t *g, const uint8_t *frame, size_t len);
+
+/* Raw observations on UART1 for post-processing (the SD log's RAW_GNSS,
+ * plans/sd-card-logging.md): UBX-RXM-RAWX at hz (1, 2, 5 or 10; 0 = off) and
+ * UBX-RXM-SFRBX (the navigation data), by CFG-VALSET to the RAM layer only,
+ * in state RUN. These keys are not in the target list, so the boot check is
+ * unchanged. Applied again after every detection or provisioning. */
+void f9p_set_obs(f9p_t *g, unsigned hz);
 
 static inline f9p_state_t f9p_state(const f9p_t *g) { return g->state; }
 static inline const f9p_stats_t *f9p_stats(const f9p_t *g) { return &g->stats; }

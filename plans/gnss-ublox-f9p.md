@@ -152,6 +152,8 @@ The bench board on miniPi's USB, the same window antenna as "Bench results", RTC
 - Both receiver figures (`MON-SYS` CPU load, latency) are new on 1.50 / 1.51; `MON-SYS` came about once a second at 10 Hz.
 
 ## Driver status (2026-12-04)
+Since 2026-12-09: the raw observations for the SD log (`UBX-RXM-RAWX` and `UBX-RXM-SFRBX` on UART1, web setting "raw observations") go to the RAM layer only, in RUN, outside the 68-key target ([sd-card-logging.md](sd-card-logging.md), step 7).
+
 `firmware/core/drivers/ublox_f9p/` is written and built into the firmware through `firmware/core/gnss_rx.c` (below). It has run against a receiver only through a USB bridge to UART1 ("On the Pico" below), not yet with the board wired to UART1:
 - `ubx.c`: framing, `NAV-PVT` + `NAV-HPPOSLLH` joined per epoch, the GPS week and leap seconds from the UTC date (`NAV-PVT` carries no week), `MON-VER`, `CFG-VALSET` / `CFG-VALGET`, the target list (equal to `ubx_cfg.py`'s). Host test `firmware/tools/test_ubx.c`; replaying run 3's raw log through it gives the same 6002 epochs, all fixed, week 2447, 18 leap seconds.
 - `rtcm_msm.c`: the NavIC MSM fix on whole frames. Host test `firmware/tools/test_rtcm_msm.c`; on 12 epochs captured from our base its output is byte for byte the same as `ubx_cfg.py --msm-fix`'s, which got the fix on the bench.

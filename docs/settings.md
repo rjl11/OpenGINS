@@ -109,12 +109,28 @@ Wired output to AgOpenWeb / AgOpenGPS: `$PAOGI` at 10 Hz to the subnet broadcast
 | IP address | 192.168.5.124 | Static address. 192.168.5.124 is the address AgOpenGPS expects for its GPS module. |
 | subnet mask | 255.255.255.0 | |
 | gateway | 192.168.5.1 | 0.0.0.0 = none. |
+| DNS server | the gateway | Only on a plain Pico 2, with the NTRIP client on: resolves a caster given by name over the W5500. |
 
 ## Corrections (RTCM)
 
 | Setting | Default | Applies | What it does |
 |---|---|---|---|
-| source | auto | live | Where the receiver's RTK corrections come from: **Ethernet** (AgOpenWeb's NTRIP client), **Bluetooth** (the phone, SW Maps), **USB** (a phone on the USB cable) or **auto**, the first source to deliver, until it has been silent for 5 s. Only one source feeds the receiver; the others' frames are dropped. |
+| source | auto | live | Where the receiver's RTK corrections come from: **Ethernet** (AgOpenWeb's NTRIP client), **Bluetooth** (the phone, SW Maps), **USB** (a phone on the USB cable), **NTRIP client** (this unit's own, below) or **auto**, the first source to deliver, until it has been silent for 5 s. Only one source feeds the receiver; the others' frames are dropped. |
+
+## NTRIP client
+
+The unit's own NTRIP client ([plans/ntrip-client.md](../plans/ntrip-client.md)): RTK corrections straight from a caster, or from a base's plain TCP stream, without a phone or AgOpenWeb. Over the Wi-Fi network on a Pico 2 W (not the access point OpenGINS, which has no internet), over the W5500 on a plain Pico 2. Plain NTRIP only, not NTRIPS (TLS). It tries NTRIP 2.0 first and falls back to 1.0 once when the caster does not understand 2.0; after a failure it waits 1, 2, 4, 8, then 15 s between attempts, and stops for good on a refused login or an unknown mount point until the settings are saved again. Its state is under "NTRIP client" on the status page and on the `NTRIP` USB status line. All apply live; saving restarts the connection.
+
+| Setting | Default | What it does |
+|---|---|---|
+| NTRIP client | off | On: connect and feed the receiver (as the correction source `ntrip`, or on auto). |
+| network | auto | auto: the Wi-Fi network on a Pico 2 W, the W5500 on a plain Pico 2. Ethernet on a Pico 2 W is not supported yet. |
+| mode | NTRIP caster | NTRIP caster: a request for the mount point, then the stream. Plain TCP: the stream from the first byte (an RTKBase or `str2str` TCP server). |
+| caster | empty | Name or IP address, up to 63 characters. |
+| port | 2101 | |
+| mount point | empty | Needed in NTRIP mode. |
+| user name, password | empty | Empty for an open caster; RTK2go wants an e-mail address as the user name. The password is never shown again; leave it empty to keep it. |
+| GGA interval | 10 s | The receiver's position to the caster (VRS and nearest-base casters need it); 0 = never. Nothing is sent before the receiver's first fix. |
 
 ## NTP server
 
@@ -131,6 +147,19 @@ Survey pole only. The unit sends NMEA for SW Maps: GGA, RMC and GST at 10 Hz (th
 | Setting | Default | Applies | What it does |
 |---|---|---|---|
 | NMEA on USB | off | live | The USB port carries only that NMEA, for a phone on a cable, with no status text. RTCM from the phone on USB is then a correction source. The USB command `nmea off` brings the text back until the next save or reboot. |
+
+## SD card log
+
+A microSD card on the unit records every sensor sample, the filter output and the status text with no computer attached, for tuning the filter and finding faults afterwards. Format the card exFAT (a 32 GB card holds about 65 h with everything on). The log runs from boot for as long as the unit is powered, in files `LOG00001.BIN`, `LOG00002.BIN`, ... When the card is full, the oldest `LOG` file is deleted; rename a file on a PC to keep it. Take the card out to read the logs: `python firmware/tools/field_log.py decode LOG*.BIN` (see [BUILDING.md](../BUILDING.md), "Log tools"). A power cut loses at most the last second. See [plans/sd-card-logging.md](../plans/sd-card-logging.md).
+
+| Setting | Default | Range | Applies | What it does |
+|---|---|---|---|---|
+| SD log | off | | live | Turns the log on. Off closes the file cleanly. |
+| raw IMU bytes | on | | live | The TM210's stream as received, about 56 kB/s: doubles the log. |
+| raw receiver bytes | on | | live | Everything the receiver sends on COM1, for re-reading and post-processing (PPK). |
+| RTCM in | on | | live | The corrections sent to the receiver: the base's data for post-processing. |
+| file size | 256 MiB | 16 to 4095 MiB | next file | Size of each file (about 35 min each with everything on). |
+| raw observations | off | 1, 2, 5, 10 Hz | live | The receiver's carrier-phase observations and ephemerides (UM98x `OBSVMCMPB`, F9P `RXM-RAWX` / `RXM-SFRBX`), set in its RAM only. They go into the raw receiver bytes, for post-processing with the RTCM in. 10 Hz adds about 15 kB/s on the receiver link (estimate). |
 
 ## Wi-Fi
 

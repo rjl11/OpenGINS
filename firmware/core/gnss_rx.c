@@ -18,9 +18,11 @@ static bool s_f9p_started;
 static bool s_dual_set;
 static gnss_rx_config_t s_cfg;
 static uint64_t s_rtcm_last_us; /* last RTCM frame queued for the F9P */
+static uart_dma_t *s_port;
 
 void gnss_rx_init(uart_dma_t *port, const gnss_rx_config_t *cfg)
 {
+    s_port = port;
     s_cfg = *cfg;
     s_dual_set = cfg->dual_antenna;
     s_kind = GNSS_RX_SEARCH;
@@ -142,6 +144,8 @@ bool gnss_rx_take_heading(um980_heading_t *out)
     return s_kind == GNSS_RX_UM98X && um980_take_heading(&s_um, out);
 }
 
+size_t gnss_rx_tx_free(void) { return s_port != NULL ? uart_dma_tx_free(s_port) : 0; }
+
 bool gnss_rx_send_rtcm(const uint8_t *frame, size_t len)
 {
     switch (s_kind) {
@@ -156,6 +160,12 @@ bool gnss_rx_send_rtcm(const uint8_t *frame, size_t len)
     default:
         return false;
     }
+}
+
+void gnss_rx_set_obs(unsigned hz)
+{
+    um980_set_obs(&s_um, hz);
+    f9p_set_obs(&s_f9p, hz);
 }
 
 void gnss_rx_reconfigure(void)

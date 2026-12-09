@@ -40,6 +40,7 @@ t test_paogi            $T/test_paogi.c $C/paogi.c
 t test_nmea_out         $T/test_nmea_out.c $C/nmea_out.c $C/paogi.c
 t test_rtcm_frame       $T/test_rtcm_frame.c $C/rtcm_frame.c
 t test_aog_pgn          $T/test_aog_pgn.c $C/aog_pgn.c $C/rtcm_src.c
+t test_ntrip            $T/test_ntrip.c $C/ntrip_proto.c
 t test_clock_sync       $T/test_clock_sync.c $C/clock_sync.c
 t test_gnss_time        $T/test_gnss_time.c $C/gnss_time.c
 t test_ntp_server       $T/test_ntp_server.c $C/ntp_server.c $C/gnss_time.c
@@ -69,6 +70,7 @@ t test_rtcm_msm         $T/test_rtcm_msm.c $F9P/rtcm_msm.c $C/rtcm_frame.c
 INC="-I $C -I $C/drivers/um980 -I $C/drivers/tm210 $P -I common"
 t test_ins_glue         $T/test_ins_glue.c $C/ins_glue.c
 t test_position         $T/test_position.c $C/position.c $C/ins_glue.c $C/settings.c $C/rtcm_src.c                         $C/ground_point.c $C/lidar_range.c $T/host/flash_rec_host.c
+t test_log_rec          $T/test_log_rec.c $C/log_rec.c
 
 INC="-I $C -I common"
 t test_front_link       $T/test_front_link.c $C/front_link.c $C/clock_sync.c

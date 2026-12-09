@@ -6,13 +6,13 @@
 
 OpenGINS is GNSS and IMU fusion firmware for a navigation unit meant to be universal: an agricultural unit for a tractor (AgOpenGPS / AgOpenWeb), a GNSS survey pole, and a UAV. The design is one board and one filter for all three; the platform setting picks how the sensors are used.
 
-The unit combines a Unicore UM980 / UM982 or u-blox ZED-F9P GNSS receiver, a TM210 IMU (a TM171 takes the same configuration; so far checked over USB on the bench only, see [plans/imu-tm210-config.md](plans/imu-tm210-config.md)), a BMP581 barometer and optional optical-flow speed in the [INSLIB](https://github.com/jnz/INSLIB) `nav_suite` filter (the submodule is our fork, branch `body-vel`, which adds the body-frame velocity input the optical flow uses). Wheel speed pulses are captured and logged but not fused yet (see [plans/wheel-odometry-aiding.md](plans/wheel-odometry-aiding.md)). It runs on a Raspberry Pi Pico 2 W (RP2350) in bare metal. The filter runs on core 1; core 0 handles the sensor UARTs, Bluetooth and the Wi-Fi configuration page.
+The unit combines a Unicore UM980 / UM982 or u-blox ZED-F9P GNSS receiver, a TM210 IMU, a BMP581 barometer and optional optical-flow speed in the [INSLIB](https://github.com/jnz/INSLIB) `nav_suite` filter. Wheel speed pulses are captured and logged but not fused yet (see [plans/wheel-odometry-aiding.md](plans/wheel-odometry-aiding.md)). It runs on a Raspberry Pi Pico 2 W (RP2350) in bare metal. The filter runs on core 1; core 0 handles the sensor UARTs, Bluetooth, the Wi-Fi configuration page and the NTRIP client.
 
 The firmware also reports the height above sea level (RH 2000) next to the ellipsoid height, using Lantmäteriet's SWEN17_RH2000 geoid model cut to an area around the RTK base. See [Geoid heights](#geoid-heights).
 
 ## Status
 
-Work in progress. The firmware builds, and its parts have been tested on the bench: sensor bring-up, the filter's output, the web page, and the wheel-speed pulse capture. The optical-flow path has run live with a camera on the bench (the front camera unit's velocity reaching the filter at 10 Hz, standing still), not yet in motion. The whole system has not yet been tested end to end in a vehicle. GitHub Actions builds the firmware in six configurations, checks that the core 1 path and the ISRs run from SRAM, and runs the host-side C tests in `firmware/tools/` (the filter wrapper and its INSLIB glue, position selection, IMU calibration, survey-pole aiding and mount fit, ground point, lidar range, wheel and optical-flow speed, the TM210, UM980 / UM982 and u-blox UBX parsers, the flow and front-unit links, clock sync, PPS timing, the GNSS time and NTP server packets, `$PAOGI`, GGA / RMC / GST, RTCM framing and MSM fix, AgOpenGPS PGNs, the front IMU, settings, the JSON writer and the geoid code); [BUILDING.md](BUILDING.md) lists the commands. Open items are listed in [TODO.md](TODO.md).
+Work in progress. The firmware builds, and its parts have been tested on the bench: sensor bring-up, the filter's output, the web page, and the wheel-speed pulse capture. The optical-flow path has run live with a camera on the bench (the front camera unit's velocity reaching the filter at 10 Hz, standing still), not yet in motion. The whole system has not yet been tested end to end in a vehicle. GitHub Actions builds the firmware in several configurations, checks that the core 1 path and the ISRs run from SRAM, and runs the host-side C tests in `firmware/tools/`, which cover the filter wrapper, the sensor and receiver parsers, the outputs, the links and the settings; [BUILDING.md](BUILDING.md) lists the configurations, the tests and the commands. Open items are listed in [TODO.md](TODO.md).
 
 ## Hardware
 
@@ -21,12 +21,13 @@ Work in progress. The firmware builds, and its parts have been tested on the ben
 | Raspberry Pi Pico 2 W | Main MCU, Wi-Fi, Bluetooth | — |
 | Unicore UM980 or UM982 | GNSS receiver, 20 Hz logs, PPS | UART1 to COM1 (commands, logs and RTCM); USB-C is COM3 for a PC |
 | or u-blox ZED-F9P (simpleRTK2B Budget) | GNSS receiver, single antenna, 10 Hz, time pulse | UART1 to the board's UART1; its USB is left for a PC |
-| TM210 | IMU, 800 Hz raw data | UART0 at 921600 |
+| TM210 | IMU, 800 Hz raw data (a TM171 takes the same configuration; checked over USB on the bench only, [plans/imu-tm210-config.md](plans/imu-tm210-config.md)) | UART0 at 921600 |
 | BMP581 | Barometer, 100 Hz | I2C1 |
 | TF-Luna lidar | Survey pole without a rod: measures the pole length (optional) | I2C1 |
-| W5500 Ethernet module | `$PAOGI` and RTCM for AgOpenWeb (optional on a Pico 2 W, required on a plain Pico 2) | SPI0 |
+| W5500 Ethernet module | `$PAOGI` and RTCM for AgOpenWeb, and the NTRIP client on a plain Pico 2 (optional on a Pico 2 W, required on a plain Pico 2) | SPI0 |
 | Front camera unit: Raspberry Pi with OV9281 camera, TM171 IMU, TF-Luna | Optical flow and a second IMU (optional) | UDP over Ethernet or Wi-Fi, or USB (a PIO UART input is written but untested) |
 | Wheel or radar pulse input | Ground speed (optional) | Two speed inputs |
+| microSD card module | Field log without a host (optional; written, not yet run on a card) | SPI1 |
 
 A plain Pico 2 (no radio) is a build option: no Bluetooth, with the W5500 always on and serving the web pages ([plans/pico-variants-and-options.md](plans/pico-variants-and-options.md)).
 
@@ -49,7 +50,7 @@ The GPIO assignments are all in [`firmware/app/board_pins.h`](firmware/app/board
 | `common/` | Headers shared by the Pico and the Pi, such as the flow link format `flow_link.h` |
 | `plans/` | Design documents, one per topic. The index is [plans/README.md](plans/README.md) |
 | `docs/` | User guides (status, Details, settings, GNSS, calibration), web screenshots, and the datasheets, receiver manuals and receiver firmware builds the plans cite (the public repo leaves those out and lists them in `docs/NOT_INCLUDED.md`) |
-| `external/` | Git submodules: INSLIB (the filter, our fork), the Bosch BMP5 driver API, and reference copies of the Adafruit BMP5 library, WIZnet's ioLibrary (W5500) and the OV9281 camera repository |
+| `external/` | Git submodules: INSLIB (the filter, our fork, branch `body-vel`, which adds the body-frame velocity input the optical flow uses), the Bosch BMP5 driver API, and reference copies of the Adafruit BMP5 library, WIZnet's ioLibrary (W5500) and the OV9281 camera repository; and ChaN's FatFs, vendored, for the SD card log. [external/README.md](external/README.md) lists them |
 | `BUILDING.md` | Building, flashing, testing, and the rules for the code |
 | `CLAUDE.md` | Guidance for working on the code with Claude Code: architecture, core split, layout, conventions |
 | `TODO.md` | Open work items, each linked to its plan |
@@ -80,8 +81,9 @@ The output is `firmware/build/app.uf2`; copy it to the BOOTSEL drive. [BUILDING.
 - **Web page.** The Pico joins the network named by `WIFI_STA_SSID` and prints its IP address on USB. It is also reachable as `opengins.local`. If it cannot join within 30 s, it opens the access point `OpenGINS` at 192.168.4.1.
 - **Settings.** The Config tab of the web page sets up the unit; [docs/settings.md](docs/settings.md) explains each setting. The IMU learns its calibration in the background; [docs/calibration.md](docs/calibration.md) explains the Calibration tab.
 - **Status.** The Status and Details tabs show the unit's state, explained in [docs/status.md](docs/status.md). `/status.json` gives the live state of the sensors, the filter and the receiver. The ellipsoid height comes with `h_geoid_m` (RH 2000 height) and `geoid_model` (which geoid was used).
+- **RTK corrections.** The receiver takes RTCM from AgOpenWeb over Ethernet, from SW Maps over Bluetooth, from a phone on USB, or from the unit's own NTRIP client, which connects to a caster (or a base's plain TCP stream) over the Wi-Fi network on a Pico 2 W and over the W5500 on a plain Pico 2. The **source** setting picks one, or takes the first that delivers. Written and host-tested, not yet run on a Pico; see [plans/ntrip-client.md](plans/ntrip-client.md) and [docs/settings.md](docs/settings.md).
 - **Time server.** The unit is an NTP server on UDP 123 over Wi-Fi and Ethernet, for computers in the field with no internet (the front camera unit, a tablet, a UAV companion computer). Its time comes from the receiver's PPS: stratum 1 once the PPS and a fix give the time, "unsynchronised" before. On the access point `OpenGINS`, DHCP hands out 192.168.4.1 as the NTP server. On by default; the **NTP server** setting switches it off. So far tested on the bench without a GNSS fix only; see [plans/ntp-server.md](plans/ntp-server.md).
-- **Field logs.** Send `log on` on the USB port to record every sensor, the filter output and the flow link as binary records. Decode them with `firmware/tools/field_log.py`.
+- **Field logs.** Send `log on` on the USB port to record every sensor, the filter output and the flow link as binary records. Decode them with `firmware/tools/field_log.py`. An SD card log is partly implemented: with a microSD module on SPI1 and the web setting **SD log** on, the unit writes the same records plus the raw IMU and receiver bytes and the RTCM it receives, with no host attached. The code builds for both boards but has not yet run on a card; see [plans/sd-card-logging.md](plans/sd-card-logging.md).
 
 ### Web pages
 
@@ -133,6 +135,7 @@ Parts with their own licences:
 |---|---|
 | `external/INSLIB` (the navigation filter, compiled into the firmware) | GNU AGPL-3.0, by its author |
 | `external/BMP5_SensorAPI` (Bosch, compiled in) | BSD-3-Clause |
+| `external/fatfs` (ChaN's FatFs, compiled in) | FatFs licence (BSD-style, 1 clause), see its `LICENSE.txt` |
 | `external/Adafruit_BMP5xx`, `external/CAM-OV9281RAW-V2` (reference only, not compiled) | Their own, see each repository |
 | `external/ioLibrary_Driver` (WIZnet, reference only, not compiled) | MIT |
 | `firmware/drivers/ap_servers/` (DHCP and DNS servers for the access point) | MIT and BSD-3-Clause, see the files |

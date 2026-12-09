@@ -103,6 +103,7 @@ The top line shows the firmware version, the platform in effect, the uptime and 
 | Wi-Fi | State, network, IP, signal, joins and drops, and page requests refused because all transfer slots were busy. |
 | CPU load | For each core: load, the longest loop pass, and the idle and work pass rates; the chip temperature. Core 1 runs only the filter, so a long pass there is worth reporting. |
 | USB log | Whether the field log runs (`log on` on USB), its rate and dropped bytes. |
+| SD card log | Whether the SD log runs (or why not: no card, no file system, card full), the card and its free space, the file being written and how full it is, the rate, the longest card write stall and file-system step, the buffer peak, dropped bytes and errors. |
 | UART ring overflows | Bytes lost because the IMU or GNSS receive ring overflowed. Should stay 0. |
 | mem | Heap and core 0 stack use: how much of the heap was ever taken and how deep core 0's stack went. Shown last. |
 | usb, bt, front | The NMEA and RTCM counters of the USB port and Bluetooth (survey pole), and the front camera unit's link: beacons, datagrams, clock sync. |

@@ -141,6 +141,15 @@ sudo nohup python3 firmware/tools/field_log.py record /dev/serial/by-id/usb-Rasp
 
 ### Log tools
 
+**SD card logs** (`plans/sd-card-logging.md`; web setting "SD log"): take the card out and give `field_log.py` the files of one log in order. They are read as one stream, the same records as the USB log plus the raw ones:
+
+```bash
+python firmware/tools/field_log.py summary /path/to/card/LOG*.BIN
+python firmware/tools/field_log.py decode /path/to/card/LOG*.BIN -o temp/sdlog
+```
+
+`decode` also writes `raw_imu.bin` (the TM210 stream, for `tm210_to_imu_csv.py`), `raw_gnss.bin` (the receiver's COM1: Unicore binary or UBX, which RTKLIB reads for post-processing), `rtcm_in.rtcm` (the corrections the receiver got: the base for PPK), `config.txt` and `settings_vNN.bin`. Records after the last MARK of a file (a power cut) and reserved files never written are left out and counted. `field_log_1s.py` and `inslib_replay.c` read one file at a time and ignore the new record types.
+
 For the barometer and height tuning (all in `firmware/tools/`; the Python ones need numpy and matplotlib):
 
 - `field_log_1s.py LOG.bin OUT.csv`: barometer, GNSS height and fix, and INSLIB height as 1 s rows (a whole night in about 30 s; also works on a log still being written).
@@ -165,7 +174,7 @@ python3 firmware/tools/ble_bench.py --url http://<unit address> --secs 20
 
 ## Host tests
 
-Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, AgOpenGPS PGN, clock sync, GNSS time (UTC from the PPS), NTP server packets, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
+Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, the NTRIP client protocol, AgOpenGPS PGN, clock sync, GNSS time (UTC from the PPS), NTP server packets, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
 
 ```bash
 sh firmware/tools/run_host_tests.sh

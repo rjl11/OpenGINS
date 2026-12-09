@@ -4,8 +4,11 @@
   record PORT [-o FILE]   turn the log on, save the raw stream, show the
                           status text and a summary every few seconds;
                           Ctrl-C turns the log off again
-  summary FILE            record counts, rates, time span, CRC errors
-  decode FILE [-o DIR]    one CSV per record type, and segments.csv
+  summary FILE...         record counts, rates, time span, CRC errors
+  decode FILE... [-o DIR] one CSV per record type, and segments.csv; the
+                          SD card's raw records as raw_imu.bin (TM210),
+                          raw_gnss.bin (the receiver's COM1), rtcm_in.rtcm
+                          and config.txt / settings_vNN.bin
 
 The raw file is the exact byte stream, so it can be decoded again later with
 a newer version of this script. Needs pyserial for 'record' only.
@@ -19,11 +22,20 @@ epochs of the same session. Rows from before and after a reboot then line up
 on gps_s. segments.csv lists the sessions, with UTC from the TIME records'
 leap seconds.
 
+SD card logs (firmware/app/sd_log.h, plans/sd-card-logging.md): give the
+LOGnnnnn.BIN files of one log in order (LOG*.BIN in a shell sorts them);
+they are read as one stream. Each starts with a FILE record; records count
+only once a MARK record with that file's nonce follows them, so the tail of a
+file cut by a power cut (and any stale data from an older log in it) is left
+out. A LOG file whose first record is not its own FILE was reserved but
+never written, and is skipped.
+
 Field test use: plans/wheel-odometry-aiding.md, "Field testing".
 """
 import argparse
 import csv
 import os
+import re
 import signal
 import struct
 import sys
@@ -35,9 +47,14 @@ from datetime import datetime, timedelta, timezone
 SYNC0, SYNC1 = 0xA7, 0x4C
 
 START, TEXT, IMU, GNSS, HEADING, BARO, NAV, SPEED_EDGES, FLOW_EVENT, FLOW_FRAME, DROPPED, TIME, LIDAR = range(1, 14)
+# Version 4: the SD card's records (core/log_rec.h).
+CONFIG, RAW_IMU, RAW_GNSS, RTCM_IN, FILE, MARK, NAV_DEBUG = range(14, 21)
 NAMES = {START: "start", TEXT: "text", IMU: "imu", GNSS: "gnss", HEADING: "heading", BARO: "baro",
          NAV: "nav", SPEED_EDGES: "speed_edges", FLOW_EVENT: "flow_event", FLOW_FRAME: "flow_frame",
-         DROPPED: "dropped", TIME: "time", LIDAR: "lidar"}
+         DROPPED: "dropped", TIME: "time", LIDAR: "lidar", CONFIG: "config", RAW_IMU: "raw_imu",
+         RAW_GNSS: "raw_gnss", RTCM_IN: "rtcm_in", FILE: "file", MARK: "mark",
+         NAV_DEBUG: "nav_debug"}
+CFG_TEXT, CFG_SETTINGS = 1, 2
 
 # Fixed-layout records: struct format and column names (usb_log.c).
 LAYOUT = {
@@ -59,6 +76,17 @@ LAYOUT = {
     TIME: ("<QHIB", ["t_us", "week", "tow_ms", "leap_s"]),
     # The rodless pole's TF-Luna (status: 0 ok, 1 low_amp, 2 overload, 3 too_close, 4 too_far).
     LIDAR: ("<QfHB", ["t_us", "range_m", "amp", "status"]),
+    # SD: the first record of each LOG file.
+    FILE: ("<IIII", ["nonce", "file", "part", "size_mib"]),
+    # SD, with NAV at 10 Hz: the filter's 1-sigmas, its last residuals and
+    # fusion counters (core/nav_types.h, nav_debug_t; counters since start).
+    NAV_DEBUG: ("<QB3f3f3ffff3f11I", ["t_us", "valid", "pos_sd_n", "pos_sd_e", "pos_sd_d", "vel_sd_n", "vel_sd_e",
+                                      "vel_sd_d", "roll_sd_rad", "pitch_sd_rad", "yaw_sd_rad", "gnss_pos_res_m",
+                                      "gnss_vel_res_mps", "speed_res_mps", "body_vel_res_x", "body_vel_res_y",
+                                      "body_vel_res_z", "n_gnss_seen", "n_gnss_used", "n_gnss_rejected_noise",
+                                      "n_gnss_no_anchor", "n_gnss_large_residual", "n_ins_downweighted",
+                                      "n_ahrs_downweighted", "n_baro_downweighted", "n_auto_zupt", "n_fuse_fail",
+                                      "n_overconfident"]),
 }
 FLOW_KINDS = {0: "trigger", 1: "gap", 2: "strobe"}
 FLOW_MSG_FLOW = 1
@@ -67,13 +95,25 @@ FLOW_MSG_FLOW_COLS = ["frame_seq", "pi_time_us", "pi_dt_us", "disp_x_rad", "disp
                       "n_tracked", "exposure_100us", "flags"]
 
 
+def _crc_table():
+    tab = []
+    for i in range(256):
+        c = i << 8
+        for _ in range(8):
+            c = ((c << 1) ^ 0x1021) & 0xFFFF if c & 0x8000 else (c << 1) & 0xFFFF
+        tab.append(c)
+    return tab
+
+
+_CRC_TAB = _crc_table()
+
+
 def crc16(data):
     """CRC-16/CCITT-FALSE, as flow_link_crc16()."""
     crc = 0xFFFF
+    tab = _CRC_TAB
     for b in data:
-        crc ^= b << 8
-        for _ in range(8):
-            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+        crc = ((crc << 8) & 0xFFFF) ^ tab[(crc >> 8) ^ b]
     return crc
 
 
@@ -125,15 +165,67 @@ class Parser:
         return out
 
 
-def records(path):
+LOG_NAME = re.compile(r"^LOG(\d{5})\.BIN$", re.IGNORECASE)
+
+
+def file_records(path, stats):
+    """One file's records. An SD LOG file (it starts with a FILE record)
+    yields only records confirmed by a MARK with its nonce and stops at the
+    first sign of data that isn't its own."""
     p = Parser()
-    with open(path, "rb") as f:
-        while True:
-            chunk = f.read(1 << 16)
-            if not chunk:
-                break
-            yield from p.feed(chunk)
-    records.crc_errors = p.crc_errors
+    m = LOG_NAME.match(os.path.basename(path))
+    sd = None      # None: first record not seen yet; False: a USB stream
+    nonce = None
+    pending = []
+    try:
+        with open(path, "rb") as f:
+            while True:
+                chunk = f.read(1 << 16)
+                if not chunk:
+                    break
+                for item in p.feed(chunk):
+                    rtype, pl = item
+                    if sd is None:
+                        if rtype == FILE and len(pl) >= 16:
+                            nonce, num = struct.unpack_from("<II", pl, 0)
+                            if m and num != int(m.group(1)):
+                                stats["skipped"].append(path)
+                                return
+                            sd = True
+                        elif m:
+                            stats["skipped"].append(path)  # reserved, never written
+                            return
+                        else:
+                            sd = False
+                    if not sd:
+                        yield item
+                        continue
+                    if rtype == "raw":
+                        if len(pl) >= 512:
+                            return  # erased or stale sectors: the end of this file's data
+                        continue
+                    if rtype == MARK:
+                        if struct.unpack_from("<I", pl, 0)[0] != nonce:
+                            return  # an older log's data
+                        yield from pending
+                        pending = []
+                        continue
+                    if rtype == FILE and pending:
+                        return
+                    pending.append(item)
+    finally:
+        stats["crc_errors"] += p.crc_errors
+        stats["unconfirmed"] += len(pending)
+
+
+def records(paths):
+    if isinstance(paths, str):
+        paths = [paths]
+    stats = {"crc_errors": 0, "unconfirmed": 0, "skipped": []}
+    records.stats = stats
+    for path in paths:
+        yield from file_records(path, stats)
+    records.crc_errors = stats["crc_errors"]
 
 
 def unpack(rtype, pl):
@@ -165,7 +257,7 @@ COLUMNS[SPEED_EDGES] = ["t_us", "input", "a", "b"]
 COLUMNS[FLOW_FRAME] = ["t_arrival_us", "msg_type"] + FLOW_MSG_FLOW_COLS
 COLUMNS[START] = ["version", "t_us", "sys_hz", "name"]
 # Column holding the record's Pico time (the first one, but START's second).
-T_COL = {k: 0 for k in COLUMNS if k != DROPPED}
+T_COL = {k: 0 for k in COLUMNS if k not in (DROPPED, FILE)}
 T_COL[START] = 1
 
 GPS_EPOCH = datetime(1980, 1, 6, tzinfo=timezone.utc)
@@ -225,11 +317,11 @@ class Segment:
         return (GPS_EPOCH + timedelta(seconds=gps_s - self.leap_s)).isoformat(timespec="milliseconds")
 
 
-def segments(path):
-    """First pass: the sessions in a file, with their time maps."""
+def segments(paths):
+    """First pass: the sessions in the files, with their time maps."""
     segs = []
     cur = None
-    for rtype, pl in records(path):
+    for rtype, pl in records(paths):
         if rtype == "raw" or rtype not in T_COL:
             continue
         row = unpack(rtype, pl)[0]
@@ -263,20 +355,31 @@ def cmd_summary(args):
     counts = Counter()
     edges = 0
     drops = [0, 0]
-    segs = segments(args.file)
+    raw_bytes = Counter()
+    segs = segments(args.files)
     span = sum((sg.t_last - sg.t_first) * 1e-6 for sg in segs)
-    for rtype, pl in records(args.file):
+    for rtype, pl in records(args.files):
         if rtype == "raw":
             continue
         counts[rtype] += 1
+        if rtype in (RAW_IMU, RAW_GNSS):
+            raw_bytes[rtype] += len(pl) - 8
+        elif rtype == RTCM_IN:
+            raw_bytes[rtype] += len(pl) - 9
         if rtype == SPEED_EDGES:
             edges += (len(pl) - 8) // 5
         elif rtype == DROPPED:
             b, r = struct.unpack("<II", pl)
             drops[0] += b
             drops[1] += r
-    print(f"{args.file}: {span:.1f} s in {len(segs)} session(s), CRC errors {records.crc_errors}, "
+    name = args.files[0] if len(args.files) == 1 else f"{args.files[0]} .. {args.files[-1]} ({len(args.files)} files)"
+    print(f"{name}: {span:.1f} s in {len(segs)} session(s), CRC errors {records.crc_errors}, "
           f"dropped {drops[0]} B in {drops[1]} records")
+    st = records.stats
+    if st["unconfirmed"]:
+        print(f"  {st['unconfirmed']} records at a file end left out (no MARK after them: power cut?)")
+    for path in st["skipped"]:
+        print(f"  skipped {path}: not written by this log (reserved, or another log's file)")
     for sg in segs:
         print(describe(sg))
     for k in sorted(counts):
@@ -284,22 +387,54 @@ def cmd_summary(args):
         print(f"  {NAMES.get(k, k):12s} {counts[k]:9d} {rate}")
     if edges:
         print(f"  {'(edges)':12s} {edges:9d}" + (f" {edges / span:8.1f}/s" if span > 0 else ""))
+    for k in sorted(raw_bytes):
+        print(f"  {NAMES[k] + ' bytes':12s} {raw_bytes[k]:9d}" + (f" {raw_bytes[k] / span:8.1f}/s" if span > 0 else ""))
 
 
 def cmd_decode(args):
-    out_dir = args.o or os.path.splitext(args.file)[0]
+    out_dir = args.o or os.path.splitext(args.files[0])[0]
     os.makedirs(out_dir, exist_ok=True)
     files, writers = {}, {}
-    segs = segments(args.file)
+    segs = segments(args.files)
     seg, seg_last = None, None
     text = open(os.path.join(out_dir, "text.txt"), "w", encoding="utf-8", newline="")
+    raw_out = {}
+    raw_names = {RAW_IMU: "raw_imu.bin", RAW_GNSS: "raw_gnss.bin", RTCM_IN: "rtcm_in.rtcm"}
+    cfg_parts = {}
+    cfg_text = None
+    last_settings = None
     try:
-        for rtype, pl in records(args.file):
+        for rtype, pl in records(args.files):
             if rtype == "raw":
                 text.write(pl.decode(errors="replace"))
                 continue
             if rtype == TEXT:
                 text.write(pl.decode(errors="replace"))
+                continue
+            if rtype in raw_names:
+                if rtype not in raw_out:
+                    raw_out[rtype] = open(os.path.join(out_dir, raw_names[rtype]), "wb")
+                raw_out[rtype].write(pl[9:] if rtype == RTCM_IN else pl[8:])
+                continue
+            if rtype == CONFIG and len(pl) >= 5:
+                kind, off, total = struct.unpack_from("<BHH", pl, 0)
+                buf = cfg_parts.setdefault(kind, bytearray())
+                if off == 0:
+                    buf.clear()
+                if off == len(buf):
+                    buf += pl[5:]
+                if len(buf) == total and total > 0:
+                    if kind == CFG_TEXT:
+                        if cfg_text is None:
+                            cfg_text = open(os.path.join(out_dir, "config.txt"), "w", encoding="utf-8", newline="")
+                        cfg_text.write(f"# config (session {seg.index if seg else 0})\n")
+                        cfg_text.write(bytes(buf).decode(errors="replace"))
+                    elif kind == CFG_SETTINGS and bytes(buf) != last_settings:
+                        last_settings = bytes(buf)
+                        ver = struct.unpack_from("<H", buf, 0)[0]
+                        with open(os.path.join(out_dir, f"settings_v{ver}.bin"), "wb") as f:
+                            f.write(buf[2:])
+                    buf.clear()
                 continue
             if rtype not in COLUMNS:
                 continue
@@ -326,8 +461,10 @@ def cmd_decode(args):
                 writers[rtype].writerow(row)
     finally:
         text.close()
-        for f in files.values():
+        for f in list(files.values()) + list(raw_out.values()):
             f.close()
+        if cfg_text is not None:
+            cfg_text.close()
     with open(os.path.join(out_dir, "segments.csv"), "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["seg", "t_first_us", "t_last_us", "gps_first_s", "gps_last_s", "utc_first", "utc_last",
@@ -337,7 +474,10 @@ def cmd_decode(args):
             w.writerow([sg.index, sg.t_first, sg.t_last, "" if g0 is None else f"{g0:.6f}",
                         "" if g1 is None else f"{g1:.6f}", sg.utc(g0), sg.utc(g1), len(sg.pps), len(sg.arrival),
                         "" if sg.leap_s is None else sg.leap_s, f"{sg.ppm():.2f}" if sg.t else ""])
-    print(f"wrote {out_dir}/ ({', '.join(NAMES[k] for k in sorted(files))}, segments, text)")
+    extra = [raw_names[k] for k in sorted(raw_out)] + (["config"] if cfg_text is not None else [])
+    print(f"wrote {out_dir}/ ({', '.join([NAMES[k] for k in sorted(files)] + extra)}, segments, text)")
+    for path in records.stats["skipped"]:
+        print(f"  skipped {path}: not written by this log (reserved, or another log's file)")
     for sg in segs:
         print(describe(sg))
 
@@ -435,11 +575,11 @@ def main():
     r.add_argument("-q", "--quiet", action="store_true", help="don't print the status text")
     r.set_defaults(func=cmd_record)
     s = sub.add_parser("summary")
-    s.add_argument("file")
+    s.add_argument("files", nargs="+")
     s.set_defaults(func=cmd_summary)
     d = sub.add_parser("decode")
-    d.add_argument("file")
-    d.add_argument("-o", help="output directory (default: the file name without .bin)")
+    d.add_argument("files", nargs="+")
+    d.add_argument("-o", help="output directory (default: the first file's name without .bin)")
     d.set_defaults(func=cmd_decode)
     args = ap.parse_args()
     args.func(args)

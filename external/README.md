@@ -20,3 +20,4 @@ git submodule update --init --recursive
 - `electrokit`, `raspberrypi`: vendor models and drawings used for the parts in `hardware/`.
 
 The public repo (OpenGINS) leaves out `syd_dynamics`, `electrokit` and `raspberrypi` (`docs/NOT_INCLUDED.md`).
+- `fatfs`: ChaN's FatFs R0.15a (BSD-style 1-clause licence, `LICENSE.txt`), from elm-chan.org (`ff15a.zip`, 2026-12-09), vendored rather than a submodule (no official git repository): `ff.c`, `ff.h`, `diskio.h`, `ffunicode.c`. Compiled into `firmware/drivers/sd_card`, which holds its `ffconf.h` and `diskio.c`. For the SD card log (`plans/sd-card-logging.md`).

@@ -40,7 +40,9 @@
 #define TCP_WND                     (4 * TCP_MSS)
 #define TCP_SND_BUF                 (4 * TCP_MSS)
 #define TCP_SND_QUEUELEN            ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
-#define MEMP_NUM_TCP_PCB            6
+/* httpd's listener and browsers, and the NTRIP client's connection
+ * (app/ntrip_net_lwip.c). */
+#define MEMP_NUM_TCP_PCB            8
 /* DHCP and DNS clients, mDNS, the AP's DHCP and DNS servers, the front unit
  * on Wi-Fi (app/web/front_wifi.h); with ETH_STACK=lwip also eth.c's five
  * channels. lwIP's default of 4 is too few. */
