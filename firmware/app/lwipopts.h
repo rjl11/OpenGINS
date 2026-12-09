@@ -42,9 +42,9 @@
 #define TCP_SND_QUEUELEN            ((4 * (TCP_SND_BUF) + (TCP_MSS - 1)) / (TCP_MSS))
 #define MEMP_NUM_TCP_PCB            6
 /* DHCP and DNS clients, mDNS, the AP's DHCP and DNS servers, the front unit
- * on Wi-Fi (app/web/front_wifi.h); on a plain Pico 2 eth.c's four channels
- * and mDNS. lwIP's default of 4 is too few for either. */
-#define MEMP_NUM_UDP_PCB            8
+ * on Wi-Fi (app/web/front_wifi.h); with ETH_STACK=lwip also eth.c's five
+ * channels. lwIP's default of 4 is too few. */
+#define MEMP_NUM_UDP_PCB            12
 
 /* ---- Netif --------------------------------------------------------------- */
 #define LWIP_NETIF_STATUS_CALLBACK  1

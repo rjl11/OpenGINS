@@ -32,8 +32,8 @@ button.on{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
 "use strict";
 /* Every object in /status.json becomes a card, in this order, the unknown
  * ones after; its scalars are rows, nested objects indented rows. */
-const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","eth","bt","usb","front","flow","speed","pole","lidar","calib","wifi","cpu","usb_log","rx_overflows"];
-const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",imu:"IMU (TM210)",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit"};
+const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","eth","bt","usb","front","ntp","flow","speed","pole","lidar","calib","wifi","cpu","usb_log","rx_overflows"];
+const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",imu:"IMU (TM210)",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit",ntp:"NTP server"};
 /* What is off, not fitted or not used on this platform is left out unless
  * "Show inactive" is ticked; the downloaded JSON always has everything.
  * CARD_ON: whether a whole card is shown. SUB_ON: whether a row or nested
@@ -66,6 +66,8 @@ const SUB_ON={
        source_switches:(o,d)=>d.platform!=="pole"&&(o.source_switches>0||o.source==="front")},
   corrections:{"ethernet/":(o,d)=>srcOn(o,"ethernet",d),"bluetooth/":(o,d)=>srcOn(o,"bluetooth",d),"usb/":(o,d)=>srcOn(o,"usb",d)},
   eth:{front_datagrams:(o,d)=>d.platform!=="pole",aog_scans:(o,d)=>d.platform==="tractor",aog_hellos:(o,d)=>d.platform==="tractor"},
+  ntp:{eth_datagrams:(o,d)=>!!(d.eth&&d.eth.state!=="off"),eth_int_stamps:(o,d)=>!!(d.eth&&d.eth.state!=="off"),
+       eth_send_errors:(o,d)=>!!(d.eth&&d.eth.state!=="off")},
   nav:{"queue_drops/speed":(o,d)=>flowOn(d)||wheelOn(d)||o.queue_drops.speed>0,
        "queue_drops/baro":(o,d)=>!!(d.baro&&d.baro.enabled)||o.queue_drops.baro>0,
        "epochs/baro":(o,d)=>!!(d.baro&&d.baro.enabled),"epochs/baro_late":(o,d)=>!!(d.baro&&d.baro.enabled),

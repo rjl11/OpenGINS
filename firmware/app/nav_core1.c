@@ -26,7 +26,6 @@
 #define LOG_QUEUE_LEN       8
 #define POLE_QUEUE_LEN      4   /* pole_episode_t, one per planted episode */
 #define LOG_MSG_LEN         200 /* the longest INSLIB line, its 3D gate breakdown, is about 170 */
-#define PUBLISH_PERIOD_US   100000u
 #define STACK_FILL          0xA5A5A5A5u
 
 static queue_t s_imu_q, s_gnss_q, s_baro_q, s_speed_q, s_log_q, s_pole_q;
@@ -37,6 +36,7 @@ static volatile nav_antenna_t s_mode;
 static nav_drops_t s_drops;                /* core 0 only */
 static nav_params_t s_params_new;          /* guarded by s_out_lock */
 static volatile uint32_t s_params_seq;     /* bumped by core 0 on a change */
+static volatile uint32_t s_publish_us = NAV_PUBLISH_PERIOD_US; /* set by core 0 */
 
 /* AAPCS wants the stack pointer on an 8-byte boundary. */
 static uint32_t s_stack[APP_CORE1_STACK_BYTES / sizeof(uint32_t)] __attribute__((aligned(8)));
@@ -110,7 +110,7 @@ static void core1_main(void)
     critical_section_exit(&s_out_lock);
     nav_antenna_t mode = s_mode;
     nav_filter_start(mode, &p, time_us_64(), &k_io);
-    uint64_t next_publish = time_us_64() + PUBLISH_PERIOD_US;
+    uint64_t next_publish = time_us_64() + s_publish_us;
     cpu_load_init(&s_load, s_clk_hz);
     bool worked = false; /* this pass did work (cpu_load.h) */
 
@@ -142,9 +142,10 @@ static void core1_main(void)
         if (now >= next_publish) {
             publish(now);
             worked = true;
-            next_publish += PUBLISH_PERIOD_US;
+            uint32_t period = s_publish_us;
+            next_publish += period;
             if (next_publish < now) {
-                next_publish = now + PUBLISH_PERIOD_US;
+                next_publish = now + period;
             }
         }
     }
@@ -209,6 +210,13 @@ bool nav_push_baro(const nav_baro_t *s) { return push(&s_baro_q, s, &s_drops.bar
 bool nav_push_speed(const nav_speed_t *s) { return push(&s_speed_q, s, &s_drops.speed); }
 
 void nav_set_antenna_mode(nav_antenna_t mode) { s_mode = mode; }
+
+void nav_set_publish_period(uint32_t period_us)
+{
+    if (period_us < NAV_PUBLISH_MIN_US) period_us = NAV_PUBLISH_MIN_US;
+    if (period_us > NAV_PUBLISH_PERIOD_US) period_us = NAV_PUBLISH_PERIOD_US;
+    s_publish_us = period_us;
+}
 
 uint32_t nav_output_seq(void)
 {

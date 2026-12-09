@@ -18,6 +18,14 @@
  *  - Socket 3: AgOpenGPS / AgOpenWeb module PGNs on UDP 8888 (core/aog_pgn.h):
  *    the scan request is answered to 255.255.255.255:9999, so a scan also
  *    finds the unit on another subnet; the hello to the subnet broadcast.
+ *  - Socket 4: NMEA out (settings_t.nmea_eth), one datagram per epoch
+ *    (GGA, RMC, GST) to the subnet broadcast on the port in the settings.
+ *  - Socket 5: the NTP server on UDP 123 (core/ntp_server.h,
+ *    plans/ntp-server.md), once eth_set_ntp() gave it the server. Each
+ *    request is timed by the W5500's INTn edge when that is unambiguous
+ *    (w5500_udp_recv_int()), else by its read; the reply's transmit time is
+ *    taken just before it is written to the chip. With lwIP
+ *    (ETH_STACK=lwip) it is a UDP PCB, timed by its frame's read.
  *  - Link up/down from the W5500 PHY; the MAC comes from the RP2350's
  *    unique ID with the locally administered bit set.
  *
@@ -34,6 +42,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "ntp_server.h"
 #include "settings.h"
 
 typedef enum {
@@ -62,6 +71,8 @@ typedef struct {
 
     uint32_t paogi_sent;        /* datagrams queued in the chip           */
     uint32_t paogi_errors;      /* refused: busy, no space, ARP timeout   */
+    uint32_t nmea_sent;         /* NMEA datagrams (settings_t.nmea_eth)   */
+    uint32_t nmea_errors;
 
     uint32_t rtcm_datagrams;
     uint32_t rtcm_bytes;
@@ -80,7 +91,15 @@ typedef struct {
     uint32_t aog_hellos;        /* hellos answered                        */
 
     uint32_t rx_queue_full;     /* lwIP: datagrams dropped, a channel's queue full */
+
+    uint32_t ntp_datagrams;     /* to UDP 123                             */
+    uint32_t ntp_int_stamps;    /* of those, timed by the INTn edge       */
+    uint32_t ntp_send_errors;
 } eth_status_t;
+
+/* The NTP server to answer on UDP 123 (core/ntp_server.h); NULL: none. Set
+ * before the first eth_poll(). */
+void eth_set_ntp(ntp_server_t *srv);
 
 /* Also adds the W5500 as the front unit's via FRONT_VIA_ETH (front_link.h). */
 void eth_init(eth_rtcm_out_fn rtcm_out);
@@ -96,6 +115,11 @@ bool eth_up(void);
 
 /* One whole $PAOGI line (with CR LF) as one datagram. */
 void eth_send_paogi(const char *line, size_t len);
+
+/* One epoch's NMEA sentences (each with CR LF) as one datagram to the
+ * subnet broadcast on port (settings_t.nmea_eth_port), from
+ * APP_NMEA_ETH_PORT. */
+void eth_send_nmea(const char *buf, size_t len, uint16_t port);
 
 void eth_get_status(eth_status_t *st, uint64_t now);
 

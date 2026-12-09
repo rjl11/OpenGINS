@@ -17,7 +17,7 @@ Status: built and host-tested 2026-11-16 (the learned pole axis, item 5, too), n
 
 ## Design
 
-All on core 1, in `firmware/core/pole_aid.c/.h` (plain C, in SRAM with the filter), called from `nav_core1.c` on every IMU sample. Active only on the pole platform (in effect since boot) with `ant_height_m > 0`. The tip lever arm is the GNSS lever arm plus `(0, 0, ant_height_m)`: the pole runs along the body down axis.
+All on core 1, in `firmware/core/pole_aid.c/.h` (plain C, in SRAM with the filter), called from `firmware/core/nav_filter.c` (core 1's loop) on every IMU sample. Active only on the pole platform (in effect since boot) with `ant_height_m > 0`. The tip lever arm is the GNSS lever arm plus `(0, 0, ant_height_m)`: the pole runs along the body down axis.
 
 ### 1. Planted-tip detector
 

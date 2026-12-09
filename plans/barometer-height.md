@@ -7,7 +7,7 @@ The BMP581 barometer (100 Hz on I2C1, `firmware/drivers/bmp581`) feeds INSLIB `n
 - **GNSS height** (`baro_height_disable`; auto on the survey pole): the INS fuses the full 3D RTK position. The barometer runs only in `baro_alt` and in the offset filter `local_gnss_alt`, which learns the barometer's offset to the ellipsoid. During a GNSS outage the absolute height is `baro_alt` + offset.
 - **Barometric height** (auto on the tractor, multirotor and fixed wing): the INS takes its height from the barometer for the whole run and never re-ties it to GNSS (INSLIB REQ-NAV-055). The published ellipsoid height (`nav_suite_get_height_ellipsoid()`, the `llh[2]` in `nav_core1.c`) is the INS height less the drift the offset filter has seen since the datum was fixed.
 
-This plan records what an overnight log showed about the barometer, why the published height in barometric mode was metres off, what was changed (2026-11-18), and what is still open. Figures from the replay are from one stationary night with simulated GNSS; treat them as a bench result, not as tuned for use in motion.
+The integration as a whole (driver, data path, outage behaviour, all changes) is in [barometer-integration.md](barometer-integration.md). This plan records what an overnight log showed about the barometer, why the published height in barometric mode was metres off, what was changed (2026-11-18), and what is still open. Figures from the replay are from one stationary night with simulated GNSS; treat them as a bench result, not as tuned for use in motion.
 
 ## The overnight log (2026-11-17)
 
@@ -62,4 +62,4 @@ A patched INSLIB that applies the whole drift once it exceeds the margin (a hard
 2. **A real RTK dropout.** The handover error was only computed, not seen: mask GNSS in a replay (or log a real outage) and check the step and the drift during the outage with both height sources.
 3. **Antenna view for bench logs.** The night's "fixed" heights jumped by up to 15 m. For a usable GNSS reference the antenna needs a clear sky; otherwise only the simulated-GNSS replay is meaningful.
 4. **Temperature.** The barometer cooled 2.3 °C while the weather moved 4.6 hPa; a separate test (a temperature change over a short time, weather steady) would show whether the BMP581 needs a temperature correction.
-5. **INSLIB upstream (optional).** The soft threshold leaves a bias of one σ on any real drift, and the offset filter's σ with the default barometer σ (2 m) is about 50× its real error on a stationary unit. Worth reporting to INSLIB with these numbers; the firmware does not depend on it.
+5. **INSLIB upstream (optional).** Fixed in our fork on 2026-12-08: an established drift (beyond 3σ) is now applied whole, ramping from 1σ ([barometer-integration.md](barometer-integration.md), "Changes so far"). Still worth offering upstream, with the note that the offset filter's σ with the default barometer σ (2 m) is about 50× its real error on a stationary unit.

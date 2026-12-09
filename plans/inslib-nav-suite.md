@@ -53,7 +53,7 @@ Zero `ins_measurements_t` every epoch. Set `is_valid` only on an epoch that carr
 | `strapdown_dt_sec` | difference of TM210 timestamps | ~1.25 ms |
 | `acc`, `gyr` | TM210 raw object, converted to FRD SI | `Qll_diag` = PSD, see IMU plan |
 | `mag` | TM210 raw mag in µT, only when the value changed (75 Hz) | `Qll_diag` left 0 (INSLIB default σ). The INS fuses it at most once per second (`magnetometer_min_delay_ms` default 1000) |
-| `gnss_pos` | UM98x BESTNAVB at 20 Hz ([gnss-um98x-config.md](gnss-um98x-config.md)): lat/lon in rad, ellipsoid height = hgt (MSL) + undulation, σ → diagonal `Qll_ned` | Only when solution status is usable |
+| `gnss_pos` | UM98x BESTNAVB at 20 Hz ([gnss-um98x-config.md](gnss-um98x-config.md)), or the ZED-F9P's NAV-PVT with NAV-HPPOSLLH at 10 Hz mapped to the same struct ([gnss-ublox-f9p.md](gnss-ublox-f9p.md)): lat/lon in rad, ellipsoid height = hgt (MSL) + undulation, σ → diagonal `Qll_ned` | Only when solution status is usable |
 | `gnss_vel` | BESTNAVB horizontal speed + track + vertical speed → NED, σ → diagonal `Qll_ned` | |
 | `gnss_leverarm_b` | antenna position relative to the IMU, FRD [m] | Measure on the vehicle |
 | `gnss_delay_ms` / `gnss_delay_us` | IMU epoch time − GNSS time of validity | GNSS time from PPS; INSLIB's history buffer handles the delay |
@@ -70,8 +70,8 @@ User decision 2026-11-13: the TM210 magnetometer is used from boot, before any o
 - **Hard-iron bias:** estimated by the INS (`estimate_mag_bias`, 18 error states, INSLIB defaults 10 µT initial σ and 1 µT/min random walk). It separates from the yaw error only while the vehicle turns.
 - **Still to do:** the on-vehicle calibration with `inslib_mag_calib.py` for `mag_misalignment` / `mag_fixed_bias` ([imu-tm210.md](imu-tm210.md), step 4), and field logs of how often the gate rejects samples on a running tractor. The CPU cost of 18 instead of 15 states is not yet measured (the cycle-count bench in [rp2350-feasibility.md](rp2350-feasibility.md)).
 
-## Outputs (10 Hz)
-`$PAOGI` is the AgOpenWeb / AgOpenGPS sentence ([ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)). Its Ethernet channel (UDP 9999) is written but not yet run on a W5500; on the tractor platform the firmware also sends it on the USB port at 10 Hz (`firmware/core/paogi.c`), so a PC running AgIO can take it from the Pico's COM port. BLE NMEA to SW Maps (survey pole, built 2026-12-04) is the other output.
+## Outputs (10 Hz; the NMEA stream up to 50 Hz)
+`$PAOGI` is the AgOpenWeb / AgOpenGPS sentence ([ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)). Its Ethernet channel (UDP 9999) is written but not yet run on a W5500; on the tractor platform the firmware also sends it on the USB port at 10 Hz (`firmware/core/paogi.c`), so a PC running AgIO can take it from the Pico's COM port. BLE NMEA to SW Maps (survey pole, built 2026-12-04) is the other 10 Hz output. The NMEA stream (GGA, RMC, GST on USB and Ethernet, 2026-12-08) runs at a web-set rate up to 50 Hz: INSLIB propagates at the IMU rate, so the positions between GNSS epochs (8–20 Hz) are the INS's own, at their own time; GNSS epochs go in at their PPS-tagged measurement time as delayed measurements (`attach_gnss()` in `firmware/core/nav_filter.c`), so a faster output adds no lag. Core 1 publishes every 100 ms, or every 50 / 20 ms while the stream runs at 20 / 50 Hz.
 
 | Output | INSLIB call | Used by |
 |---|---|---|

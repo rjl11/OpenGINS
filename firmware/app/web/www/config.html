@@ -107,11 +107,11 @@ background:var(--bg);border-top:1px solid var(--line)}
 <label><span>offset fusion interval<small>s, 0 = INSLIB default (10 s)</small></span><input name="offset_interval_s" inputmode="decimal" data-tip="Shortest time between two baro/GNSS pairs fused into the offset. Shorter follows the barometer's drift faster and shrinks the height step when GNSS drops out; longer averages more noise. INSLIB's 10 s is sized for a barometric INS height."></label>
 <label><span>offset sigma inflation<small>×, 0 = INSLIB default (3)</small></span><input name="offset_inflation" inputmode="decimal" data-tip="Factor on the barometer and GNSS 1-sigma before a pair is fused. Lower trusts each pair more and converges faster; higher keeps a single pair from moving the offset far. 1 = the sigmas as reported."></label>
 <label><span>offset random walk<small>m/√s, 0 = INSLIB default (0.3)</small></span><input name="offset_rw_mps" inputmode="decimal" data-tip="How fast the offset may drift between pairs (weather, ISA-model error during height changes). Too low and real drift is taken for outliers and followed late; too high and the offset gets noisy."></label>
-<label data-show="baroH"><span>offset barometer sigma<small>m, 0 = INSLIB default (2 m)</small></span><input name="offset_baro_sd_m" inputmode="decimal" data-tip="Used only with the barometric INS height (with the GNSS height INSLIB's 2 m averages more pairs). The barometer's 1-sigma for each baro/GNSS pair; it sets how sure the offset is. With the barometric INS height the absolute height takes the weather drift back off less one sigma of the offset, so a sigma that is too large stays in it as a bias (INSLIB's 2 m: 1.4 m in a static overnight log; 0.1 m: 0.17 m rms). Too small and real height changes in motion, where the barometer's model error grows, are taken for outliers."></label>
+<label data-show="baroH"><span>offset barometer sigma<small>m, 0 = INSLIB default (2 m)</small></span><input name="offset_baro_sd_m" inputmode="decimal" data-tip="Used only with the barometric INS height (with the GNSS height INSLIB's 2 m averages more pairs). The barometer's 1-sigma for each baro/GNSS pair; it sets how sure the offset is. With the barometric INS height the absolute height takes the weather drift back off once it stands out of this sigma (all of it beyond three sigma), so a sigma that is too large corrects the drift late. Too small and real height changes in motion, where the barometer's model error grows, are taken for outliers."></label>
 </div>
 </section>
 <section data-apply="live"><h2>Ethernet (W5500)</h2>
-<p class="note">Wired output to AgOpenWeb / AgOpenGPS: $PAOGI at 10 Hz to the subnet broadcast on UDP 9999, RTCM from its NTRIP client on UDP 2233 to the receiver. Off = no module fitted; its pins are left alone. Applies live.</p>
+<p class="note">Wired output to AgOpenWeb / AgOpenGPS: $PAOGI at 10 Hz to the subnet broadcast on UDP 9999 (NMEA too, if on under NMEA output), RTCM from its NTRIP client on UDP 2233 to the receiver. Off = no module fitted; its pins are left alone. Applies live.</p>
 <p class="note" data-show="noWifi">This board has no Wi-Fi: the W5500 is always on and serves these pages.</p>
 <label data-show="wifi"><span>Ethernet fitted<small>W5500 on SPI0, GP16–21</small></span><select name="eth_fitted"><option value="on">on</option><option value="off">off</option></select></label>
 <label data-show="eth"><span>IP address<small>static; 192.168.5.124 is the AgOpenGPS GPS module</small></span><input name="eth_ip" inputmode="decimal"></label>
@@ -123,9 +123,19 @@ background:var(--bg);border-top:1px solid var(--line)}
 <p class="note">Only one source feeds the receiver; the other's frames are dropped. Applies live.</p>
 <label><span>source<small>auto: the first to deliver, until it is silent for 5 s</small></span><select name="rtcm_src" data-name="correction source"><option value="auto">auto</option><option value="ethernet">Ethernet (AgOpenWeb NTRIP)</option><option value="bluetooth" data-show="wifi">Bluetooth (phone)</option><option value="usb">USB (phone)</option></select></label>
 </section>
+<section data-apply="live"><h2>NMEA output</h2>
+<p class="note">GGA, RMC and GST from the INS (the same position as $PAOGI: the ground point when an antenna height is set) for other software, on USB and over Ethernet. Between GNSS epochs the position comes from the IMU, so the rate can be above the receiver's. $PAOGI and Bluetooth stay at 10 Hz. Applies live.</p>
+<label><span>rate<small>Hz, on USB and Ethernet</small></span><select name="nmea_rate_hz" data-name="NMEA rate"><option value="1">1</option><option value="2">2</option><option value="5">5</option><option value="10">10</option><option value="20">20</option><option value="50">50</option></select></label>
+<label><span>NMEA on USB<small>the USB port carries only NMEA (no status text, no $PAOGI), with the receiver's GSA and GSV at 1 Hz (SW Maps' skyplot); USB command 'nmea off' brings the text back until the next save or reboot</small></span><select name="nmea_usb" data-name="NMEA on USB"><option value="off">off</option><option value="on">on</option></select></label>
+<label data-show="eth"><span>NMEA on Ethernet<small>one datagram per epoch to the subnet broadcast</small></span><select name="nmea_eth" data-name="NMEA on Ethernet"><option value="off">off</option><option value="on">on</option></select></label>
+<label data-show="nmeaEth"><span>UDP port<small>10110 = NMEA 0183 over UDP; AgIO also reads NMEA on 9999</small></span><input name="nmea_eth_port" inputmode="numeric" data-name="NMEA UDP port"></label>
+</section>
+<section data-apply="live"><h2>NTP server</h2>
+<p class="note">Time from the receiver's PPS for computers with no internet (the front camera unit, a tablet, a UAV companion): UDP 123 on Wi-Fi and Ethernet, stratum 1 while the PPS and a fix give the time, "unsynchronised" otherwise. On the access point OpenGINS, DHCP gives clients 192.168.4.1 as their NTP server. Applies live.</p>
+<label><span>NTP server<small>off: requests are dropped</small></span><select name="ntp_server" data-name="NTP server"><option value="on">on</option><option value="off">off</option></select></label>
+</section>
 <section data-apply="live" data-show="pole"><h2>SW Maps (phone)</h2>
-<p class="note">NMEA for SW Maps: GGA, RMC and GST at 10 Hz (the pole tip, so set SW Maps' antenna height to 0), and the receiver's GSA and GSV at 1 Hz for the skyplot. RTCM from SW Maps' NTRIP client comes back the same way. Bluetooth LE ("Generic NMEA", Bluetooth LE) runs from boot on a Pico 2 W.</p>
-<label><span>NMEA on USB<small>the USB port carries only NMEA for a phone (no status text); USB command 'nmea off' brings the text back until the next save or reboot; applies live</small></span><select name="nmea_usb" data-name="NMEA on USB"><option value="off">off</option><option value="on">on</option></select></label>
+<p class="note">NMEA for SW Maps: GGA, RMC and GST at 10 Hz on Bluetooth (the pole tip, so set SW Maps' antenna height to 0), and the receiver's GSA and GSV at 1 Hz for the skyplot. RTCM from SW Maps' NTRIP client comes back the same way. Bluetooth LE ("Generic NMEA", Bluetooth LE) runs from boot on a Pico 2 W. For a phone on USB, turn on "NMEA on USB" under NMEA output (at its rate there).</p>
 </section>
 <section data-apply="reboot" data-show="wifi"><h2>Wi-Fi</h2>
 <p class="note">Applies after a reboot. The access point OpenGINS is open, at 192.168.4.1.</p>
@@ -184,6 +194,7 @@ const SHOW={
   /* The front unit talks over Ethernet, or over USB with the flow on. */
   front:()=>val("eth_fitted")==="on"||(val("sensor_flow")==="on"&&!platIs(/^pole$/)),
   eth:()=>val("eth_fitted")==="on",
+  nmeaEth:()=>val("eth_fitted")==="on"&&val("nmea_eth")==="on",
   baro:()=>val("sensor_baro")==="on",
   baroH:()=>!gnssHeight(),
   /* The board from /status.json: a plain Pico 2 ("pico2") has no Wi-Fi or

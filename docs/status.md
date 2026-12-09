@@ -20,7 +20,7 @@ Yellow or grey lines above the cards, whichever card you look at:
 |---|---|
 | Filter restarted after a settings change: aligning again | For 15 s after a filter restart. The attitude and position need some time to settle again. |
 | Backup IMU in use (front unit TM171): roof IMU lost | The TM210 stopped sending, and the filter runs on the front camera unit's IMU. Expect a worse attitude; check the TM210's cable. |
-| Dual antenna set, but the receiver can't: running single antenna | Dual mode is set, but the receiver is a UM980 (or refused the dual setup). |
+| Dual antenna set, but the receiver can't: running single antenna | Dual mode is set, but the receiver is a UM980 or a ZED-F9P (or refused the dual setup). |
 | Reboot to apply: … | Settings saved on the Config tab that take effect only after a reboot. |
 | Settings are the build defaults (nothing saved) | Nothing has been saved on this unit yet. |
 
@@ -57,10 +57,10 @@ The tiles below the cards; the platform's most important ones come first.
 | Tile | Shows |
 |---|---|
 | IMU | **OK** with its rate (about 800 Hz) and temperature, or its start-up state and error. |
-| GNSS receiver | **OK** with the model (UM980 / UM982) and the rate (20 Hz), or its start-up state and error. |
+| GNSS receiver | **OK** with the model (UM980 / UM982 at 20 Hz, ZED-F9P at 10 Hz) and the rate, or its start-up state and error. |
 | GNSS heading | Dual antenna only: the heading between the antennas, its fix and its 1-sigma. |
 | Barometer | **OK** with rate and pressure, **missing** (switched on but not found on I2C), **no data** (found but sending nothing) or **off**. |
-| Magnetometer | **OK** with the field strength and whether the yaw points at true or magnetic north; **withheld** or **untrusted** with the reason (for example no GNSS position yet for the field model, or on the pole a field that doesn't match the model); **off**. |
+| Magnetometer | **OK** with the field strength and whether the yaw points at true or magnetic north; **withheld** or **untrusted** with the reason (for example no GNSS position yet for the field model, on the pole a field that doesn't match the model, or re-learning the calibration after a move); **off**. |
 | Wheel speed | Pulse rate on input A, or **no pulses**, or **off**. |
 | Optical flow | Frames per second from the camera, **no link** (the Pi sends nothing), **no frames** (linked but no camera frames) or **off**. |
 | Wi-Fi | **up** with the signal strength, **AP** with the number of connected clients, or the joining state. |
@@ -91,10 +91,11 @@ The top line shows the firmware version, the platform in effect, the uptime and 
 | Filter (INSLIB) | Mode, attitude source, antenna mode, the time per filter update (mean / max µs, of the 1250 µs between IMU samples), stack use, samples dropped from the queues to core 1, filter restarts, IMU age and losses. Attitude with sigmas, standing still, position, velocity (north, east, down), height above the start, the estimated gyro and accelerometer biases, and the count of each measurement fused (`epochs`). |
 | Position (outputs) | What the outputs send: source, position, heights, antenna or ground point. For the ground point also the antenna height, whether it is tilted, the cab-roll values (tractor), the tilt, the attitude sigma against its limit, and the antenna's own position. |
 | IMU (TM210) | State and error, rate, CRC errors, gaps, temperature, the TM210's own quality figure, which IMU is in use (`roof` or the front unit's) and how often it switched, the front unit's IMU stream, the latest raw accelerometer and gyro values, and the noise measured at rest. |
-| Magnetometer (AHRS) | `run`, `off` or `withheld` (survey pole: not trusted), sample rate, field strength, time since the last fusion, which north, and the reason when withheld. |
+| Magnetometer (AHRS) | `run`, `off` or `withheld` (survey pole: not trusted, or re-learning after a move), sample rate, field strength, time since the last fusion, which north, and the reason when withheld. |
 | Barometer (BMP581) | Switched on, found, rate, I2C errors, restarts, pressure and temperature. |
 | Corrections (RTCM) | The source setting, the one in use and how often it switched; per source the frames, the frames dropped (not the source in use) and the age of the last; frames sent to the receiver's COM1, and refused (receiver not ready). |
 | Ethernet (W5500) | State, MAC, link speed, `$PAOGI` sent and failed, RTCM datagrams and frames received with errors and the last message type, the front unit's datagrams, AgOpenGPS scans answered. |
+| NTP server | The time from the PPS (state, PPS edges, the Pico crystal's rate against GNSS, the error bound, the leap seconds) and the server's requests, replies and drops on Wi-Fi and Ethernet. |
 | Optical flow | Camera trigger, strobe and frame rates, the camera settings, the speed measured, and the counts of frames used or rejected at each step. |
 | Wheel speed | Pulse rates on both inputs, quadrature, the measured pulses per metre, lost edges. |
 | Survey pole | Detector state (moving, planted, held), the tip's error and speed, plants, tip fusions, yaw fits, and the magnetometer trust check. |
@@ -103,6 +104,7 @@ The top line shows the firmware version, the platform in effect, the uptime and 
 | CPU load | For each core: load, the longest loop pass, and the idle and work pass rates; the chip temperature. Core 1 runs only the filter, so a long pass there is worth reporting. |
 | USB log | Whether the field log runs (`log on` on USB), its rate and dropped bytes. |
 | UART ring overflows | Bytes lost because the IMU or GNSS receive ring overflowed. Should stay 0. |
+| mem | Heap and core 0 stack use: how much of the heap was ever taken and how deep core 0's stack went. Shown last. |
 | usb, bt, front | The NMEA and RTCM counters of the USB port and Bluetooth (survey pole), and the front camera unit's link: beacons, datagrams, clock sync. |
 
 Counters count from the last boot. A counter of errors, drops or overflows that keeps rising is the thing to look at first.

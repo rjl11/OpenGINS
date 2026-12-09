@@ -15,7 +15,7 @@ One receiver at a time, on the Pico's UART1. The Pico finds out at boot which on
 | Position rate used | 20 Hz | 20 Hz | 10 Hz |
 | Firmware tested | R4.10Build25621 | R4.10Build18975 | HPG 1.13 and HPG 1.51 |
 | Firmware updated with | UPrecise on a PC, over USB-C (COM3) | UPrecise | u-center or `ubxfwupdate.exe` on a PC, over the board's USB |
-| Status | configured and run by the Pico on the bench | handled by the same driver; queried on a PC over USB-C, not yet run by the Pico (dual heading is in the firmware, untried) | configured and run by the Pico on the bench through a USB bridge; not yet wired to UART1 with its time pulse |
+| Status | configured and run by the Pico on the bench | handled by the same driver; provisioned and run by the Pico on UART1 on the bench (2026-12-06, single antenna; dual heading is in the firmware, untried) | configured and run by the Pico on the bench through a USB bridge; not yet wired to UART1 with its time pulse |
 
 The ZED-F9P is supported because it is the receiver most AgOpenGPS users already own. The UM98x is the main receiver: three bands and 20 Hz with every system.
 
@@ -34,7 +34,7 @@ The receiver's own USB stays free for a PC (COM3 on the UM98x module). Check tha
 
 ## What the Pico does at boot
 
-1. **Detect.** The UM98x driver searches the baud rates with `VERSIONA`, then the F9P driver with `UBX-MON-VER` (460800, 38400, 115200, 230400, 921600, 9600). They take turns until one answers, the UM98x first. The one that finds its receiver keeps UART1 until the next reboot.
+1. **Detect.** The UM98x driver searches the baud rates with `VERSIONB`, then the F9P driver with `UBX-MON-VER` (460800, 38400, 115200, 230400, 921600, 9600). They take turns until one answers, the UM98x first. The one that finds its receiver keeps UART1 until the next reboot.
 2. **Check.** It reads the receiver's settings and compares them with the target below.
 3. **Provision**, only when something differs: the UM98x gets the commands and `SAVECONFIG`; the F9P gets `CFG-VALSET` to RAM, BBR and flash, the baud rate last, and is checked again. A receiver that already matches is used as it is, with no write.
 4. **Run.** Positions go to the filter (INSLIB) with their time from the PPS edge, and RTCM goes to the receiver.

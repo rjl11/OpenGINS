@@ -183,7 +183,7 @@ Logs:
 1. **Detect:**
    - Set UART1 to 460800, send `VERSIONB`, and wait up to 500 ms for a VERSION frame (sync `AA 44 B5`, msg ID 37).
    - If there is no reply, scan 115200, 921600, 230400, 57600, 38400, 19200 and 9600.
-   - If no rate answers, report "no receiver" and try again every 5 s.
+   - If no rate answers, report "no receiver"; `core/gnss_rx.c` then hands UART1 to the ZED-F9P probe ([gnss-ublox-f9p.md](gnss-ublox-f9p.md)), and the two take turns until one answers.
 2. **Identify:**
    - Accept type 18 (UM980, build ≥ 7923) or 17 (UM982, build ≥ 7650). Report any other type as "unsupported receiver".
    - Keep the model, serial number and firmware version for the diagnostics page.
@@ -218,7 +218,7 @@ Logs:
 **`FRESET` timing.** The user specified a fixed 15 s wait after `FRESET`. After that wait, the firmware probes until the receiver answers instead of assuming it is ready.
 
 ## UART1 TX: one port for commands and RTCM
-UART1 TX has a single owner, the `um980` driver (it serves both receivers: `um980_send_line()` for commands, `um980_send_rtcm()` for frames), fed by two queues:
+UART1 TX has a single owner, the driver of the receiver found (`gnss_rx_send_rtcm()` in `core/gnss_rx.c` routes RTCM to it); for a UM98x that is the `um980` driver (it serves both models: `um980_send_line()` for commands, `um980_send_rtcm()` for frames), fed by two queues:
 - **RTCM queue:** whole, CRC-checked RTCM3 frames from the one correction source chosen by `rtcm_src.c` (Ethernet, Bluetooth or USB; [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md), [ethernet-w5500-agopenweb.md](ethernet-w5500-agopenweb.md)).
 - **Command queue:** command lines from `um980_cfg.c` and, later, the web passthrough.
 
@@ -277,7 +277,7 @@ Done in the first demo (`firmware/`, built and run on a UM980 on the bench, see 
 - `APP_GNSS_ANTENNA_MODE` in `firmware/core/app_config.h`, set from CMake with `-DGNSS_ANTENNA_MODE=single|dual` (default single).
 - `firmware/core/drivers/um980/um980_cfg.c`: Identify accepts both receivers and picks the effective mode, the signal-group command and the target items; provisioning and the fast-path check follow the mode (`HEADING VARIABLELENGTH` and UNIHEADINGB only in dual). UM982 single uses the dual group (`3 6`, or `4 5` below build 10979), as in the target table. `CONFIG PVTALG MULTI` is sent on both receivers and is required in the fast-path check.
 - `firmware/core/drivers/um980/um980.c` decodes UNIHEADINGB; `firmware/app/main.c` applies the fixed-type check, the baseline-length median gate, `baseline_yaw_b` (`APP_BASELINE_YAW_DEG`) and the σ floor, and sends the heading to core 1 as its own queue item with its own time of validity and delay. Core 1 fills `m.yaw` from it.
-- `firmware/app/nav_core1.c` starts the filter at once from the setting and re-initialises only in the mismatch case. `APP_MODEL_WAIT_MS` is gone.
+- `firmware/core/nav_filter.c` (run by core 1's loop in `firmware/app/nav_core1.c`) starts the filter at once from the setting and re-initialises only in the mismatch case. `APP_MODEL_WAIT_MS` is gone.
 
 - The antenna-mode override from the web page, in flash, applied after a reboot ([web-config-server.md](web-config-server.md)).
 - `GPGSA` / `GPGSV` at 1 Hz, passed through to SW Maps; optional in the check.

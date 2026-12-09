@@ -388,8 +388,10 @@
  * an outage. With the RTK height in the INS (baro_height_disable, the pole)
  * the handover step at an outage is the offset's error. With the barometric
  * INS height, nav_suite_get_height_ellipsoid() also takes the drift the
- * offset has seen back off the published height, less one sigma of it, so
- * an offset sigma that is too large stays in that height as a bias.
+ * offset has seen back off the published height: none of it within one
+ * sigma, all of it beyond three (INSLIB fork since 2026-12-08; before, one
+ * sigma was always kept back and stayed in that height as a bias), so the
+ * offset's sigma sets how soon a drift is corrected.
  *
  * The barometer sigma per pair is what sets that sigma: INSLIB's default
  * (INS_DEFAULT_BARO_STDDEV_M, 2 m) is far above the barometer's real noise
@@ -435,9 +437,20 @@
 #ifndef APP_BT_BUILT
 #define APP_BT_BUILT                0
 #endif
-/* Survey pole: NMEA for SW Maps on the USB port instead of the status text
- * (settings_t.nmea_usb, the web page's default). */
+/* NMEA (GGA, RMC, GST) on the USB port instead of the status text
+ * (settings_t.nmea_usb, the web page's default), and over Ethernet to the
+ * subnet broadcast on nmea_eth_port (settings_t.nmea_eth), both at
+ * nmea_rate_hz: one of 1, 2, 5, 10, 20, 50. $PAOGI and Bluetooth stay at
+ * 10 Hz whatever the rate. 10110 is the IANA port for NMEA 0183 over UDP. */
 #define APP_NMEA_USB                0
+#define APP_NMEA_RATE_HZ            10
+#define APP_NMEA_ETH                0
+#define APP_NMEA_ETH_PORT           10110u
+
+/* The NTP server on UDP 123 over Wi-Fi and the W5500
+ * (settings_t.ntp_server, plans/ntp-server.md): 1 = on. It answers
+ * "unsynchronised" until the PPS and an epoch give it the time. */
+#define APP_NTP_SERVER              1
 #ifndef APP_WIFI_STA_SSID
 #define APP_WIFI_STA_SSID           "MyWiFi"
 #endif

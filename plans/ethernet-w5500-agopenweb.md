@@ -64,7 +64,7 @@ Pitfalls:
 - All 15 fields must be present, so keep the commas of empty fields and send yaw rate even when it's 0.
 - **AgOpenWeb settings to check on the bench:** `$PAOGI` counts as a dual-antenna source, so its heading source must be set to dual, and its "Dual Heading Offset" stays 0 because the INS yaw is already the vehicle heading. The AiO v4.5 firmware at https://github.com/renatorgr/Boards (README, "Output to the program", read 2026-11-10) sends `$PAOGI` with AgOpenGPS's heading source set to "Dual", which supports this; AgOpenWeb's own setting is still to be checked.
 
-**Position point (changed 2026-11-20):** send the **true ground point** below the GNSS antenna whenever the antenna height (`ant_height_m`) is set. It is the INS position moved to the antenna by the IMU → antenna lever arm, then down by the antenna height along the body down axis (`firmware/core/ground_point.c`, `best_position()` in `main.c`). With no antenna height it is the antenna itself.
+**Position point (changed 2026-11-20):** send the **true ground point** below the GNSS antenna whenever the antenna height (`ant_height_m`) is set. It is the INS position moved to the antenna by the IMU → antenna lever arm, then down by the antenna height along the body down axis (`firmware/core/ground_point.c`, `position_best()` in `firmware/core/position.c`). With no antenna height it is the antenna itself.
 - **AgOpenWeb / AgOpenGPS:** run with an antenna height of 0, so their own roll compensation adds nothing. Their pivot offsets (forward and sideways from the pivot) stay as they are, since the point is still below the antenna.
 - **Why:** this device has the attitude, and later the split between cab and chassis roll from a second IMU on the chassis ([front-camera-unit.md](front-camera-unit.md)). One roll times the antenna height on the host can't do that.
 - **Bench check:** with the antenna height 0 in AgOpenWeb, the position shown must not move when the unit is rolled.
@@ -113,6 +113,7 @@ The earlier rule sent the antenna and left the roll compensation to AgOpenWeb.
   - Socket 0: UDP, sends `$PAOGI` to 192.168.5.255:9999.
   - Socket 1: UDP, listens on 2233 for RTCM, unicast and broadcast. Datagrams are up to 512 bytes, so give the socket at least a 2 KB RX buffer (it has 8 KB, polled every 1 ms, up to 8 datagrams a poll).
   - Socket 2 (done 2026-11-20 for flow and the clock sync): UDP to and from the front camera unit ([front-camera-unit.md](front-camera-unit.md)): flow frames, TM171 sample batches, and the clock sync that replaces the camera's trigger and strobe wires. The unit has its own 12 V feed, and a small switch in the cab joins it, the Pico and the tablet.
+  - Socket 5 (2026-12-08): the NTP server on UDP 123, timed by the W5500's `INTn` (GP21) where it can be ([ntp-server.md](ntp-server.md), "Network paths").
   - Link up/down is read from the W5500 PHY status register and shown on the diagnostics page.
   - The MAC address is derived from the RP2350 unique ID, with the locally administered bit set.
 

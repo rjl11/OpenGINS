@@ -107,7 +107,7 @@ That replaces one roll over the whole antenna height. At 3 m, 1° of cab sway ta
 - It reaches AgOpenGPS / AgOpenWeb through the ground point in `$PAOGI` (next section).
 
 ## Decision: `$PAOGI` sends the true ground point (2026-11-20)
-- **The rule:** with `ant_height_m` above 0 (tractor), `$PAOGI` lat / lon / alt are the ground point below the antenna from `best_position()` in `firmware/app/main.c`. With `ant_height_m` 0 it is the antenna.
+- **The rule:** with `ant_height_m` above 0 (tractor), `$PAOGI` lat / lon / alt are the ground point below the antenna from `position_best()` in `firmware/core/position.c`. With `ant_height_m` 0 it is the antenna.
   - Done 2026-11-20: `paogi_in_t` carries `lat_deg` / `lon_deg` / `h_ell_m`, filled from the ground point when there is one.
   - The altitude is then the ground's height above MSL.
   - When the INS attitude fails the tilt gate, the ground point goes straight down (no roll compensation), as for the pole.

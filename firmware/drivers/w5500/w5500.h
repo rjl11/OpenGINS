@@ -22,8 +22,10 @@
  *    (SEND_OK, or TIMEOUT when ARP for a unicast address got no answer).
  *    A broadcast needs no ARP and ends within microseconds.
  *
- * The INT pin is not used: the app polls. Runs on core 0. Not thread safe.
- * Error codes are below -100.
+ * The app polls. The INT pin serves one UDP socket only, as an arrival
+ * stamp (w5500_int_enable(), w5500_udp_recv_int()): its falling edge is
+ * timed in a GPIO interrupt. Runs on core 0. Not thread safe. Error codes
+ * are below -100.
  */
 #ifndef W5500_H
 #define W5500_H
@@ -68,6 +70,7 @@ typedef struct {
     bool     present;                  /* VERSIONR read 0x04 at init          */
     bool     open[W5500_SOCKETS];
     bool     send_pending[W5500_SOCKETS];
+    bool     send_failed[W5500_SOCKETS];   /* a timeout taken off by recv_int */
     uint32_t send_timeouts[W5500_SOCKETS];
     /* time_us_64() right after the last SEND command was written to Sn_CR,
      * before waiting for the chip to take it: the closest the app gets to
@@ -85,6 +88,15 @@ typedef struct {
      * the frames dropped as malformed. */
     uint64_t rx_us;
     uint32_t raw_bad;
+    /* INTn for one UDP socket (w5500_int_enable()). int_clear: the socket's
+     * flags were all clear after the last service, so the next edge is a
+     * datagram's arrival if RECV alone is set then. */
+    bool     int_on;
+    uint8_t  int_sock;
+    bool     int_clear;
+    uint32_t int_seen;         /* edges counted up to the last service */
+    uint32_t int_stamps;       /* datagrams timed by the INTn edge        */
+    uint32_t int_read_stamps;  /* datagrams timed by the read (no edge)  */
 } w5500_t;
 
 typedef struct {
@@ -128,6 +140,29 @@ int w5500_udp_send(w5500_t *w, unsigned sock, const uint8_t ip[4], uint16_t port
  * the rest discarded), 0 when there is none, or a negative error. ip and
  * port, if not NULL, get the sender. */
 int w5500_udp_recv(w5500_t *w, unsigned sock, uint8_t ip[4], uint16_t *port, void *buf, size_t cap);
+
+/* INTn as the arrival stamp of open UDP socket s, the only socket unmasked
+ * in SIMR (4.1). Installs the falling-edge GPIO interrupt on pin_int once.
+ * Call again after each w5500_init() / w5500_udp_open() of that socket.
+ * Datasheet 4.2: Sn_IMR also gates whether a flag is set in Sn_IR, so
+ * SEND_OK and TIMEOUT stay unmasked and INTn also falls when a send ends. */
+int w5500_int_enable(w5500_t *w, unsigned s);
+
+/* INTn has fallen since the last w5500_udp_recv_int(): a datagram or a
+ * finished send waits. No SPI. */
+bool w5500_int_pending(const w5500_t *w);
+
+/* As w5500_udp_recv(), for the INTn socket, which it also services: a
+ * finished send's flag is taken off (w5500_udp_send() reports a timeout on
+ * the next send), and RECV once the socket is empty, so INTn can fall again.
+ * *t_us gets the datagram's arrival: the INTn edge when the flags were all
+ * clear before it, it is the only edge since, and RECV alone is set
+ * (*from_int true); else the time of this call, after the arrival by at
+ * most the time since the last poll. Call when w5500_int_pending() and
+ * also every millisecond or so (an arrival during a pending flag has no
+ * edge of its own). */
+int w5500_udp_recv_int(w5500_t *w, unsigned s, uint8_t ip[4], uint16_t *port, void *buf, size_t cap,
+                       uint64_t *t_us, bool *from_int);
 
 /* Opens socket 0 in MACRAW: every Ethernet frame on the wire is received
  * (MAC filter off, so multicast such as mDNS gets through; broadcast on;

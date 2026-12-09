@@ -3,6 +3,8 @@
 #include <string.h>
 
 #include "hardware/gpio.h"
+#include "hardware/irq.h"
+#include "hardware/sync.h"
 #include "pico/time.h"
 
 /* Block select (datasheet 2.2.2). */
@@ -18,6 +20,7 @@
 #define SUBR                0x0005u
 #define SHAR                0x0009u
 #define SIPR                0x000Fu
+#define SIMR                0x0018u
 #define RTR                 0x0019u
 #define RCR                 0x001Bu
 #define PHYCFGR             0x002Eu
@@ -42,6 +45,7 @@
 #define SN_TX_WR            0x0024u
 #define SN_RX_RSR           0x0026u
 #define SN_RX_RD            0x0028u
+#define SN_IMR              0x002Cu
 #define MR_UDP              0x02u
 #define MR_MACRAW           0x04u /* P[3:0] = 0100, socket 0 only (4.2, Sn_MR) */
 #define MR_MIP6B            0x10u /* MACRAW: block IPv6                       */
@@ -51,6 +55,7 @@
 #define CR_RECV             0x40u
 #define IR_SEND_OK          0x10u
 #define IR_TIMEOUT          0x08u
+#define IR_RECV             0x04u
 #define SR_CLOSED           0x00u
 #define SR_UDP              0x22u
 #define SR_MACRAW           0x42u
@@ -190,7 +195,9 @@ void w5500_hold_reset(w5500_t *w)
     w->present = false;
     memset(w->open, 0, sizeof w->open);
     memset(w->send_pending, 0, sizeof w->send_pending);
+    memset(w->send_failed, 0, sizeof w->send_failed);
     memset(w->dst_set, 0, sizeof w->dst_set);
+    w->int_on = false;
 }
 
 int w5500_set_net(w5500_t *w, const uint8_t mac[6], const uint8_t ip[4], const uint8_t mask[4],
@@ -252,7 +259,109 @@ void w5500_close(w5500_t *w, unsigned s)
     wr8(w, BSB_SREG(s), SN_IR, 0xFF);
     w->open[s] = false;
     w->send_pending[s] = false;
+    w->send_failed[s] = false;
     w->dst_set[s] = false;
+}
+
+/* ---- INTn as an arrival stamp --------------------------------------------- */
+
+/* The falling edges of INTn: count and time of the last. One chip. */
+static volatile uint32_t s_int_n;
+static volatile uint64_t s_int_us;
+static unsigned s_int_pin;
+
+static void __not_in_flash_func(w5500_int_irq)(void)
+{
+    if (gpio_get_irq_event_mask(s_int_pin) & GPIO_IRQ_EDGE_FALL) {
+        gpio_acknowledge_irq(s_int_pin, GPIO_IRQ_EDGE_FALL);
+        s_int_us = time_us_64();
+        s_int_n++;
+    }
+}
+
+int w5500_int_enable(w5500_t *w, unsigned s)
+{
+    if (!w->present || s >= W5500_SOCKETS || !w->open[s]) {
+        return W5500_E_SOCKET;
+    }
+    static bool installed;
+    if (!installed) {
+        installed = true;
+        s_int_pin = w->cfg.pin_int;
+        gpio_acknowledge_irq(s_int_pin, GPIO_IRQ_EDGE_FALL);
+        gpio_add_raw_irq_handler(s_int_pin, w5500_int_irq);
+        gpio_set_irq_enabled(s_int_pin, GPIO_IRQ_EDGE_FALL, true);
+        irq_set_enabled(IO_IRQ_BANK0, true);
+    }
+    /* Sn_IMR also gates whether a flag is set in Sn_IR at all (4.2), so
+     * SEND_OK and TIMEOUT stay on for w5500_udp_send(); only DISCON and
+     * CON (TCP) are masked. */
+    wr8(w, BSB_SREG(s), SN_IMR, (uint8_t)(IR_SEND_OK | IR_TIMEOUT | IR_RECV));
+    wr8(w, BSB_SREG(s), SN_IR, 0xFF);
+    wr8(w, BSB_COMMON, SIMR, (uint8_t)(1u << s));
+    w->int_on = true;
+    w->int_sock = (uint8_t)s;
+    w->int_clear = true;
+    w->int_seen = s_int_n;
+    return W5500_OK;
+}
+
+bool w5500_int_pending(const w5500_t *w)
+{
+    return w->int_on && s_int_n != w->int_seen;
+}
+
+int w5500_udp_recv_int(w5500_t *w, unsigned s, uint8_t ip[4], uint16_t *port, void *buf, size_t cap,
+                       uint64_t *t_us, bool *from_int)
+{
+    if (!w->present || !w->int_on || s != w->int_sock || !w->open[s]) {
+        return W5500_E_SOCKET;
+    }
+    const uint64_t t_read = time_us_64();
+    uint32_t save = save_and_disable_interrupts();
+    const uint32_t n = s_int_n;
+    const uint64_t t_edge = s_int_us;
+    restore_interrupts(save);
+
+    uint8_t ir = rd8(w, BSB_SREG(s), SN_IR);
+    /* The edge is this datagram's arrival only if the flags were all clear
+     * before it, it is the only edge since, and RECV alone is set now. */
+    const bool edge_ok = w->int_clear && n - w->int_seen == 1u &&
+                         (ir & (IR_RECV | IR_SEND_OK | IR_TIMEOUT)) == IR_RECV;
+    w->int_seen = n;
+
+    /* A finished send: taken off here so INTn can fall again for the next
+     * arrival; w5500_udp_send() reports a timeout on the next send. */
+    const uint8_t done = (uint8_t)(ir & (IR_SEND_OK | IR_TIMEOUT));
+    if (done) {
+        wr8(w, BSB_SREG(s), SN_IR, done);
+        if (w->send_pending[s]) {
+            w->send_pending[s] = false;
+            if (!(done & IR_SEND_OK)) {
+                w->send_timeouts[s]++;
+                w->send_failed[s] = true;
+            }
+        }
+    }
+
+    int len = w5500_udp_recv(w, s, ip, port, buf, cap);
+    if (len > 0) {
+        *t_us = edge_ok ? t_edge : t_read;
+        *from_int = edge_ok;
+        if (edge_ok) w->int_stamps++;
+        else w->int_read_stamps++;
+    }
+    /* RECV is cleared only with the socket empty: then the next datagram
+     * is the first after a clear, and its edge is its own. */
+    if (rd16_stable(w, BSB_SREG(s), SN_RX_RSR) == 0u) {
+        if (ir & IR_RECV) {
+            wr8(w, BSB_SREG(s), SN_IR, IR_RECV);
+        }
+        w->int_clear = true;
+    } else {
+        w->int_clear = false;
+    }
+    return len;
 }
 
 int w5500_udp_send(w5500_t *w, unsigned s, const uint8_t ip[4], uint16_t port, const void *data,
@@ -274,6 +383,10 @@ int w5500_udp_send(w5500_t *w, unsigned s, const uint8_t ip[4], uint16_t port, c
             return W5500_E_BUSY;
         }
         w->send_pending[s] = false;
+    }
+    if (w->send_failed[s]) { /* seen by w5500_udp_recv_int() */
+        w->send_failed[s] = false;
+        ret = W5500_E_SEND_FAIL;
     }
     if (len > rd16_stable(w, BSB_SREG(s), SN_TX_FSR)) {
         return W5500_E_TOO_BIG;

@@ -2,7 +2,7 @@
 
 ## Context
 
-On the survey pole platform the output point (GGA / RMC / GST to SW Maps, `$PAOGI`) is the ground point a fixed `ant_height_m` below the antenna, along the tilted pole axis (`best_position()` in `firmware/app/main.c`, `firmware/core/ground_point.c`, [pole-tilt-aiding.md](pole-tilt-aiding.md)). Rodless mode takes the rod away. A TF-Luna mounted under the antenna looks down the pole axis and measures the distance to the ground, and that range becomes the pole length, live. The user walks with the unit in the hand at any height, points it at the ground, and SW Maps logs the spot under the beam.
+On the survey pole platform the output point (GGA / RMC / GST to SW Maps, `$PAOGI`) is the ground point a fixed `ant_height_m` below the antenna, along the tilted pole axis (`position_best()` in `firmware/core/position.c`, `firmware/core/ground_point.c`, [pole-tilt-aiding.md](pole-tilt-aiding.md)). Rodless mode takes the rod away. A TF-Luna mounted under the antenna looks down the pole axis and measures the distance to the ground, and that range becomes the pole length, live. The user walks with the unit in the hand at any height, points it at the ground, and SW Maps logs the spot under the beam.
 
 Decided with the user (2026-12-05):
 

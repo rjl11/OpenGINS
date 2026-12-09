@@ -35,7 +35,16 @@ void nav_set_antenna_mode(nav_antenna_t mode);
 
 void nav_get_output(nav_output_t *out);
 
-/* Counts core 1's publishes (10 per second). A poller compares it with the
+/* How often core 1 publishes, NAV_PUBLISH_PERIOD_US (10 Hz) by default.
+ * Core 0 shortens it only while an output runs faster than 10 Hz (the NMEA
+ * stream on USB / Ethernet, settings_t.nmea_rate_hz); it stays a divisor
+ * of 100 ms, so the 10 Hz outputs take every n-th publish. Takes effect at
+ * the next publish. */
+#define NAV_PUBLISH_PERIOD_US 100000u
+#define NAV_PUBLISH_MIN_US    20000u /* 50 Hz */
+void nav_set_publish_period(uint32_t period_us);
+
+/* Counts core 1's publishes (10 per second by default). A poller compares it with the
  * value it saw last and calls nav_get_output() only when it changed: the
  * copy takes the output lock with interrupts off, which is too costly to
  * repeat on every main-loop pass. */

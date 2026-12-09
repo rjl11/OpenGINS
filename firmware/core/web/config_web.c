@@ -229,6 +229,8 @@ static const float_field_t k_onoff[] = {
     FF("eth_fitted", eth_fitted),
     FF("front_imu_backup", front_imu_backup),
     FF("nmea_usb", nmea_usb),
+    FF("nmea_eth", nmea_eth),
+    FF("ntp_server", ntp_server),
 };
 
 /* IPv4 addresses as dotted quads, uint8_t[4] in settings_t. */
@@ -298,6 +300,18 @@ static const char *apply_field(settings_t *s, const char *key, const char *val, 
         }
         snprintf(err, cap, "rtcm_src: auto, ethernet, bluetooth or usb");
         return err;
+    }
+    if (strcmp(key, "nmea_rate_hz") == 0 || strcmp(key, "nmea_eth_port") == 0) {
+        bool rate = key[5] == 'r';
+        char *end = (char *)val;
+        unsigned long x = (*val >= '0' && *val <= '9') ? strtoul(val, &end, 10) : 0;
+        if (x == 0 || *end != '\0' || (rate ? !settings_nmea_rate_ok((unsigned)x) : x > 65535u)) {
+            snprintf(err, cap, rate ? "NMEA rate: 1, 2, 5, 10, 20 or 50 Hz" : "NMEA UDP port: 1 .. 65535");
+            return err;
+        }
+        if (rate) s->nmea_rate_hz = (uint8_t)x;
+        else s->nmea_eth_port = (uint16_t)x;
+        return NULL;
     }
     if (strcmp(key, "antenna") == 0) {
         if (strcmp(val, "single") == 0) s->antenna_dual = 0;
@@ -594,6 +608,10 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_num(w, "front_imu_lever_z", (double)s->front_imu_lever_m[2], 3);
     jw_str(w, "front_imu_backup", s->front_imu_backup ? "on" : "off");
     jw_str(w, "nmea_usb", s->nmea_usb ? "on" : "off");
+    jw_int(w, "nmea_rate_hz", s->nmea_rate_hz);
+    jw_str(w, "nmea_eth", s->nmea_eth ? "on" : "off");
+    jw_int(w, "nmea_eth_port", s->nmea_eth_port);
+    jw_str(w, "ntp_server", s->ntp_server ? "on" : "off");
     jw_num(w, "cab_roll_centre_m", (double)s->cab_roll_centre_m, 3);
     jw_str(w, "sensor_baro", s->sensor_baro ? "on" : "off");
     jw_str(w, "sensor_mag", s->sensor_mag ? "on" : "off");

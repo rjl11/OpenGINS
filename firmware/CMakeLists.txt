@@ -100,6 +100,8 @@ add_executable(app
     core/rtcm_src.c
     core/aog_pgn.c
     core/clock_sync.c
+    core/gnss_time.c
+    core/ntp_server.c
     core/front_link.c
     app/reset_reason.c
     core/drivers/tm210/tm210.c
@@ -220,6 +222,7 @@ if(WEB_MODE STREQUAL "always" OR WEB_MODE STREQUAL "switch")
         # The station / AP on the CYW43439, with the AP's DHCP and DNS.
         add_subdirectory(drivers/ap_servers)
         target_sources(app PRIVATE app/web/front_wifi.c)  # the front unit on Wi-Fi
+        target_sources(app PRIVATE app/web/ntp_wifi.c)    # the NTP server on Wi-Fi
         target_link_libraries(app PRIVATE ap_servers pico_cyw43_arch_lwip_threadsafe_background)
         target_compile_definitions(app PRIVATE "CYW43_HOST_NAME=\"opengins\"")
     endif()

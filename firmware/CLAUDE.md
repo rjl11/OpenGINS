@@ -6,7 +6,7 @@ The Pico firmware's modules and drivers. This loads with the root `CLAUDE.md` (a
 
 - `firmware/core/`: the platform-free C11 code, shared with the planned Teensy 4.1 port (`plans/teensy41-aio-port.md`, "Code layout"): every module below except those listed under `app/`, the `tm210`, `um980` and `ublox_f9p` drivers in `core/drivers/`, and `core/web/` (`config_web.c`, `jsonw.c`, `web.h`). Nothing in it includes a Pico SDK, lwIP, TinyUSB or CYW43 header; `firmware/tools/run_host_tests.sh` checks that. It reaches the hardware only through `core/port/` and the headers listed in "Core and port layer".
 - `firmware/port/pico/`: the Pico's side of that layer (`port_impl.h`, the PPS interrupt `port_pps.c`, the flash records `flash_rec.c`), the CMake library `port`.
-- `firmware/app/`: the Pico-only code: `main.c`, `nav_core1.c`, `cpu_load.h`, `die_temp.c`, `mem_stats.c`, `reset_reason.c`, `field_io.c`, `usb_log.c`, `eth.c`, `eth_netif.c`, `radio.c`, `bt/`, `web/web.c`, `web/front_wifi.c`, `web/www/` and `lwipopts.h`.
+- `firmware/app/`: the Pico-only code: `main.c`, `nav_core1.c`, `cpu_load.h`, `die_temp.c`, `mem_stats.c`, `reset_reason.c`, `field_io.c`, `usb_log.c`, `eth.c`, `eth_netif.c`, `radio.c`, `bt/`, `web/web.c`, `web/front_wifi.c`, `web/ntp_wifi.c`, `web/www/` and `lwipopts.h`.
 - `firmware/drivers/`: the Pico SDK drivers (below).
 - `firmware/tools/host/`: the host side of the port layer for the host tests (`port_impl.h`, `uart_dma.h`, the RAM-backed `flash_rec_host.c`).
 
@@ -34,7 +34,7 @@ The per-module notes (what each module does, its host test, its quirks) are in [
 - `tfluna`: the TF-Luna lidar in its I2C mode, polled once per frame (a result kept when its tick moved), on I2C1 beside the BMP581; the settings read back by the first poll, so init never sleeps. Used by the rodless survey pole only.
 - `pulse_in`: edge timestamps from the two speed inputs.
 - `flow_io`: camera trigger PWM, strobe timestamps, receive-only PIO UART for the flow link.
-- `w5500`: register-level WIZnet W5500 driver, UDP sockets and the PHY link, non-blocking send; or socket 0 in MACRAW (raw frames for lwIP). The MACRAW frame layout comes from WIZnet's ioLibrary (`external/ioLibrary_Driver`, reference only).
+- `w5500`: register-level WIZnet W5500 driver, UDP sockets and the PHY link, non-blocking send; or socket 0 in MACRAW (raw frames for lwIP). `INTn` serves one UDP socket as an arrival stamp (the NTP server's): a falling-edge GPIO interrupt in SRAM, `w5500_int_irq`. The MACRAW frame layout comes from WIZnet's ioLibrary (`external/ioLibrary_Driver`, reference only).
 - `ap_servers`: the AP's vendored DHCP/DNS servers.
 
 The GPIO raw handlers each take an SDK shared-IRQ slot, so the app raises `PICO_MAX_SHARED_IRQ_HANDLERS` (a hard assert at boot otherwise). The PWM interrupt is exclusive to `flow_io`.

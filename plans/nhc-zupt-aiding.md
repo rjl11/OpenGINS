@@ -11,7 +11,7 @@ Checked against the code on 2026-11-16, both already exist in INSLIB, so this pl
 
 | Aid | INSLIB | Firmware now |
 |---|---|---|
-| NHC, lateral row | `ins_fuse_lateral_constraint()` in `external/INSLIB/src/ins.c`, option `automotive_lateral_constraint` (REQ-NAV-077) in `ins.h` | Not set in `firmware/app/nav_core1.c`, so it is **off**. It needs `automotive_mode`, which the firmware sets on a tractor (`course_yaw`, single antenna) |
+| NHC, lateral row | `ins_fuse_lateral_constraint()` in `external/INSLIB/src/ins.c`, option `automotive_lateral_constraint` (REQ-NAV-077) in `ins.h` | Not set in `firmware/core/nav_filter.c` (the filter options), so it is **off**. It needs `automotive_mode`, which the firmware sets on a tractor (`course_yaw`, single antenna) |
 | NHC, vertical row | Deliberately not implemented (REQ-NAV-077) | n/a |
 | Auto ZUPT / ZARU (stillness detector) | `auto_zupt_disable` = false by default, `ins_auto_zupt_active()`, `nav_suite_get_zaru_active()` | On. Static thresholds from `APP_STILL_GYR_STDDEV_DPS` in `firmware/core/app_config.h` (`nav_core1.c:120`) |
 | Explicit zero-velocity from a stopped wheel | Input exists as `zero_velocity_update` in `ins_measurements_t` | Not wired. Listed in [wheel-odometry-aiding.md](wheel-odometry-aiding.md) |

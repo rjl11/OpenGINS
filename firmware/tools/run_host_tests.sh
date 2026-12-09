@@ -41,6 +41,8 @@ t test_nmea_out         $T/test_nmea_out.c $C/nmea_out.c $C/paogi.c
 t test_rtcm_frame       $T/test_rtcm_frame.c $C/rtcm_frame.c
 t test_aog_pgn          $T/test_aog_pgn.c $C/aog_pgn.c $C/rtcm_src.c
 t test_clock_sync       $T/test_clock_sync.c $C/clock_sync.c
+t test_gnss_time        $T/test_gnss_time.c $C/gnss_time.c
+t test_ntp_server       $T/test_ntp_server.c $C/ntp_server.c $C/gnss_time.c
 t test_speed_ppm        $T/test_speed_ppm.c $C/speed_ppm.c
 t test_imu_source       $T/test_imu_source.c $C/imu_source.c
 

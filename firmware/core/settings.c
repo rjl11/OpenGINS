@@ -29,7 +29,9 @@ _Static_assert(offsetof(settings_t, front_imu_lever_m) == SETTINGS_V11_SIZE, "ve
 _Static_assert(offsetof(settings_t, nmea_usb) == SETTINGS_V12_FIELDS, "version 12's fields must be a prefix");
 _Static_assert(offsetof(settings_t, pole_len_src) == SETTINGS_V13_FIELDS, "version 13's fields must be a prefix");
 _Static_assert(offsetof(settings_t, lidar_offset_m) == SETTINGS_V13_SIZE, "version 13 must be a prefix");
-_Static_assert(sizeof(settings_t) == 248,"settings_t size changed: bump SETTINGS_VERSION");
+_Static_assert(offsetof(settings_t, nmea_rate_hz) == SETTINGS_V14_SIZE, "version 14 must be a prefix");
+_Static_assert(offsetof(settings_t, ntp_server) == SETTINGS_V15_SIZE, "version 15 must be a prefix");
+_Static_assert(sizeof(settings_t) == 256,"settings_t size changed: bump SETTINGS_VERSION");
 
 static flash_rec_t s_rec;
 static unsigned s_loaded_version; /* of the record settings_load() read, 0 = none */
@@ -95,6 +97,19 @@ void settings_defaults(settings_t *s)
     s->nmea_usb = APP_NMEA_USB;
     s->pole_len_src = APP_POLE_LEN_SRC;
     s->lidar_offset_m = APP_LIDAR_OFFSET_M;
+    s->nmea_rate_hz = APP_NMEA_RATE_HZ;
+    s->nmea_eth = APP_NMEA_ETH;
+    s->nmea_eth_port = (uint16_t)APP_NMEA_ETH_PORT;
+    s->ntp_server = APP_NTP_SERVER;
+}
+
+bool settings_nmea_rate_ok(unsigned rate_hz)
+{
+    static const uint8_t k_rates[] = SETTINGS_NMEA_RATES;
+    for (size_t i = 0; i < sizeof k_rates; i++) {
+        if (k_rates[i] == rate_hz) return true;
+    }
+    return false;
 }
 
 bool settings_ins_gnss_height(const settings_t *s, unsigned platform)
@@ -153,6 +168,8 @@ bool settings_load(settings_t *s)
         /* size: the record as stored; fields: the bytes that hold values
          * (versions 12 and 13 end in padding). */
         static const struct { uint16_t version, size, fields; } k_old[] = {
+            { 15, SETTINGS_V15_SIZE, 0 },
+            { 14, SETTINGS_V14_SIZE, 0 },
             { 13, SETTINGS_V13_SIZE, SETTINGS_V13_FIELDS },
             { 12, SETTINGS_V12_SIZE, SETTINGS_V12_FIELDS },
             { 11, SETTINGS_V11_SIZE, 0 },
@@ -316,6 +333,18 @@ const char *settings_validate(const settings_t *s)
     }
     if (s->nmea_usb > 1) {
         return "NMEA on USB: on or off";
+    }
+    if (!settings_nmea_rate_ok(s->nmea_rate_hz)) {
+        return "NMEA rate: 1, 2, 5, 10, 20 or 50 Hz";
+    }
+    if (s->nmea_eth > 1) {
+        return "NMEA on Ethernet: on or off";
+    }
+    if (s->nmea_eth_port == 0) {
+        return "NMEA UDP port: 1 .. 65535";
+    }
+    if (s->ntp_server > 1) {
+        return "NTP server: on or off";
     }
     if (s->pole_len_src > SETTINGS_POLE_LEN_LIDAR) {
         return "pole length: fixed or lidar";

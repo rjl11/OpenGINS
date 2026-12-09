@@ -10,7 +10,7 @@ The next tractor build prompted this plan. There the unit sits on the cab roof o
 The design stays universal (tractor, survey pole, UAV), so the Pico 2 W build stays as it is, and the board becomes a build option.
 
 Requirements (user, 2026-11-26):
-- **Basic configuration:** IMU (TM210) and GNSS receiver (UM980 / UM982). Everything else is optional.
+- **Basic configuration:** IMU (TM210) and GNSS receiver (UM980 / UM982, or a ZED-F9P). Everything else is optional.
 - **Pico 2 or Pico 2 W:** chosen at build; what that board allows is then chosen on the web page.
 - **Configuration only over the web page** (no USB configuration commands). So a plain Pico 2 needs the W5500 to be configurable.
 - **The web page without Wi-Fi** runs on lwIP over the W5500 in MACRAW mode, so `firmware/app/web/` (httpd, the pages, `/status.json`, the settings POST) stays as it is.
@@ -20,8 +20,8 @@ Related: [web-config-server.md](web-config-server.md) (the page and its lwIP sta
 ## Configurations
 | Part | Pico 2 W | Pico 2 | Turned on by | When absent |
 |---|---|---|---|---|
-| TM210 IMU | required | required | always | INSLIB stops (mode NONE), outputs carry the receiver's position (`best_position()`, exists) |
-| UM980 / UM982 | required | required | always; model detected at boot | no position |
+| TM210 IMU | required | required | always | INSLIB stops (mode NONE), outputs carry the receiver's position (`position_best()` in `core/position.c`, exists) |
+| UM980 / UM982 or ZED-F9P | required | required | always; receiver and model detected at boot | no position |
 | W5500 Ethernet | option | **required** | Pico 2 W: "Ethernet fitted" (`APP_ETH_FITTED`, exists); Pico 2: always on | Pico 2 W: no UDP outputs, page on Wi-Fi only |
 | Wi-Fi (web page) | yes | — | build (`WEB_MODE`), page interfaces on the web page | — |
 | Bluetooth (SW Maps) | yes (survey pole, built 2026-12-04) | — | build (`-DBLUETOOTH`), platform | RTCM from Ethernet or USB |

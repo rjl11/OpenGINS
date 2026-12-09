@@ -29,13 +29,17 @@
 #define RTCM_PER_POLL     8u
 #define FRONT_PER_POLL    8u
 #define RTCM_DGRAM_MAX    600u     /* AgOpenWeb: <= 256, bridge ceiling 512 */
+#define NTP_SOCK          5u       /* the NTP server's W5500 socket (sockets) */
+#define NTP_PER_POLL      4u
 
-/* The four UDP channels. With the chip's own sockets (ETH_STACK=sockets)
+/* The five UDP channels. With the chip's own sockets (ETH_STACK=sockets)
  * the channel number is the W5500 socket; with lwIP (ETH_STACK=lwip) each
- * is a UDP PCB on the MACRAW netif. */
-enum { CH_PAOGI = 0, CH_RTCM, CH_FRONT, CH_AOG, CH_COUNT };
+ * is a UDP PCB on the MACRAW netif. The NMEA channel sends from
+ * APP_NMEA_ETH_PORT to the port in the settings, and receives nothing. */
+enum { CH_PAOGI = 0, CH_RTCM, CH_FRONT, CH_AOG, CH_NMEA, CH_COUNT };
 static const uint16_t k_ch_port[CH_COUNT] = {
     (uint16_t)APP_ETH_PAOGI_PORT, (uint16_t)APP_ETH_RTCM_PORT, (uint16_t)APP_ETH_FRONT_PORT, (uint16_t)AOG_PORT,
+    (uint16_t)APP_NMEA_ETH_PORT,
 };
 
 static w5500_t        s_w;
@@ -51,6 +55,8 @@ static eth_rtcm_out_fn s_rtcm_out;
 static rtcm_frame_t   s_rtcm;
 static uint64_t       s_rtcm_last_us;
 static eth_status_t   s_st; /* the counters; state fields filled on read */
+static ntp_server_t  *s_ntp;     /* NULL: no NTP server on Ethernet */
+static bool           s_ntp_open;
 
 const char *eth_state_name(eth_state_t s)
 {
@@ -109,7 +115,7 @@ static void ch_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_
 /* The PCBs, once: bound to any address, so a new IP needs nothing here. */
 static int ch_open_all(void)
 {
-    static const unsigned k_depth[CH_COUNT] = { 0, QUEUE_LEN, QUEUE_LEN, 2 };
+    static const unsigned k_depth[CH_COUNT] = { 0, QUEUE_LEN, QUEUE_LEN, 2, 0 };
     for (unsigned k = 0; k < CH_COUNT; k++) {
         chan_t *c = &s_ch[k];
         c->head = c->count = 0;
@@ -125,7 +131,8 @@ static int ch_open_all(void)
         if (c->depth > 0) {
             udp_recv(c->pcb, ch_recv_cb, (void *)(uintptr_t)k);
         }
-        /* $PAOGI's PCB has no callback: lwIP drops what others send to 9999. */
+        /* $PAOGI's and NMEA's PCBs have no callback: lwIP drops what others
+         * send to them. */
     }
     return W5500_OK;
 }
@@ -172,6 +179,80 @@ static int ch_recv(unsigned ch, uint8_t ip[4], uint16_t *port, void *buf, size_t
 
 static uint64_t ch_send_us(unsigned ch) { return s_send_us[ch]; }
 
+/* The NTP server: its own PCB and a small queue of 48-byte headers, each
+ * timed by its frame's read (w5500_t.rx_us). */
+#define NTP_QUEUE 4u
+typedef struct {
+    uint64_t  t_us;
+    ip_addr_t addr;
+    uint16_t  port;
+    uint16_t  len;   /* the datagram's length; data holds its first 48 bytes */
+    uint8_t   data[NTP_PKT_LEN];
+} ntp_req_t;
+static struct udp_pcb *s_ntp_pcb;
+static ntp_req_t s_ntp_q[NTP_QUEUE];
+static unsigned s_ntp_head, s_ntp_count;
+
+static void ntp_recv_cb(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *addr, u16_t port)
+{
+    (void)arg;
+    (void)pcb;
+    s_st.ntp_datagrams++;
+    if (s_ntp_count >= NTP_QUEUE) {
+        s_st.rx_queue_full++;
+        pbuf_free(p);
+        return;
+    }
+    ntp_req_t *r = &s_ntp_q[(s_ntp_head + s_ntp_count) % NTP_QUEUE];
+    r->t_us = s_w.rx_us;
+    ip_addr_copy(r->addr, *addr);
+    r->port = port;
+    r->len = p->tot_len;
+    pbuf_copy_partial(p, r->data, NTP_PKT_LEN, 0);
+    s_ntp_count++;
+    pbuf_free(p);
+}
+
+static bool ntp_open(void)
+{
+    s_ntp_head = s_ntp_count = 0;
+    if (s_ntp_pcb == NULL) {
+        s_ntp_pcb = udp_new();
+        if (s_ntp_pcb == NULL || udp_bind(s_ntp_pcb, IP_ANY_TYPE, (u16_t)NTP_PORT) != ERR_OK) {
+            return false;
+        }
+        udp_recv(s_ntp_pcb, ntp_recv_cb, NULL);
+    }
+    return true;
+}
+
+static bool ntp_poll(uint64_t now)
+{
+    (void)now;
+    bool worked = false;
+    for (unsigned i = 0; i < NTP_PER_POLL && s_ntp_count > 0; i++) {
+        const ntp_req_t *r = &s_ntp_q[s_ntp_head];
+        uint8_t out[NTP_PKT_LEN];
+        worked = true;
+        if (ntp_server_reply(s_ntp, r->data, r->len, r->t_us, time_us_64(), out)) {
+            struct pbuf *p = pbuf_alloc(PBUF_TRANSPORT, NTP_PKT_LEN, PBUF_RAM);
+            err_t e = ERR_MEM;
+            if (p != NULL) {
+                /* Just before the send: lwIP writes the frame to the chip
+                 * inside the call when the client's MAC is known. */
+                ntp_server_stamp_tx(s_ntp, out, time_us_64());
+                memcpy(p->payload, out, NTP_PKT_LEN);
+                e = udp_sendto(s_ntp_pcb, p, &r->addr, r->port);
+                pbuf_free(p);
+            }
+            if (e != ERR_OK) s_st.ntp_send_errors++;
+        }
+        s_ntp_head = (s_ntp_head + 1u) % NTP_QUEUE;
+        s_ntp_count--;
+    }
+    return worked;
+}
+
 #else /* the chip's own UDP sockets: channel k is socket k */
 
 static int ch_open_all(void)
@@ -200,7 +281,59 @@ static int ch_recv(unsigned ch, uint8_t ip[4], uint16_t *port, void *buf, size_t
 /* Timed by the SEND command itself (w5500.h, send_us), not after the wait
  * for the chip to take it. */
 static uint64_t ch_send_us(unsigned ch) { return s_w.send_us[ch]; }
+
+/* The NTP server on socket 5, timed by INTn where it can be. */
+static uint64_t s_next_ntp;
+
+static bool ntp_open(void)
+{
+    if (w5500_udp_open(&s_w, NTP_SOCK, (uint16_t)NTP_PORT) != W5500_OK) {
+        return false;
+    }
+    if (w5500_int_enable(&s_w, NTP_SOCK) != W5500_OK) {
+        printf("[eth] NTP: no INTn stamps, timed by polling\n");
+    }
+    return true;
+}
+
+static bool ntp_poll(uint64_t now)
+{
+    /* On an INTn edge at once; else every millisecond, for a datagram that
+     * came while a flag held INTn low (it has no edge of its own). */
+    if (!w5500_int_pending(&s_w) && now < s_next_ntp) {
+        return false;
+    }
+    s_next_ntp = now + RTCM_PERIOD_US;
+    bool worked = false;
+    for (unsigned i = 0; i < NTP_PER_POLL; i++) {
+        uint8_t buf[NTP_PKT_LEN], ip[4], out[NTP_PKT_LEN];
+        uint16_t port = 0;
+        uint64_t t_rx = 0;
+        bool by_int = false;
+        int n = s_w.int_on ? w5500_udp_recv_int(&s_w, NTP_SOCK, ip, &port, buf, sizeof buf, &t_rx, &by_int)
+                           : ch_recv(NTP_SOCK, ip, &port, buf, sizeof buf, &t_rx);
+        if (n <= 0) {
+            break;
+        }
+        worked = true;
+        s_st.ntp_datagrams++;
+        if (by_int) s_st.ntp_int_stamps++;
+        if (!ntp_server_reply(s_ntp, buf, (size_t)n, t_rx, time_us_64(), out)) {
+            continue;
+        }
+        /* Before the 48 bytes go over SPI and SEND is written: the stamp is
+         * early by that write, some 10-20 us (estimate, not yet measured). */
+        ntp_server_stamp_tx(s_ntp, out, time_us_64());
+        int rc = w5500_udp_send(&s_w, NTP_SOCK, ip, port, out, NTP_PKT_LEN);
+        if (rc != W5500_OK && rc != W5500_E_SEND_FAIL) {
+            s_st.ntp_send_errors++; /* busy: the previous reply's ARP still runs */
+        }
+    }
+    return worked;
+}
 #endif
+
+void eth_set_ntp(ntp_server_t *srv) { s_ntp = srv; }
 
 /* ---- Setup ---------------------------------------------------------------- */
 
@@ -273,6 +406,7 @@ static void configure(void)
     for (unsigned k = 0; k < CH_COUNT; k++) {
         w5500_close(&s_w, k);
     }
+    w5500_close(&s_w, NTP_SOCK);
     int rc = w5500_set_net(&s_w, s_st.mac, s_ip, s_mask, s_gw);
     if (rc == W5500_OK) rc = ch_open_all();
     const char *how = "W5500 sockets";
@@ -284,6 +418,10 @@ static void configure(void)
         return;
     }
     s_socks_open = true;
+    s_ntp_open = s_ntp != NULL && ntp_open();
+    if (s_ntp != NULL) {
+        printf("[eth] NTP server on :%u%s\n", (unsigned)NTP_PORT, s_ntp_open ? "" : ": open failed");
+    }
     rtcm_frame_init(&s_rtcm);
     printf("[eth] %s, %u.%u.%u.%u/%u.%u.%u.%u: $PAOGI to %u.%u.%u.%u:%u, RTCM on :%u, front unit on :%u, "
            "AOG scan on :%u\n", how, s_ip[0], s_ip[1], s_ip[2], s_ip[3], s_mask[0], s_mask[1], s_mask[2],
@@ -307,9 +445,10 @@ static void start(uint64_t now)
         /* RTCM gets the big receive buffer: several datagrams between polls
          * (plan, "Hold several datagrams between polls"). The $PAOGI socket
          * receives nothing (other modules' broadcasts to 9999 would only
-         * fill it), the RTCM socket sends nothing. */
-        .tx_kb = { 2, 0, 2, 1, 0, 0, 0, 0 },
-        .rx_kb = { 0, 8, 4, 1, 0, 0, 0, 0 },
+         * fill it), the RTCM socket sends nothing. The NMEA socket only
+         * sends, one datagram of about 250 bytes per epoch. */
+        .tx_kb = { 2, 0, 2, 1, 1, 1, 0, 0 },
+        .rx_kb = { 0, 8, 4, 1, 0, 1, 0, 0 }, /* socket 5: NTP */
 #endif
     };
     s_pins_used = true;
@@ -494,6 +633,9 @@ bool eth_poll(uint64_t now)
         worked |= eth_netif_poll();
     }
 #endif
+    if (s_state == ETH_UP && s_socks_open && s_ntp_open) {
+        worked |= ntp_poll(now);
+    }
     if (s_state == ETH_UP && s_socks_open && now >= s_next_rtcm) {
         s_next_rtcm = now + RTCM_PERIOD_US;
         worked |= rtcm_poll(now);
@@ -522,6 +664,20 @@ void eth_send_paogi(const char *line, size_t len)
         if (rc == W5500_E_SEND_FAIL) {
             s_st.paogi_sent++; /* the earlier one failed, this one went out */
         }
+    }
+}
+
+void eth_send_nmea(const char *buf, size_t len, uint16_t port)
+{
+    if (!eth_up()) {
+        return;
+    }
+    int rc = ch_send(CH_NMEA, s_bcast, port, buf, len);
+    if (rc == W5500_OK || rc == W5500_E_SEND_FAIL) {
+        s_st.nmea_sent++;
+    }
+    if (rc != W5500_OK) {
+        s_st.nmea_errors++;
     }
 }
 

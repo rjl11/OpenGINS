@@ -7,7 +7,7 @@ What each calibration on the web page's **Calibration** tab (`/calib.html`) does
 Nothing needs a calibration run. The unit learns while it is used: at stops, while it is turned, and while it drives or is carried with a GNSS fix. The collected data is kept in flash and survives reboots and firmware updates.
 
 - **Learning** happens all the time, from the raw TM210 samples (before any correction).
-- **Applying** happens at the next boot. With the group in **auto** (the default), each boot fits the data and uses the result if it passes the group's range checks; a result that fails them is not used, and the page says why. A group with too little data keeps the set it used before.
+- **Applying** happens at the next boot (the magnetometer's re-learning after a move, below, is the exception: it applies at a standstill without a reboot). With the group in **auto** (the default), each boot fits the data and uses the result if it passes the group's range checks; a result that fails them is not used, and the page says why. A group with too little data keeps the set it used before.
 - **Saving** to flash happens only at a standstill, so the flash write never costs samples while moving.
 - The calibration belongs to one TM210: it is stored with the IMU's node ID. A different TM210 starts from no calibration.
 
@@ -31,7 +31,7 @@ The bar at the top of the page shows whether the unit is still. **Accept** and *
 | Accept now | Use the learned set at once and store it. Only when the learned set passes the checks and the unit is still (the page says why when it can't). |
 | Hold | Keep the stored set at every boot until you accept a new one. Learning goes on. Use this once the calibration is good and you don't want it to move. |
 | Auto | Back to the default: each boot applies the fit of the data. |
-| Clear data | Erase the collected data. The set in use stays, and learning starts again from nothing. Use it after the IMU was moved or remounted. |
+| Clear data | Erase the collected data. The set in use stays, and learning starts again from nothing. Use it after the IMU was remounted. (The magnetometer notices a move to another vehicle by itself, below.) |
 | Factory | Erase the data and the stored set: no correction from now. The unit must be still. |
 | Whole IMU calibration to factory | Factory for the four IMU groups at once. The pole axis is not touched. |
 
@@ -68,7 +68,9 @@ Over the open access point (`OpenGINS`, 192.168.4.1) the unit takes only Hold an
 
 **What you do:** turn the unit slowly through as many directions as you can (a full turn on level ground at least, tilted turns help more). With a tractor, drive in circles and then straight with an RTK fix. Calibrate where the unit will be used: the iron around it (the vehicle, the pole's fittings) is part of what is corrected.
 
-**Range check:** the diagonal of the soft-iron matrix 0.5 to 2, off-diagonal at most 0.3 of it, hard iron at most 200 µT, fit residual at most 5 % of the field.
+**Range check:** the diagonal of the soft-iron matrix 0.5 to 2, off-diagonal at most 0.3 of it, hard iron at most 200 µT, fit residual at most 5 % of the field. When the plain fit fails because a few samples were taken next to a magnet or steel, a robust fit (a consensus search, RANSAC) looks for the set most samples agree on.
+
+**Moved to another vehicle:** the unit keeps checking the set in use against the Earth's field (strength, dip and, when it is known, the heading). When the set no longer fits in several directions, for 15 minutes, or against the heading, it starts a new learning period by itself, in **auto**: the magnetometer is held back from the filter (the Status page says "withheld: re-learning the calibration after a move"), the data from earlier boots is left out of the fit, and the new set is applied at the next standstill once it passes the checks, with no reboot. If the old set fits again (the unit came back), the period ends. In **hold** the check only reports. **Accept** during the period ends it with the learned set. Details: [plans/imu-auto-calibration.md](../plans/imu-auto-calibration.md), "Phase 6".
 
 The magnetometer goes into the filter only with **magnetometer** on under Sensors fitted on the Config tab.
 

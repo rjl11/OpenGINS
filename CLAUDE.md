@@ -14,7 +14,7 @@ GNSS + IMU fusion firmware for a universal navigation unit: agriculture (AgOpenG
 
 ## Core split (all firmware code)
 
-- **Core 1:** only the INSLIB filter, in a plain loop that nothing preempts: one `nav_suite_update()` per IMU sample (800/s) popped from a core 0 queue; with no IMU sample for 50 ms it runs an IMU-less epoch every 50 ms so INSLIB drops to mode NONE (outputs then take `position_best()` in `firmware/core/position.c`). Publishes its outputs every 100 ms.
+- **Core 1:** only the INSLIB filter, in a plain loop that nothing preempts: one `nav_suite_update()` per IMU sample (800/s) popped from a core 0 queue; with no IMU sample for 50 ms it runs an IMU-less epoch every 50 ms so INSLIB drops to mode NONE (outputs then take `position_best()` in `firmware/core/position.c`). Publishes its outputs every 100 ms (20 or 50 ms while the NMEA stream runs faster than 10 Hz).
 - **Core 0:** UART DMA, sensor parsers, BMP581, Bluetooth, Wi-Fi, RTCM forwarder. Separate non-blocking modules polled from the main loop, with queues or snapshots between them (shared with the Teensy port), not shaped for an RTOS.
 - Take sample timestamps (`time_us_64()`) in the ISR / DMA-complete handler, not when processing.
 - Filter hot path and timestamping ISRs live in SRAM (`__not_in_flash_func` or RAM sections); a whole-image `copy_to_ram` won't fit with Wi-Fi.

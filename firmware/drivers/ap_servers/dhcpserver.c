@@ -50,6 +50,7 @@
 #define DHCP_OPT_ROUTER             (3)
 #define DHCP_OPT_DNS                (6)
 #define DHCP_OPT_HOST_NAME          (12)
+#define DHCP_OPT_NTP_SERVERS        (42) // OpenGINS addition, RFC 2132 8.3
 #define DHCP_OPT_REQUESTED_IP       (50)
 #define DHCP_OPT_IP_LEASE_TIME      (51)
 #define DHCP_OPT_MSG_TYPE           (53)
@@ -302,6 +303,8 @@ static void dhcp_server_process(void *arg, struct udp_pcb *upcb, struct pbuf *p,
     opt_write_n(&opt, DHCP_OPT_SUBNET_MASK, 4, &ip4_addr_get_u32(ip_2_ip4(&d->nm)));
     opt_write_n(&opt, DHCP_OPT_ROUTER, 4, &ip4_addr_get_u32(ip_2_ip4(&d->ip))); // aka gateway; can have multiple addresses
     opt_write_n(&opt, DHCP_OPT_DNS, 4, &ip4_addr_get_u32(ip_2_ip4(&d->ip))); // this server is the dns
+    // OpenGINS addition: the AP is also the NTP server (plans/ntp-server.md)
+    opt_write_n(&opt, DHCP_OPT_NTP_SERVERS, 4, &ip4_addr_get_u32(ip_2_ip4(&d->ip)));
     opt_write_u32(&opt, DHCP_OPT_IP_LEASE_TIME, DEFAULT_LEASE_TIME_S);
     *opt++ = DHCP_OPT_END;
     struct netif *nif = ip_current_input_netif();

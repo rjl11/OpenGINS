@@ -55,6 +55,7 @@ Pass them on the `cmake -S` line with `-D<option>=<value>`. Change one by runnin
 | `WIFI_MODE` | `auto`, `sta`, `ap` | Join a network and fall back to the open access point `OpenGINS` (192.168.4.1) if it hasn't joined within 30 s; station only; or the access point from boot |
 | `WIFI_STA_SSID` | see `firmware/CMakeLists.txt` | Network to join |
 | `WIFI_STA_PASSWORD` | empty (open network) | Password for that network |
+| `APP_CORE0_OPT` | `-O2` (also `-O3`, `-Os`) | Optimisation of core 0's own sources; the core 1 path stays at `-O3`. On the bench core 0 ran at about 15.5 % load at `-O2`, 20 % at `-O3` and 38 % at `-Os` (reasons in `firmware/CMakeLists.txt`) |
 
 Example, a tractor build for a UM982 with two antennas, joining your own network:
 
@@ -144,7 +145,7 @@ For the barometer and height tuning (all in `firmware/tools/`; the Python ones n
 
 - `field_log_1s.py LOG.bin OUT.csv`: barometer, GNSS height and fix, and INSLIB height as 1 s rows (a whole night in about 30 s; also works on a log still being written).
 - `baro_night_plot.py LOG_1s.csv OUT.png`: the barometric height over the GNSS height by fix type, their difference while RTK fixed, pressure and temperature, satellites, INSLIB's `height_m`.
-- `inslib_replay.c`: the logged IMU, magnetometer and barometer through INSLIB `nav_suite` with the firmware's settings (`app_config.h`) and simulated GNSS, RTK fixed for the whole run at the median of the logged fixed epochs (options for the noise, the truth, the height source and the offset filter; run it without arguments for the list). It needs a host gcc; `inslib_replay.sh` builds it and runs both height sources in parallel, into `temp/replay/`. About 6 minutes for a 7 h log on a 6-core ARM board.
+- `inslib_replay.c`: the logged IMU, magnetometer and barometer through INSLIB `nav_suite` with the firmware's settings (`app_config.h`) and simulated GNSS, RTK fixed for the whole run at the median of the logged fixed epochs, or with `--gnss logged` the receiver's own fixes as the firmware feeds them (options for the noise, the truth, the height source and the offset filter; run it without arguments for the list). It needs a host gcc; `inslib_replay.sh` builds it and runs both height sources in parallel, into `temp/replay/`. About 6 minutes for a 7 h log on a 6-core ARM board.
 - `inslib_replay_plot.py OUT.png RUN.csv=label ...`: the published ellipsoid height against the truth, the local heights, the height a GNSS outage would hand over to, the offset filter.
 
 ```bash
@@ -164,7 +165,7 @@ python3 firmware/tools/ble_bench.py --url http://<unit address> --secs 20
 
 ## Host tests
 
-Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, AgOpenGPS PGN, clock sync, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
+Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, AgOpenGPS PGN, clock sync, GNSS time (UTC from the PPS), NTP server packets, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
 
 ```bash
 sh firmware/tools/run_host_tests.sh

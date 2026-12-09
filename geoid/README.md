@@ -59,3 +59,5 @@ argument.
 
 SWEN17_RH70, for the older RH 70 height system, is on the same page and is not
 included here.
+
+Other models and formats (ISG, GTX, GeoTIFF, EGM) and uploading a grid over the web page are planned in [plans/geoid-formats.md](../plans/geoid-formats.md).

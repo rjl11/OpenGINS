@@ -31,9 +31,10 @@
  * the host takes them; when the ring is full, records are dropped and a
  * DROPPED record says how many bytes were lost.
  *
- * NMEA mode (survey pole, the web setting nmea_usb, or the USB command
- * "nmea on" / "nmea off" until the next save or reboot): the port carries
- * only NMEA for SW Maps on a phone on USB, whole sentences from
+ * NMEA mode (the web setting nmea_usb, or the USB command "nmea on" /
+ * "nmea off" until the next save or reboot): the port carries only NMEA
+ * (the NMEA stream at settings_t.nmea_rate_hz, and the receiver's GSA and
+ * GSV, e.g. for SW Maps on a phone on USB), whole sentences from
  * usb_log_nmea() through the same ring; printf output (the status report,
  * driver messages) is dropped meanwhile, so the phone gets a clean stream.
  * The log mode takes precedence while it is on.
@@ -73,7 +74,7 @@ enum {
     USB_LOG_GNSS        = 4,  /* BESTNAV, see usb_log.c                                            */
     USB_LOG_HEADING     = 5,  /* UNIHEADING, see usb_log.c                                         */
     USB_LOG_BARO        = 6,  /* u64 t, f32 pressure_pa, f32 temperature_c                         */
-    USB_LOG_NAV         = 7,  /* INSLIB output at 10 Hz, see usb_log.c                             */
+    USB_LOG_NAV         = 7,  /* INSLIB output at 10 Hz (also while core 1 publishes faster)       */
     USB_LOG_SPEED_EDGES = 8,  /* u64 t_base, then (u32 dt_us, u8 levels) per edge (pulse_in.h)     */
     USB_LOG_FLOW_EVENT  = 9,  /* u64 t, u32 seq, u8 kind (FLOW_EV_*), u8 level                     */
     USB_LOG_FLOW_FRAME  = 10, /* u64 t_arrival, u8 msg type, then the message payload              */

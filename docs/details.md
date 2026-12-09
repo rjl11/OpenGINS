@@ -113,7 +113,7 @@ The position sent by the outputs (`$PAOGI`, NMEA to SW Maps): the filter's when 
 
 | Field | Meaning |
 |---|---|
-| state | `run` (used for the attitude), `off`, `withheld` (survey pole: not trusted, see reason). |
+| state | `run` (used for the attitude), `off`, `withheld` (survey pole: not trusted; or any platform while re-learning the calibration after a move; see reason). |
 | samples hz | Magnetometer samples per second. |
 | field | Measured field strength, after the calibration. |
 | last fusion | Time since the filter last used it. |
@@ -177,6 +177,8 @@ Bluetooth LE to SW Maps (survey pole, Pico 2 W).
 | mtu | The connection's packet size. |
 | connections | Connections since boot. |
 | nmea sent, nmea dropped, tx bytes | NMEA sentences sent, dropped (send buffer full: the phone doesn't keep up), bytes sent. |
+| pass sent, pass dropped | The receiver's own GSA / GSV lines passed on to the phone, and those dropped. |
+| late dropped | Sentences queued but dropped unsent because newer ones replaced them. |
 | rx bytes, rx overflow, rx long writes | Bytes from the phone (RTCM), bytes lost to a full receive buffer, long writes received. |
 | rtcm frames … rtcm last type | RTCM from Bluetooth, as in Ethernet. |
 
@@ -196,6 +198,25 @@ The front camera unit's network link (Ethernet or Wi-Fi).
 | sync valid, sync offset, sync drift, sync rtt min, sync rms | Clock sync with the unit: valid, the offset and drift of its clock, the shortest round trip, and the fit's residual. |
 | sync requests, sync replies, sync lost, sync send errors | Clock sync messages. |
 | wifi datagrams, wifi queue full, wifi send errors | The Wi-Fi side: datagrams received, dropped because the queue was full, failed sends. |
+
+## NTP server
+
+The unit's NTP server ([settings.md](settings.md), "NTP server"; [plans/ntp-server.md](../plans/ntp-server.md)).
+
+| Field | Meaning |
+|---|---|
+| state | The time from the PPS: `none` (no time yet: no PPS, no fix, or not yet four PPS seconds in a row), `sync` (stratum 1), `holdover` (the PPS or the fix was lost; still stratum 1, with a growing error bound), `lost` (the bound passed 10 ms, about 11 minutes after: "unsynchronised"). |
+| pps edges, edge age | PPS pulses since boot, and the time since the last. |
+| run intervals, run breaks | Consecutive PPS seconds used for the crystal's rate (up to 16), and how often a gap or a stray pulse broke the run. |
+| crystal ppm | How fast the Pico's crystal runs against GNSS time, in parts per million. Should stay steady to a fraction of a ppm. |
+| anchors, pps only, steps | Receiver epochs that named a PPS second; seconds counted from the PPS alone since the last such epoch (the receiver keeps pulsing about 30 s after it loses the fix); and times an epoch disagreed with the count (should stay 0). |
+| leap, leap rx, leap mismatch | GPS − UTC used (18 s, fixed: UTC has no more leap seconds), the receiver's own figure, and epochs where it differed. A mismatch right after a cold start is the receiver's default before it has read the leap seconds; the time served doesn't change. |
+| gps week, disp | The GPS week, and the error bound sent to clients (root dispersion). |
+| server on, dropped off | The setting, and requests dropped while it is off. |
+| requests, replies, unsynced, bad | Requests received, answered synced (stratum 1), answered "unsynchronised", and dropped as not a client request (other NTP modes, short packets). |
+| kisses, capped | Replies are capped at 50 a second: past it, one "slow down" reply a second (`RATE`), and the rest dropped. |
+| wifi datagrams, wifi queue full, wifi send errors | On Wi-Fi: requests received, dropped because 8 were already waiting, failed sends. |
+| eth datagrams, eth int stamps, eth send errors | On Ethernet: requests received, how many were timed by the W5500's interrupt pin (the rest by polling, up to 1 ms late), failed sends. Shown with Ethernet on. |
 
 ## Optical flow
 
@@ -255,7 +276,7 @@ The survey pole's rodless mode ([plans/rodless-pole.md](../plans/rodless-pole.md
 | age | Age of the newest good reading. |
 | last, amp | The last reading's state (`ok`, `low_amp`, `overload`, `too_close`, `too_far`) and its return strength (below 100 is weak). |
 | low amp, overload, out of range | Readings rejected for each reason since boot. Many weak ones: dark or wet ground, or a grazing angle. |
-| i2c errors, reinits | Failed I2C transfers, and restarts of the sensor after it stopped answering. |
+| i2c errors, config errors, reinits | Failed I2C transfers; settings (mode, enable, rate) the sensor didn't take at start, which stop the driver; and restarts of the sensor after it stopped answering. |
 
 ## IMU calibration
 
@@ -285,6 +306,18 @@ A summary; the full view is the Calibration tab ([calibration.md](calibration.md
 |---|---|
 | core0, core1 | Per core: `load` (share of time doing work), `loop_max` (longest loop pass), `idle_pass` and `idle_min` (time of an idle pass, typical and shortest), `idle_passes_per_s`, `work_passes_per_s`. Core 1 runs only the filter, so its longest pass is the one to watch. |
 | die temp | The chip's own temperature (uncalibrated, a few degrees off). |
+
+## mem
+
+Memory use on the Pico (core 0; core 1's stack is under the filter).
+
+| Field | Meaning |
+|---|---|
+| heap size b | Bytes between the end of the static data and the heap limit. |
+| heap peak b, heap used b, heap free b | The most the heap ever grew to, what is allocated now, and what was never taken (size minus peak). |
+| stack0 size b | The room core 0's stack has, down to the end of the heap. |
+| stack0 reserved b | What the linker reserves of it (2 KB); deeper is unguarded. |
+| stack0 used b | The deepest core 0's stack has gone. |
 
 ## USB log
 

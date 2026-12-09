@@ -1,6 +1,6 @@
 # Teensy 4.1 port: the INS merged into the AiO autosteer firmware
 
-> **Status: planned 2026-12-06; Phase 0 (the shared core, below) written 2026-12-06, host-tested and built for both Picos, bench check pending. No Teensy code yet.** Decisions taken with the user on 2026-12-06 are marked "(decided)"; the last four are in "Answers from the user" at the end. Everything else is a proposal for the builder to confirm or change. Figures marked "estimate" are not measured.
+> **Status: planned 2026-12-06; Phase 0 (the shared core, below) written 2026-12-06, host-tested, built for both Picos and bench-checked 2026-12-06/07 (below). No Teensy code yet.** Decisions taken with the user on 2026-12-06 are marked "(decided)"; the last four are in "Answers from the user" at the end. Everything else is a proposal for the builder to confirm or change. Figures marked "estimate" are not measured.
 
 ## Context
 The AgOpenGPS "All-in-One" (AiO) boards carry a Teensy 4.1 that runs the autosteer and talks to AgOpenGPS / AgOpenWeb over Ethernet. This plan ports our firmware (INSLIB `nav_suite`, the receiver drivers, the calibration, `$PAOGI`) from the Pico 2 W to that Teensy. The INS runs **inside the autosteer firmware** on the AiO v4.5 board, so one board gives AgOpenGPS an INS solution with no separate unit.
@@ -85,7 +85,7 @@ The v4 Standard and the v26 differ in more than the serial map:
 - **LEDs:** driven directly from pins on the v4 Std; the v26 uses a PCA9685 at 0x70.
 - **Serial ports:** GPS1 is Serial7, not Serial5.
 
-So edit 1 is a real board profile: an ADS1115 WAS reader, other pins, and LEDs on GPIO. The gate before phase 0 decides whether that's worth it.
+So edit 1 is a real board profile: an ADS1115 WAS reader, other pins, and LEDs on GPIO. The gate before phase 1 decides whether that's worth it.
 
 A fact for that decision: the V4.1 firmware above already runs this board with a web page, the TM171, and the motors on CAN3. If New Dawn fails the gate, it is a third candidate besides the renatorgr v4.5 firmware and an AiO v26 board. It's an Arduino `.ino` sketch, so it would bring back the build question.
 
@@ -130,7 +130,7 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
 | **Filter**, a software interrupt on a spare NVIC vector | 224 | first the per-sample glue that core 0 does today between the parsers and `nav_push_*()` (below, "Glue between parser and filter"), then what core 1 does today (`nav_core1.c`): one `nav_suite_update()` per IMU sample, the no-IMU epoch every 50 ms, publish every 100 ms | call anything but INSLIB, the glue and the queues |
 | Thread mode (`loop()`) | — | New Dawn's scheduler plus our "core 0" modules as scheduler tasks: calibration, settings, status, `$PAOGI`, RTCM routing, the front unit link, the web pages | call INSLIB |
 
-- **Glue between parser and filter.** On the Pico, `main.c` does more than forward samples (`main.c`, the IMU loop around line 2908, `forward_gnss()` around line 501, `forward_heading()` around line 565):
+- **Glue between parser and filter.** On the Pico, `main.c` does more than forward samples (before Phase 0 in `main.c`; now `glue_gnss()`, `glue_heading()` and `glue_imu_to_nav()` in `firmware/core/ins_glue.c`):
   - per IMU sample: `imu_calib_push()` (raw, to the solvers), `imu_calib_correct()` on the gyro, the roof / front IMU source gate, `field_io_imu()`, `usb_log_imu()`, `paogi_gyro()`, `noise_push()`;
   - per GNSS epoch: the sigma floors per fix type, `imu_calib_gnss_heading()`, `imu_calib_set_position()`;
   - per dual-antenna heading: the baseline-length median gate.
@@ -151,7 +151,7 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
   - The PIT IRQ is shared, so if New Dawn or one of its libraries ever starts a PIT timer, it runs at our priority 48.
   - Grep New Dawn's `lib/` for `IntervalTimer` when merging.
   - If one is found, use GPT1 for the tick instead (its own IRQ).
-- **Masking:** short critical sections use `BASEPRI` set to mask priorities 32 and below the most urgent, never `__disable_irq()`, so the PPS edge is never held off. The port layer gives `port_lock()` / `port_unlock()`.
+- **Masking:** short critical sections use `BASEPRI` set to mask priorities 32 and below the most urgent, never `__disable_irq()`, so the PPS edge is never held off. The port layer gives `port_irq_save()` / `port_irq_restore()` (`core/port/port.h`, as built in Phase 0; on the Teensy they set and restore `BASEPRI`).
 
 ### Time base
 - `port_time_us()`: a 64-bit microsecond clock that every context reads.
@@ -174,7 +174,7 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
 ### Queues and shared data
 - **Queues:**
   - Pico: `queue_t` (spin-locked, multicore).
-  - Teensy: a ring with a `port_lock()`-guarded push and pop, generic over the item size.
+  - Teensy: a ring with a `port_irq_save()`-guarded push and pop, generic over the item size.
   - Producers are the sensor tick (TM171, GNSS) and thread mode (front unit IMU batches, flow speed); the consumer is the filter interrupt.
   - The core code calls `nav_queue_*` through the port layer and never sees the difference.
 - **Published output:** `nav_output_t` is about 300 bytes (estimate), written every 100 ms by the filter interrupt and read by thread mode. A sequence counter (seqlock) with a retry on the reader's side; the writer never waits.
@@ -191,7 +191,7 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
 - **The inverse of `check_ram_path.py`:** nothing reachable from the PPS ISR, the sensor tick or the filter interrupt may be in `FLASHMEM` (it would stall during a flash write and be slow on a cache miss). Extend `check_ram_path.py` with a Teensy mode that reads `firmware.elf`'s disassembly and lists such calls.
 
 ### Optimisation
-- New Dawn builds with `-Os` for everything. INSLIB and the filter path are built with `-O2` through our library's own build flags (PlatformIO `library.json` `build.flags`), as on the Pico.
+- New Dawn builds with `-Os` for everything. INSLIB and the filter path are built with our library's own build flags (PlatformIO `library.json` `build.flags`): on the Pico INSLIB is `-O2` and the rest of the core 1 path `-O3`.
 - The double-precision FPU means INSLIB's `double` maths runs in hardware. The RP2350 uses its double co-processor.
 - Expected `nav_suite_update()` time: 60–100 µs mean, about 0.4 ms worst. That is the Pico's 256–284 µs / 1.6 ms scaled by clock and FPU (estimate, measure in phase 3).
 - At 800 Hz that is 5–8 % of the CPU (estimate).
@@ -201,20 +201,20 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
 ### In this repo
 | Path | What | Built by |
 |---|---|---|
-| `firmware/core/` | the platform-free modules moved out of `firmware/app/` and the driver parsers: `aog_pgn`, `clock_sync`, `flow_nav`, `front_imu`, `front_link`, `geoid` (+ grid), `ground_point`, `imu_calib_*` (the solvers; `imu_calib.c`'s glue is in phase 0's port work), `lidar_range`, `nmea_out`, `nmea_fmt.h`, `paogi`, `pole_aid`, `pole_mount_fit`, `rtcm_frame`, `rtcm_src`, `speed_ppm`, `web/jsonw`, `web/config_web` (it already talks only to the `web.h` API), the new `ins_glue` (above), and from the drivers `ubx`, `rtcm_msm`, plus the UM98x binary parser and the EasyProfile codec once they are **extracted** from `um980.c` and `tm210.c` (they are not separate files today; `um980.c` also holds the PPS interrupt) | Pico CMake, the host tests, PlatformIO |
-| `firmware/core/port/` | the port layer's headers: `port_time.h`, `port_uart.h` (the `uart_dma` API), `port_gpio.h` (edge capture), `port_lock.h`, `port_queue.h`, `port_flash_rec.h` (load / save / erase a record), `port_log.h` | — |
-| `firmware/port/pico/` | the Pico back ends (today's `uart_dma`, `flash_rec`, `queue_t`, `time_us_64`); `web.c` stays the Pico's back end of `web.h` (lwIP httpd, mDNS) | Pico CMake |
+| `firmware/core/` | the platform-free modules moved out of `firmware/app/` and the driver parsers: `aog_pgn`, `clock_sync`, `flow_nav`, `front_imu`, `front_link`, `geoid` (+ grid), `ground_point`, `imu_calib_*` (the solvers; `imu_calib.c`'s glue is in phase 0's port work), `lidar_range`, `nmea_out`, `nmea_fmt.h`, `paogi`, `pole_aid`, `pole_mount_fit`, `rtcm_frame`, `rtcm_src`, `speed_ppm`, `web/jsonw`, `web/config_web` (it already talks only to the `web.h` API), the new `ins_glue` (above), and from the drivers `ubx`, `rtcm_msm`, plus the UM98x binary parser and the EasyProfile codec, extracted in Phase 0 into `core/drivers/um980/um980_bin.c` and `core/drivers/tm210/tm210_ep.c` (the PPS interrupt moved to `port/pico/port_pps.c`) | Pico CMake, the host tests, PlatformIO |
+| `firmware/core/port/` | the port layer's headers. Built in Phase 0: `port.h` (`port_time_us()`, `port_irq_save()` / `port_irq_restore()`, `CORE_ROM` / `CORE_COLD` / `CORE_NOINIT`; each platform's `port_impl.h`), `port_pps.h` (the PPS edge counter) and `flash_rec.h` (records by id); the `uart_dma` API stays the Pico driver's `uart_dma.h`. Proposed for the Teensy, not written: GPIO edge capture, a queue with a lock, a log hook | — |
+| `firmware/port/pico/` | the Pico back ends (`port_impl.h`, `port_pps.c`, `flash_rec.c`; `uart_dma` stays in `firmware/drivers/uart_dma`); `web.c` stays the Pico's back end of `web.h` (lwIP httpd, mDNS) | Pico CMake |
 | `firmware/port/teensy/` | the Teensy back ends, C++ / Arduino (`DMAChannel`, GPT, `attachInterrupt`, LittleFS, `BASEPRI`) | PlatformIO |
 | `firmware/app/` | stays the Pico application (`main.c`, `nav_core1.c`, `eth.c`, `web/`, `bt/`) | Pico CMake |
 | `firmware/teensy/` | the Teensy application glue: `ins_aio.cpp` (start-up, the sensor tick, the filter interrupt, the scheduler tasks), `nav_isr.c` (`nav_core1.c`'s loop body as a function called from the filter interrupt), `board_teensy.h` (pins, ports, IRQ numbers, priorities; the Teensy's `board_pins.h`), `web_ins.cpp` (the Teensy back end of `web.h` on New Dawn's `SimpleWebManager`: `web_set_doc()`, `web_set_post_handler()`, `web_locked()`, `web_json_scratch()`; serves our pages), `library.json` | PlatformIO, as a library |
 | `firmware/teensy/bench/` | a PlatformIO project of its own: our INS alone on a bare Teensy 4.1 (TM171, a receiver, PPS, USB status text), for bring-up before the merge | PlatformIO |
 
 - **`nav_core1.c` split:** its loop body (pop, build the epoch, `nav_suite_update()`, publish) moves to `firmware/core/nav_filter.c`. As written in Phase 0: `nav_filter_start()`, `nav_filter_set()`, `nav_filter_imu()`, `nav_filter_idle()` and `nav_filter_output()`, with the queues passed in as `nav_filter_io_t`. The Pico's core 1 loop calls them, and the Teensy's filter interrupt will too. The Pico keeps it in SRAM through `firmware/link/default_text_excludes.incl` (no attribute in the source); code the Teensy may leave in flash carries `CORE_COLD` instead (empty on the Pico), since the Teensy runs from RAM by default.
-- **`main.c`:** stays Pico-only. The Teensy gets its own, much smaller, glue in `ins_aio.cpp`, which calls the same core modules. Logic that `main.c` holds today and both need (for example `best_position()`, `imu_source_poll()`, the 10 Hz `$PAOGI` fill) moves to `firmware/core/` first, as functions taking their inputs as arguments.
+- **`main.c`:** stays Pico-only. The Teensy gets its own, much smaller, glue in `ins_aio.cpp`, which calls the same core modules. Logic that `main.c` holds today and both need (for example the position choice, now `position_best()` in `core/position.c`, `imu_source_poll()`, the 10 Hz `$PAOGI` fill) moves to `firmware/core/` first, as functions taking their inputs as arguments (done in Phase 0).
 - **Driver state machines:** `tm210.c`, `um980.c` / `um980_cfg.c`, `ublox_f9p.c` and `gnss_rx.c` use the time and the UART only through the port layer after phase 0, and move to `firmware/core/drivers/`. `pulse_in`, `flow_io`, `bmp581` (I2C), `tfluna`, `w5500` and `ap_servers` stay Pico-only for now.
 - **The EasyProfile driver:** `tm210` becomes `easyprofile` with a model profile (TM210, TM171): Setting layout guard, the raw packet, the RPY length (16 bytes on the TM171), the rates and bauds, and the noise figures. `pi/flow/src/tm171.cpp` (C++, host-tested on a real TM171) is the reference for the TM171's details; port the facts, keep the C driver. Plan: [imu-tm210-config.md](imu-tm210-config.md), which gets a "TM171 as the main IMU" section.
 - **Language:** the shared core stays C11 with `extern "C"` guards in its headers. The Teensy glue is C++ in the Arduino style (`setup()`-time init, Paul's classes), with no exceptions and no RTTI, as New Dawn builds.
-- **Host tests:** unchanged in `firmware/tools/test_*.c`. Their include paths move to `firmware/core/`. Add `test_port_queue.c` (the Teensy queue's logic with a mocked lock) and `test_nav_filter.c` only if the split of `nav_core1.c` changes behaviour that the replay doesn't cover (`inslib_replay.c` already drives the filter setup).
+- **Host tests:** unchanged in `firmware/tools/test_*.c`. Their include paths move to `firmware/core/`. `test_nav_filter.c` was added in Phase 0; `test_port_queue.c` (the Teensy queue's logic with a mocked lock) comes with the Teensy queue.
 
 ### In the New Dawn fork
 - **Where it lives:** a public fork of `AgOpenGPS-Official/Firmware_Teensy_AiO_26` under the user's GitHub account, nothing offered upstream (decided).
@@ -228,7 +228,7 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
      - `NAVProcessor` gets a source switch.
      - With our INS running, its UDP output is our `$PAOGI` (`paogi_fill()` and the formatter from `firmware/core/paogi.c`, the ground point included) at 10 Hz from our scheduler task, through New Dawn's `sendUDPbytes()` to port 9999.
      - `$PANDA` and New Dawn's own `$PAOGI` builder are not used.
-     - While our filter is down, `best_position()` already outputs the receiver's position (as on the Pico), so the switch doesn't have to fall back to New Dawn's GNSS path.
+     - While our filter is down, `position_best()` (`firmware/core/position.c`) already outputs the receiver's position (as on the Pico), so the switch doesn't have to fall back to New Dawn's GNSS path.
   4. **RTCM:** `RTCMProcessor` (UDP 2233 and the radio on Serial3) hands each datagram or radio chunk to our `rtcm_frame.c` → `rtcm_src.c` → `gnss_rx_send_rtcm()` instead of writing the GNSS UART itself. The source arbiter gets a new source `radio`. Only one writer ever touches the receiver's COM1, as the Pico requires.
   5. **Virtual WAS** (`WheelAngleFusion`): reads the GNSS and IMU processors. With our INS, feed it from `nav_output_t` (yaw rate, speed, heading) through a small adapter, or keep it off in the first release (proposal: off at first, adapter in phase 6).
   6. **Web:** see "Web pages and settings" below.
@@ -244,7 +244,7 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
 - **Page contents:** the Teensy hides the pole, rodless, Bluetooth, Wi-Fi, NMEA-on-USB, W5500 and "Ethernet fitted" settings. `config.html` already hides fields per platform; add a `board` field to `/config.json` so the page hides what the Teensy doesn't have.
 - **Blocking:** New Dawn's web server can block the loop (issue #46). Our handlers must not add to it: `/ins/status.json` is assembled in three passes as on the Pico (`main.c`, "three loop passes") or served from a buffer built at 1 Hz.
 - **Settings storage:**
-  - Our records (settings, IMU calibration, the magnetometer set, pole mount unused) go into **New Dawn's LittleFS** as one file per record (`/ins/settings.rec`, `/ins/imucal.rec` …), through the Teensy back end of `port_flash_rec.h`. Same header, magic, version and CRC as `flash_rec.c`, so `settings_load()`'s migration by size works unchanged.
+  - Our records (settings, IMU calibration, the magnetometer set, pole mount unused) go into **New Dawn's LittleFS** as one file per record (`/ins/settings.rec`, `/ins/imucal.rec` …), through the Teensy back end of `core/port/flash_rec.h`. Same header, magic, version and CRC as `flash_rec.c`, so `settings_load()`'s migration by size works unchanged.
   - The EEPROM range 700–1199 "INS config" stays New Dawn's (it is too small for our records and is theirs).
   - **Check** where New Dawn's `LittleFS_Program` region sits against FlasherX's OTA buffer (both use free program flash) before adding files.
 - **Saves:** the calibration saves by itself in the background (`imu_calib.c`). On the Teensy a save turns interrupts off for the erase. Keep New Dawn's rule ("don't block the 100 Hz loop for more than 1 ms") in mind: an erase blocks the autosteer loop too. Proposal: defer our background saves while the autosteer is engaged (New Dawn knows `guidanceStatus`), so a save never happens while steering. **Measure** the stall in phase 3.
@@ -270,8 +270,8 @@ From PJRC and Paul Stoffregen's `cores/teensy4`, unless marked otherwise:
 ## Phases
 Each phase ends with something tested. No phase changes how the Pico firmware behaves.
 
-### Gate before phase 0: can the v4.5 board run New Dawn?
-The refactor in phase 0 only pays off if the merge target works. So the two board checks come first (builder's call):
+### Gate before phase 1: can the v4.5 board run New Dawn?
+Phase 0 (done) was worth it for the Pico alone; the Teensy phases only pay off if the merge target works. So the two board checks come first (builder's call):
 1. On the bench board, check the pin table above (from the V4.1 / V4.2 Std schematic; no v4.5 schematic is at hand):
    - the IMU socket's supply against the TM171;
    - add the TX5 wire (pin 20) to the TM171's RXD;
@@ -285,7 +285,7 @@ If step 2 fails or needs more than a board profile, stop and decide with the use
 2. Write the port headers and the Pico back ends (thin wrappers over today's calls).
 3. Extract the UM98x binary parser from `um980.c` and the EasyProfile codec from `tm210.c` into files of their own (no SDK calls; host tests for both, from frames captured on the bench). Then route the drivers' `time_us_64()`, UART, GPIO and flash calls through the port layer: `tm210`, `um980`, `um980_cfg`, `ublox_f9p`, `gnss_rx`, `imu_calib` (glue), `settings`, `flash_rec`, `pole_mount`, `field_io`, `usb_log` (its record writer only).
 4. Split `nav_core1.c` into `firmware/core/nav_filter.c` plus the Pico's core 1 loop.
-5. Move `best_position()`, `imu_source_poll()`, the `$PAOGI` tick logic and the parser-to-filter glue (`ins_glue.c`, above) out of `main.c` into core functions.
+5. Move `best_position()` (now `position_best()` in `core/position.c`), `imu_source_poll()`, the `$PAOGI` tick logic and the parser-to-filter glue (`ins_glue.c`, above) out of `main.c` into core functions.
 6. Move `config_web.c` and `jsonw.c` to the core; `web.c` stays the Pico's `web.h` back end.
 7. Add `CORE_ROM`, `CORE_COLD` and `CORE_NOINIT` (`port.h`; `CORE_COLD` replaced the planned `CORE_HOT`, see the `nav_core1.c` split above).
 8. Update `firmware/MODULES.md` (module list), `firmware/CLAUDE.md` (the core / port / app split), the root `CLAUDE.md` ("Firmware rules"), `BUILDING.md` (test include paths), `firmware/CMakeLists.txt`.
@@ -345,7 +345,7 @@ INS FULL, no queue drops or ring overflows in each. `-O2` is the default since `
 
 ### Phase 1: Teensy bench project (no New Dawn yet)
 1. `firmware/teensy/bench/platformio.ini`: Teensy 4.1, the platform pinned, `USB_TRIPLE_SERIAL`, `-O2` for our code.
-2. Teensy port back ends: `port_time` (GPT2), `port_lock` (`BASEPRI`), `port_queue`, `port_log` (USB serial 2), `port_gpio` (PPS).
+2. Teensy port back ends: `port_impl.h` (`port_time_us()` on GPT2, `port_irq_save()` / `port_irq_restore()` with `BASEPRI`), a queue, a log hook (USB serial 2), `port_pps.c` (the PPS pin), `flash_rec` on LittleFS.
 3. `port_uart` on LPUART + `DMAChannel`, first with a loopback test (TX to RX on one port at 921600 for 10 minutes: byte count, no loss).
 4. The sensor tick and the filter interrupt; `ins_aio.cpp` with a `loop()` of its own.
 5. USB status text (the Pico's text status lines that apply).
@@ -403,7 +403,7 @@ Pole aiding, the rodless pole, the pole mount, Bluetooth NUS, Wi-Fi station and 
 ## Risks
 | Risk | Effect | What reduces it |
 |---|---|---|
-| New Dawn doesn't run on the v4.5 board without real work | the merge target isn't usable | the gate before phase 0; the board profile can go upstream |
+| New Dawn doesn't run on the v4.5 board without real work | the merge target isn't usable | the gate before phase 1; the board profile can go upstream |
 | RAM1 too small for New Dawn + INSLIB + our modules | build fails or the stack overflows | `FLASHMEM` for cold code, `PROGMEM` tables, `teensy_mem.py` from phase 1; PSRAM is not an option for code |
 | Flash erase stalls with interrupts off | lost PPS edge, the filter late, the autosteer late | DMA rings sized from the measurement; saves deferred while steering |
 | IMU port on the v4.5 can't pass 921600 | lower IMU rate | 400 Hz at 460800; INSLIB runs at the IMU's rate |
@@ -424,4 +424,4 @@ Pole aiding, the rodless pole, the pole mount, Bluetooth NUS, Wi-Fi station and 
    - the UM98x drivers stay in the build (detected at boot as on the Pico), untested on the Teensy.
 
 ## Still to do before code
-- The gate before phase 0: check the pin table on the bench board (the IMU supply, the TX5 and PPS wires), and stock New Dawn with a v4 Std board profile settles whether the merge target works.
+- The gate before phase 1: check the pin table on the bench board (the IMU supply, the TX5 and PPS wires), and stock New Dawn with a v4 Std board profile settles whether the merge target works.

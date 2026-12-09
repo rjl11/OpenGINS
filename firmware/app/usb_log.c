@@ -238,7 +238,7 @@ void usb_log_set_nmea(bool on)
 {
     if (on == s_nmea) return;
     if (on) {
-        printf("[nmea] USB now carries only NMEA for SW Maps; send 'nmea off' for this text\n");
+        printf("[nmea] USB now carries only NMEA; send 'nmea off' for this text\n");
         stdio_flush();
         s_nmea = true;
     } else {

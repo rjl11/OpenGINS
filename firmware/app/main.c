@@ -55,6 +55,9 @@
 #include "tm210.h"
 #include "uart_dma.h"
 #include "gnss_rx.h"
+#include "gnss_time.h"
+#include "ntp_server.h"
+#include "port_pps.h"
 #include "um980.h"
 #include "usb_log.h"
 #if APP_BT_BUILT
@@ -68,7 +71,8 @@
 #include "web/web.h"
 #if APP_WEB_BUILT && APP_BOARD_HAS_WIFI
 #include "web/front_wifi.h"
-#define APP_FRONT_WIFI 1 /* the front unit on Wi-Fi too */
+#include "web/ntp_wifi.h"
+#define APP_FRONT_WIFI 1 /* the front unit and the NTP server on Wi-Fi too */
 #else
 #define APP_FRONT_WIFI 0
 #endif
@@ -111,6 +115,9 @@ static tm210_sample_t s_last_imu;
 static imu_source_t s_isrc;
 static front_imu_t s_fimu;
 static um980_nav_t s_last_nav;
+/* UTC from the PPS and the epochs, for the NTP server (plans/ntp-server.md). */
+static gnss_time_t s_gtime;
+static ntp_server_t s_ntp;
 static bmp581_sample_t s_last_baro;
 static bool s_have_nav;
 
@@ -569,14 +576,35 @@ static void best_position(const nav_output_t *o, uint64_t now, best_pos_t *b)
     position_best(&in, o, now, b);
 }
 
-/* $PAOGI at 10 Hz (paogi.h, plans/ethernet-w5500-agopenweb.md for the
- * field rules): on the USB port on the tractor platform, and over Ethernet
- * (eth.h) on any platform while the W5500 is fitted and its link is up.
- * Sent when core 1 publishes, or on its own 100 ms timer while core 1
- * doesn't, so the receiver-only fallback keeps the rate. */
-#define PAOGI_PERIOD_US    100000u
-#define PAOGI_FALLBACK_US  150000u  /* no publish for this long: the timer sends */
+/* The position outputs, all from one paogi_fix_t (paogi_fill()):
+ *  - at 10 Hz: $PAOGI (paogi.h, plans/ethernet-w5500-agopenweb.md for the
+ *    field rules) on the USB port on the tractor platform and over Ethernet
+ *    (eth.h) while the W5500 is fitted and its link is up; GGA, RMC and GST
+ *    to SW Maps on Bluetooth;
+ *  - the NMEA stream at settings_t.nmea_rate_hz (up to 50 Hz): GGA, RMC and
+ *    GST on USB in NMEA mode and over Ethernet (settings_t.nmea_eth).
+ * Each goes out when core 1 publishes and its period is up, or on its own
+ * timer while core 1 doesn't, so the receiver-only fallback keeps the rate.
+ * Core 1 publishes at 10 Hz unless the NMEA stream runs faster
+ * (nav_set_publish_period()). */
+#define OUT_10HZ_US        100000u
+#define OUT_FALLBACK_US    150000u  /* no publish for this long: the timers send */
 #define PAOGI_DR_AFTER_US  1000000u /* INS with no fresh GNSS epoch: quality 6 */
+
+/* Core 1's publish period in use (nav_set_publish_period()). */
+static uint32_t s_pub_us = NAV_PUBLISH_PERIOD_US;
+
+/* True, and *last = t, when an output with this period is due at t (a
+ * publish time, or now on the fallback timer). Up to half a publish early
+ * counts, so an output whose period is n publishes takes every n-th one
+ * whatever the jitter. */
+static bool out_due(uint64_t *last, uint64_t t, uint32_t period_us, uint32_t early_us)
+{
+    if (*last != 0 && t > *last && t - *last + early_us < period_us) return false;
+    if (*last != 0 && t <= *last) return false;
+    *last = t;
+    return true;
+}
 
 /* RTCM to the receiver's COM1, one source at a time (rtcm_src.h), from
  * Ethernet (eth.h) and Bluetooth (bt/bt_nus.h). */
@@ -604,16 +632,16 @@ static eth_rtcm_result_t rtcm_from_usb(const uint8_t *frame, size_t len)
  * effect since boot) whose radio started. */
 static bool s_bt_on;
 
-/* NMEA for SW Maps on the USB port (settings_t.nmea_usb): the survey pole
- * in effect since boot and the setting on. The USB command "nmea on|off"
- * overrides it until the next save or reboot (usb_log.h). */
+/* NMEA on the USB port (settings_t.nmea_usb), any platform. The USB
+ * command "nmea on|off" overrides it until the next save or reboot
+ * (usb_log.h). */
 static void usb_nmea_apply(const settings_t *s)
 {
-    usb_log_set_nmea(settings_platform(&s_boot_settings) == APP_PLATFORM_POLE && s->nmea_usb != 0);
+    usb_log_set_nmea(s->nmea_usb != 0);
 }
 
-/* Where SW Maps' NMEA goes this pass: Bluetooth with a subscribed phone,
- * USB in NMEA mode (not while the log is on). */
+/* Where NMEA goes this pass: SW Maps on Bluetooth with a subscribed phone
+ * (10 Hz), the NMEA stream on USB in NMEA mode (not while the log is on). */
 static bool nmea_to_bt(void)
 {
 #if APP_BT_BUILT
@@ -625,16 +653,6 @@ static bool nmea_to_bt(void)
 static bool nmea_to_usb(void)
 {
     return usb_log_nmea_on() && !usb_log_on();
-}
-
-static void nmea_send(const char *line, size_t n, bool bt, bool usb)
-{
-#if APP_BT_BUILT
-    if (bt) bt_send(line, n);
-#else
-    (void)bt;
-#endif
-    if (usb) usb_log_nmea(line, n);
 }
 
 #if APP_BT_BUILT
@@ -662,7 +680,8 @@ static void bt_pass_line(const char *b, size_t n)
 }
 #endif
 
-/* The receiver's own GSA / GSV (1 Hz, um980.h), for SW Maps' skyplot. */
+/* The receiver's own GSA / GSV (1 Hz, um980.h), for SW Maps' skyplot (and
+ * any other NMEA reader on USB). */
 static void gnss_nmea_line(const char *line, size_t len)
 {
     bool bt = nmea_to_bt(), usb = nmea_to_usb();
@@ -714,10 +733,11 @@ static int gga_quality(uint32_t pos_type)
     }
 }
 
-/* One 10 Hz output: $PAOGI to USB and Ethernet; $GNGGA, $GNRMC and
- * $GNGST for SW Maps to Bluetooth and to USB in NMEA mode (nusb); all from
- * the same fields (paogi_fill()). */
-static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth, bool bt, bool nusb)
+/* The output fields for now from core 1's output o. take_gyro: the
+ * $PAOGI yaw rate, from the gyro summed since the last $PAOGI (the sums
+ * restart); else no yaw rate, and the sums are left alone. Returns whether
+ * the position is the INS's. */
+static bool out_fix(const nav_output_t *o, uint64_t now, bool take_gyro, paogi_fix_t *f)
 {
     best_pos_t bp;
     best_position(o, now, &bp);
@@ -795,78 +815,146 @@ static void paogi_send(const nav_output_t *o, uint64_t now, bool usb, bool eth, 
     in.yaw_sd_deg = o->rpy_sd_valid ? (float)(o->rpy_sd_rad[2] * DEG) : -1.0f;
     in.heading_max_sd_deg = APP_PAOGI_HEADING_MAX_SD_DEG;
 
-    in.gyr_n = s_paogi_gyr_n;
-    for (int i = 0; i < 3; i++) {
-        in.gyr_sum[i] = s_paogi_gyr[i];
-        in.gyr_bias[i] = o->gyr_bias[i];
-    }
+    for (int i = 0; i < 3; i++) in.gyr_bias[i] = o->gyr_bias[i];
     in.bias_valid = o->bias_valid;
-    s_paogi_gyr[0] = s_paogi_gyr[1] = s_paogi_gyr[2] = 0.0;
-    s_paogi_gyr_n = 0;
+    if (take_gyro) {
+        in.gyr_n = s_paogi_gyr_n;
+        for (int i = 0; i < 3; i++) in.gyr_sum[i] = s_paogi_gyr[i];
+        s_paogi_gyr[0] = s_paogi_gyr[1] = s_paogi_gyr[2] = 0.0;
+        s_paogi_gyr_n = 0;
+    }
 
-    paogi_fix_t f;
-    paogi_fill(&in, &f);
+    paogi_fill(&in, f);
+    return ins;
+}
+
+/* One epoch's GGA, RMC and GST into buf; returns the bytes (each sentence
+ * with CR LF), lens[] each sentence's. */
+static size_t nmea_epoch(const paogi_fix_t *f, char *buf, size_t cap, size_t lens[3])
+{
+    size_t (*const k_fmt[3])(const paogi_fix_t *, char *, size_t) = { nmea_out_gga, nmea_out_rmc, nmea_out_gst };
+    size_t n = 0;
+    for (int i = 0; i < 3; i++) {
+        lens[i] = k_fmt[i](f, buf + n, cap - n);
+        n += lens[i];
+    }
+    return n;
+}
+
+/* The 10 Hz outputs: $PAOGI to USB and Ethernet, SW Maps' NMEA to
+ * Bluetooth. */
+static void out_10hz(const paogi_fix_t *f, bool usb, bool eth, bool bt)
+{
     if (usb || eth) {
         char line[PAOGI_MAX];
-        size_t n = paogi_format(&f, line, sizeof line);
+        size_t n = paogi_format(f, line, sizeof line);
         if (n > 0) {
             if (usb) printf("%s", line);
             if (eth) eth_send_paogi(line, n);
         }
     }
-    if (bt || nusb) {
-        char line[NMEA_OUT_MAX];
-        size_t n = nmea_out_gga(&f, line, sizeof line);
-        if (n > 0) nmea_send(line, n, bt, nusb);
-        n = nmea_out_rmc(&f, line, sizeof line);
-        if (n > 0) nmea_send(line, n, bt, nusb);
-        n = nmea_out_gst(&f, line, sizeof line);
-        if (n > 0) nmea_send(line, n, bt, nusb);
+#if APP_BT_BUILT
+    if (bt) {
+        char buf[3 * NMEA_OUT_MAX];
+        size_t lens[3];
+        nmea_epoch(f, buf, sizeof buf, lens);
+        for (size_t i = 0, at = 0; i < 3; at += lens[i], i++) {
+            if (lens[i] > 0) bt_send(buf + at, lens[i]);
+        }
     }
+#else
+    (void)bt;
+#endif
 }
 
-/* Called every pass: decides whether a sentence is due. */
-static bool paogi_poll(uint64_t now)
+/* The NMEA stream: USB in NMEA mode, one sentence at a time; Ethernet,
+ * the epoch in one datagram. */
+static void out_nmea(const paogi_fix_t *f, bool usb, bool eth)
+{
+    char buf[3 * NMEA_OUT_MAX];
+    size_t lens[3];
+    size_t n = nmea_epoch(f, buf, sizeof buf, lens);
+    if (n == 0) return;
+    if (usb) {
+        for (size_t i = 0, at = 0; i < 3; at += lens[i], i++) {
+            if (lens[i] > 0) usb_log_nmea(buf + at, lens[i]);
+        }
+    }
+    if (eth) eth_send_nmea(buf, n, s_settings.nmea_eth_port);
+}
+
+/* The NMEA stream's rate this pass, and core 1's publish period to match:
+ * faster than 10 Hz only while the stream has somewhere to go. */
+static uint32_t nmea_period_us(bool nusb, bool neth)
+{
+    unsigned rate = settings_nmea_rate_ok(s_settings.nmea_rate_hz) ? s_settings.nmea_rate_hz : 10u;
+    uint32_t period = 1000000u / rate;
+    uint32_t pub = (nusb || neth) && period < NAV_PUBLISH_PERIOD_US ? period : NAV_PUBLISH_PERIOD_US;
+    if (pub != s_pub_us) {
+        s_pub_us = pub;
+        nav_set_publish_period(pub);
+    }
+    return period;
+}
+
+/* Called every pass: decides which outputs are due. */
+static bool output_poll(uint64_t now)
 {
     static bool     s_init;
     static uint32_t s_seq;
-    static uint64_t s_last_pub_us, s_next_us;
+    static uint64_t s_last_pub_us, s_last_10hz, s_last_nmea, s_nmea_utc_ms = UINT64_MAX;
     uint32_t seq = nav_output_seq();
     bool published = seq != s_seq;
     if (!s_init) {
         s_init = true;
         s_seq = seq;
         s_last_pub_us = now;
-        s_next_us = now + PAOGI_PERIOD_US;
         return false;
     }
     if (published) {
         s_seq = seq;
         s_last_pub_us = now;
     }
-    bool due;
-    if (now - s_last_pub_us < PAOGI_FALLBACK_US) {
-        due = published;
-    } else {
-        due = now >= s_next_us;
-    }
-    if (!due) return false;
-    s_next_us = now + PAOGI_PERIOD_US;
-    /* USB: held by 'paogi off' and the log mode. Ethernet: neither. */
-    bool usb = s_paogi_on && !usb_log_on() && paogi_enabled();
+    if (!published && now - s_last_pub_us < OUT_FALLBACK_US) return false;
+
+    /* USB: held by 'paogi off', the log mode and NMEA mode. Ethernet:
+     * neither. */
+    bool usb = s_paogi_on && !usb_log_on() && !usb_log_nmea_on() && paogi_enabled();
     bool eth = eth_up();
     bool bt = nmea_to_bt();
     bool nusb = nmea_to_usb();
-    if (!usb && !eth && !bt && !nusb) {
+    bool neth = eth && s_settings.nmea_eth != 0;
+    uint32_t nmea_us = nmea_period_us(nusb, neth);
+
+    nav_output_t o;
+    nav_get_output(&o);
+    /* Due by core 1's publish times, which are free of this loop's jitter;
+     * on the fallback timer by now. */
+    uint64_t t = published && o.t_us != 0 ? o.t_us : now;
+    uint32_t early = published ? s_pub_us / 2u : 0u;
+    bool d10 = out_due(&s_last_10hz, t, OUT_10HZ_US, early);
+    bool dn = out_due(&s_last_nmea, t, nmea_us, early);
+    if (d10 && !usb && !eth && !bt) {
         /* Held: drop the gyro sums, or the first sentence after the hold
          * would carry the mean yaw rate of the whole hold. */
         s_paogi_gyr[0] = s_paogi_gyr[1] = s_paogi_gyr[2] = 0.0;
         s_paogi_gyr_n = 0;
-        return false;
+        d10 = false;
     }
-    nav_output_t o;
-    nav_get_output(&o);
-    paogi_send(&o, now, usb, eth, bt, nusb);
+    dn = dn && (nusb || neth);
+    if (!d10 && !dn) return false;
+
+    paogi_fix_t f;
+    bool ins = out_fix(&o, now, d10, &f);
+    if (d10) out_10hz(&f, usb, eth, bt);
+    if (dn) {
+        /* The receiver's position (INSLIB not running) is new only once
+         * per GNSS epoch: the stream sends each epoch once, not again at
+         * its own rate. */
+        bool same = !ins && f.time_valid && f.utc_ms == s_nmea_utc_ms;
+        if (!same) out_nmea(&f, nusb, neth);
+        s_nmea_utc_ms = !ins && f.time_valid ? f.utc_ms : UINT64_MAX;
+    }
     return true;
 }
 
@@ -909,8 +997,11 @@ static void print_eth(uint64_t now)
     if (e.state == ETH_OFF) return;
     printf("ETH   %-15s %u.%u.%u.%u", eth_state_name(e.state), e.ip[0], e.ip[1], e.ip[2], e.ip[3]);
     if (e.state == ETH_UP) printf("  %s", e.mbps100 ? "100M" : "10M");
-    printf("  paogi %lu (err %lu)  rtcm %lu frames", (unsigned long)e.paogi_sent,
-           (unsigned long)e.paogi_errors, (unsigned long)e.rtcm_frames);
+    printf("  paogi %lu (err %lu)", (unsigned long)e.paogi_sent, (unsigned long)e.paogi_errors);
+    if (e.nmea_sent || e.nmea_errors) {
+        printf("  nmea %lu (err %lu)", (unsigned long)e.nmea_sent, (unsigned long)e.nmea_errors);
+    }
+    printf("  rtcm %lu frames", (unsigned long)e.rtcm_frames);
     if (e.rtcm_frames || e.rtcm_crc_errors) {
         printf(" (crc %lu, other source %lu, refused %lu, last %u, %ld ms ago from %u.%u.%u.%u)",
                (unsigned long)e.rtcm_crc_errors, (unsigned long)e.rtcm_dropped,
@@ -999,6 +1090,63 @@ static void print_front(uint64_t now)
 }
 
 /* The RTCM line: which source feeds the receiver. Nothing until a frame came. */
+/* The time model's PPS input: the last edge, before each epoch. */
+static void gtime_pps(void)
+{
+    uint64_t t = 0;
+    uint32_t n = port_pps_read(&t);
+    gnss_time_pps(&s_gtime, n, t);
+}
+
+/* The NTP lines: UTC from the PPS (gnss_time.h) and the server's counters.
+ * Nothing before the first PPS edge or request. */
+static void print_ntp(uint64_t now)
+{
+    gnss_time_status_t t;
+    gnss_time_status(&s_gtime, now, &t);
+    if (t.edges == 0 && s_ntp.requests == 0) return;
+    printf("NTP   %-8s edges %lu (%ld ms ago, run %lu, breaks %lu)", gnss_time_state_name(t.state),
+           (unsigned long)t.edges, (long)t.edge_age_ms, (unsigned long)t.run_intervals,
+           (unsigned long)t.run_breaks);
+    if (t.have_rate) printf("  crystal %+.2f ppm", (double)t.rate_ppm);
+    printf("  anchors %lu  pps-only %lu s  steps %lu", (unsigned long)t.anchors, (unsigned long)t.pps_only_s,
+           (unsigned long)t.steps);
+    if (t.leap_rx >= 0) {
+        printf("  leap rx %ld", (long)t.leap_rx);
+        if (t.leap_mismatch) printf(" (leap mismatch %lu)", (unsigned long)t.leap_mismatch);
+    }
+    gnss_time_utc_t u;
+    if (gnss_time_utc(&s_gtime, now, now, &u) != GNSS_TIME_NONE) {
+        uint32_t sod = (uint32_t)(u.ntp_s % 86400u);
+        uint32_t us = (uint32_t)(((uint64_t)u.ntp_frac * 1000000u) >> 32);
+        printf("  week %lu  utc %02lu:%02lu:%02lu.%06lu  disp %lu us", (unsigned long)t.gps_week,
+               (unsigned long)(sod / 3600u), (unsigned long)(sod / 60u % 60u), (unsigned long)(sod % 60u),
+               (unsigned long)us, (unsigned long)u.disp_us);
+    }
+    printf("\n");
+    const ntp_server_t *n = &s_ntp;
+    if (n->requests) {
+        printf("      server %s: requests %lu  replies %lu  unsynced %lu  bad %lu  kisses %lu  capped %lu",
+               n->enabled ? "on" : "off", (unsigned long)n->requests, (unsigned long)n->replies,
+               (unsigned long)n->unsynced, (unsigned long)n->bad, (unsigned long)n->kisses,
+               (unsigned long)n->capped);
+        if (n->off) printf("  dropped while off %lu", (unsigned long)n->off);
+#if APP_FRONT_WIFI
+        ntp_wifi_stats_t ws;
+        ntp_wifi_get_stats(&ws);
+        printf("  wifi %lu (queue full %lu, send errors %lu)", (unsigned long)ws.datagrams,
+               (unsigned long)ws.queue_full, (unsigned long)ws.send_errors);
+#endif
+        eth_status_t e;
+        eth_get_status(&e, now);
+        if (e.state != ETH_OFF) {
+            printf("  eth %lu (INTn-timed %lu, send errors %lu)", (unsigned long)e.ntp_datagrams,
+                   (unsigned long)e.ntp_int_stamps, (unsigned long)e.ntp_send_errors);
+        }
+        printf("\n");
+    }
+}
+
 static void print_rtcm(uint64_t now)
 {
     const rtcm_src_t *r = &s_rtcm_src;
@@ -1062,6 +1210,7 @@ static void print_status(uint64_t now, uint32_t baro_hz)
     print_usb(now);
     print_front(now);
     print_rtcm(now);
+    print_ntp(now);
 
     printf("IMU   %-15s %4lu Hz  crc %lu  gaps %lu  ", tm210_state_name(tm210_state(&s_imu)),
            (unsigned long)is->rate_hz, (unsigned long)is->crc_errors, (unsigned long)is->gaps);
@@ -1426,6 +1575,8 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
             jw_int(&w, "link_ups", e.link_ups);
             jw_int(&w, "paogi_sent", e.paogi_sent);
             jw_int(&w, "paogi_errors", e.paogi_errors);
+            jw_int(&w, "nmea_sent", e.nmea_sent);
+            jw_int(&w, "nmea_errors", e.nmea_errors);
             jw_int(&w, "rtcm_datagrams", e.rtcm_datagrams);
             jw_int(&w, "rtcm_frames", e.rtcm_frames);
             jw_int(&w, "rtcm_crc_errors", e.rtcm_crc_errors);
@@ -1659,6 +1810,53 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         }
     }
     jw_end(&w, '}');
+
+    {
+        /* UTC from the PPS for the NTP server (gnss_time.h). */
+        gnss_time_status_t t;
+        gnss_time_status(&s_gtime, now, &t);
+        jw_obj(&w, "ntp");
+        jw_str(&w, "state", gnss_time_state_name(t.state));
+        jw_int(&w, "pps_edges", t.edges);
+        if (t.edge_age_ms >= 0) jw_int(&w, "edge_age_ms", t.edge_age_ms);
+        else jw_null(&w, "edge_age_ms");
+        jw_int(&w, "run_intervals", t.run_intervals);
+        jw_int(&w, "run_breaks", t.run_breaks);
+        if (t.have_rate) jw_num(&w, "crystal_ppm", (double)t.rate_ppm, 3);
+        else jw_null(&w, "crystal_ppm");
+        jw_int(&w, "anchors", t.anchors);
+        jw_int(&w, "pps_only_s", t.pps_only_s);
+        jw_int(&w, "steps", t.steps);
+        jw_int(&w, "leap_s", GNSS_TIME_LEAP_S);
+        if (t.leap_rx >= 0) jw_int(&w, "leap_rx", t.leap_rx);
+        else jw_null(&w, "leap_rx");
+        jw_int(&w, "leap_mismatch", t.leap_mismatch);
+        if (t.state != GNSS_TIME_NONE) {
+            jw_int(&w, "gps_week", t.gps_week);
+            jw_int(&w, "disp_us", t.disp_us);
+        }
+        jw_bool(&w, "server_on", s_ntp.enabled);
+        jw_int(&w, "dropped_off", s_ntp.off);
+        jw_int(&w, "requests", s_ntp.requests);
+        jw_int(&w, "replies", s_ntp.replies);
+        jw_int(&w, "unsynced", s_ntp.unsynced);
+        jw_int(&w, "bad", s_ntp.bad);
+        jw_int(&w, "kisses", s_ntp.kisses);
+        jw_int(&w, "capped", s_ntp.capped);
+#if APP_FRONT_WIFI
+        ntp_wifi_stats_t nws;
+        ntp_wifi_get_stats(&nws);
+        jw_int(&w, "wifi_datagrams", nws.datagrams);
+        jw_int(&w, "wifi_queue_full", nws.queue_full);
+        jw_int(&w, "wifi_send_errors", nws.send_errors);
+#endif
+        eth_status_t ne;
+        eth_get_status(&ne, now);
+        jw_int(&w, "eth_datagrams", ne.ntp_datagrams);
+        jw_int(&w, "eth_int_stamps", ne.ntp_int_stamps);
+        jw_int(&w, "eth_send_errors", ne.ntp_send_errors);
+        jw_end(&w, '}');
+    }
 
     if (gnss_rx_dual() && s_have_hdg) {
         glue_heading_stats_t hs;
@@ -2225,6 +2423,7 @@ static void apply_live(const settings_t *s)
     eth_apply_settings(io_settings(s));
     front_cfg_apply(io_settings(s));
     rtcm_src_set_mode(&s_rtcm_src, s->rtcm_src);
+    ntp_server_enable(&s_ntp, s->ntp_server != 0);
     if (s->nmea_usb != s_settings.nmea_usb) usb_nmea_apply(s);
     {
         const float k = 0.017453293f;
@@ -2441,6 +2640,7 @@ int main(void)
 #if APP_FRONT_WIFI
         if (web_ok) {
             front_wifi_init();
+            ntp_wifi_init(&s_ntp);
         }
 #endif
         config_web_init();
@@ -2506,6 +2706,9 @@ int main(void)
     };
     tm210_init(&s_imu, &s_imu_port, &imu_cfg);
     gnss_rx_init(&s_gnss_port, &gnss_cfg);
+    gnss_time_init(&s_gtime);
+    ntp_server_init(&s_ntp, &s_gtime);
+    ntp_server_enable(&s_ntp, s_settings.ntp_server != 0);
     /* Off in the settings: not started; switching it on later starts it
      * through the retry below. */
     s_baro_ok = s_settings.sensor_baro ? baro_start() : false;
@@ -2516,6 +2719,7 @@ int main(void)
     rtcm_src_set_mode(&s_rtcm_src, s_settings.rtcm_src);
     front_link_init(field_io_link_frame);
     eth_init(rtcm_from_eth);
+    eth_set_ntp(&s_ntp);
     field_io_set_clock(front_link_clock, NULL);
     {
         const float k = 0.017453293f;
@@ -2573,6 +2777,7 @@ int main(void)
         /* GNSS: epochs flow once the receiver is configured. */
         um980_nav_t gn;
         um980_heading_t gh;
+        gtime_pps();
         for (;;) {
             bool have_nav = gnss_rx_poll(&gn);
             if (gnss_rx_take_heading(&gh)) {
@@ -2585,6 +2790,9 @@ int main(void)
             if (!have_nav) {
                 break;
             }
+            gtime_pps();
+            gnss_time_epoch(&s_gtime, gn.week, gn.tow_ms, gn.t_valid_us, gn.t_from_pps,
+                            gn.sol_status == UM980_SOL_COMPUTED, gn.leap_s);
             glue_gnss(&gn);
             usb_log_gnss(&gn);
             field_io_gnss(&gn);
@@ -2674,13 +2882,16 @@ int main(void)
          * log: the filter output when core 1 published, commands, sending. */
         worked |= field_io_poll(now);
         if (usb_log_on()) {
+            /* At 10 Hz also while core 1 publishes faster for the NMEA
+             * stream, so the log's NAV records keep their rate. */
             static uint32_t s_nav_seq;
+            static uint64_t s_nav_last;
             uint32_t seq = nav_output_seq();
             if (seq != s_nav_seq) {
                 s_nav_seq = seq;
                 nav_output_t o;
                 nav_get_output(&o);
-                usb_log_nav(&o);
+                if (out_due(&s_nav_last, o.t_us, OUT_10HZ_US, s_pub_us / 2u)) usb_log_nav(&o);
             }
         }
         worked |= usb_log_poll(now);
@@ -2693,14 +2904,15 @@ int main(void)
 #if APP_FRONT_WIFI
         if (s_web_on) {
             worked |= front_wifi_poll();
+            worked |= ntp_wifi_poll();
         }
 #endif
         /* The front camera unit on either network (front_link.h): clock
          * sync, its settings, the discovery beacon. */
         worked |= front_link_poll(now);
-        if (s_paogi_on || s_settings.eth_fitted || s_bt_on || usb_log_nmea_on()) {
-            worked |= paogi_poll(now);
-        }
+        /* Always: it also sets core 1's publish period back to 10 Hz once
+         * the fast NMEA stream has nowhere to go. */
+        worked |= output_poll(now);
 
         /* Survey pole: episode records for the pole-axis fit. */
         {

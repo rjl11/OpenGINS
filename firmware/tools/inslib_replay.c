@@ -25,9 +25,19 @@
  *                        sigma inflation, random walk, barometer sigma per
  *                        pair (default: the firmware's APP_HEIGHT_OFFSET_*;
  *                        0 = INSLIB default)
+ *   --gnss sim|logged    sim (default): the simulated fix above. logged:
+ *                        the receiver's own fixes as the firmware feeds them
+ *                        (ins_glue.c: pos/vel_usable, sigma floors by fix
+ *                        type), wrong fixes and steps included; the truth
+ *                        stays the reference for the error columns.
  * Output: 10 Hz rows; gps_s from the logged GNSS epochs. Plot with
- * inslib_replay_plot.py. About 6 min for 7 h of log on a 6-core ARM
- * board. */
+ * inslib_replay_plot.py. The height breakdown columns (baro mode): drift =
+ * offset - datum_offset, margin = the soft threshold of
+ * nav_suite_get_height_ellipsoid(), datum_err = (ins_h - truth) + drift, the
+ * part of the error the drift correction cannot see. n_dw counts INSLIB's
+ * chi2-downweighted fusions; fix_* is the last attached fix against the
+ * truth, ins_n/ins_e the INS position against the truth. About 6 min for
+ * 7 h of log on a 6-core ARM board. */
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -42,6 +52,8 @@
 /* The firmware defaults (settings.c takes these as the web settings'
    defaults), so a change there carries over to the replay. */
 #include "app_config.h"
+#include "drivers/um980/um980_bin.h" /* UM980_TYPE_*: the sigma floors by fix type */
+static int s_gnss_logged;
 static float s_off_interval = -1, s_off_inflation = -1, s_off_rw = -1, s_off_local_sd = -1; /* -1 = mode default */
 
 /* simulated RTK fixed */
@@ -119,7 +131,11 @@ static int cmpd(const void *a, const void *b)
 static double median(double *v, size_t n) { qsort(v, n, sizeof *v, cmpd); return v[n / 2]; }
 
 /* ---- pass 2: replay ---- */
-typedef struct { uint64_t t_valid, t_arrival; uint16_t week; uint32_t tow; } gnss_ev_t;
+typedef struct {
+    uint64_t t_valid, t_arrival; uint16_t week; uint32_t tow;
+    uint8_t pos_type, flags; /* flags: 2 pos_usable, 4 vel_usable (usb_log.c) */
+    double lat, lon, h_msl; float und, sd[3], spd, track, vspd, sd_spd, sd_vspd;
+} gnss_ev_t;
 typedef struct { uint64_t t; float p, tc; } baro_ev_t;
 #define QN 64
 static gnss_ev_t s_gq[QN]; static int s_gh, s_gt;
@@ -200,11 +216,87 @@ static void filter_init(uint64_t t0)
 
 static void set_diag(float *d, float a, float b, float c) { d[0] = a; d[4] = b; d[8] = c; }
 
+/* last attached fix against the truth [m N, E, up], and its type */
+static double s_fix_ned[3] = { NAN, NAN, NAN };
+static int s_fix_type = -1;
+
+static void truth_radii(double *rn, double *re)
+{
+    const double a = 6378137.0, e2 = 6.69437999014e-3;
+    double sl = sin(s_truth_lat), w = sqrt(1 - e2 * sl * sl);
+    *rn = a * (1 - e2) / (w * w * w) + s_truth_h_ell;
+    *re = (a / w + s_truth_h_ell) * cos(s_truth_lat);
+}
+
+/* ins_glue.c glue_sd_floor() */
+static void sd_floor(int t, float *hor, float *ver)
+{
+    switch (t) {
+    case UM980_TYPE_L1_INT: case UM980_TYPE_WIDE_INT: case UM980_TYPE_NARROW_INT:
+        *hor = 0; *ver = 0; break;
+    case UM980_TYPE_L1_FLOAT: case UM980_TYPE_IONOFREE_FLOAT: case UM980_TYPE_NARROW_FLOAT:
+        *hor = APP_GNSS_FLOOR_FLOAT_HOR_M; *ver = APP_GNSS_FLOOR_FLOAT_VER_M; break;
+    case UM980_TYPE_PSRDIFF: case UM980_TYPE_SBAS:
+        *hor = APP_GNSS_FLOOR_DGPS_HOR_M; *ver = APP_GNSS_FLOOR_DGPS_VER_M; break;
+    default:
+        *hor = APP_GNSS_FLOOR_SINGLE_HOR_M; *ver = APP_GNSS_FLOOR_SINGLE_VER_M; break;
+    }
+}
+
+/* the receiver's fix, as nav_filter.c attach_gnss() gets it from ins_glue.c */
+static bool fill_logged(ins_measurements_t *m, const gnss_ev_t *g)
+{
+    bool pos = g->flags & 2, vel = g->flags & 4;
+    if (!pos && !vel) return false;
+    if (pos) {
+        float fh, fv, sd[3] = { g->sd[0], g->sd[1], g->sd[2] };
+        sd_floor(g->pos_type, &fh, &fv);
+        if (sd[0] < fh) sd[0] = fh;
+        if (sd[1] < fh) sd[1] = fh;
+        if (sd[2] < fv) sd[2] = fv;
+        m->gnss_pos.llh[0] = g->lat / DEG;
+        m->gnss_pos.llh[1] = g->lon / DEG;
+        m->gnss_pos.llh[2] = g->h_msl + g->und;
+        set_diag(m->gnss_pos.Qll_ned, sd[0] * sd[0], sd[1] * sd[1], sd[2] * sd[2]);
+        m->gnss_pos.is_valid = true;
+        double rn, re;
+        truth_radii(&rn, &re);
+        s_fix_ned[0] = (m->gnss_pos.llh[0] - s_truth_lat) * rn;
+        s_fix_ned[1] = (m->gnss_pos.llh[1] - s_truth_lon) * re;
+        s_fix_ned[2] = m->gnss_pos.llh[2] - s_truth_h_ell;
+        s_fix_type = g->pos_type;
+    }
+    if (vel) {
+        double tr = g->track / DEG;
+        m->gnss_vel.vel_ned[0] = (float)(g->spd * cos(tr));
+        m->gnss_vel.vel_ned[1] = (float)(g->spd * sin(tr));
+        m->gnss_vel.vel_ned[2] = -g->vspd;
+        set_diag(m->gnss_vel.Qll_ned, g->sd_spd * g->sd_spd, g->sd_spd * g->sd_spd, g->sd_vspd * g->sd_vspd);
+        m->gnss_vel.is_valid = true;
+    }
+    return pos;
+}
+
 static void attach_gnss(ins_measurements_t *m, const gnss_ev_t *g)
 {
     int64_t age = (int64_t)m->timestamp - (int64_t)g->t_valid;
     if (age < 0) age = 0;
     if (age >= (int64_t)INS_MAX_DELAY_MS * 1000) return;
+    if (s_gnss_logged) {
+        bool pos = fill_logged(m, g);
+        if (!m->gnss_pos.is_valid && !m->gnss_vel.is_valid) return;
+        m->gps_week = g->week;
+        m->gps_itow_ms = (int)g->tow;
+        m->gnss_delay_ms = (int)(age / 1000);
+        m->gnss_delay_us = (int32_t)(age % 1000);
+        s_n_gnss++;
+        if (pos && !s_mag_model_set) {
+            float year = 1980.0f + (5.0f + (float)g->week * 7.0f) / 365.25f;
+            nav_suite_set_magnetic_model_position(&s_suite, g->lat / DEG, g->lon / DEG, year);
+            s_mag_model_set = true;
+        }
+        return;
+    }
     /* simulated fix: truth + noise, NED offsets turned into lat/lon */
     const double a = 6378137.0, e2 = 6.69437999014e-3;
     double sl = sin(s_truth_lat), w = sqrt(1 - e2 * sl * sl);
@@ -213,6 +305,7 @@ static void attach_gnss(ins_measurements_t *m, const gnss_ev_t *g)
     m->gnss_pos.llh[0] = s_truth_lat + dn / (rn + s_truth_h_ell);
     m->gnss_pos.llh[1] = s_truth_lon + de / ((re + s_truth_h_ell) * cos(s_truth_lat));
     m->gnss_pos.llh[2] = s_truth_h_ell + dh;
+    s_fix_ned[0] = dn; s_fix_ned[1] = de; s_fix_ned[2] = dh; s_fix_type = UM980_TYPE_NARROW_INT;
     set_diag(m->gnss_pos.Qll_ned, (float)(s_sd_hor * s_sd_hor), (float)(s_sd_hor * s_sd_hor),
              (float)(s_sd_ver * s_sd_ver));
     m->gnss_pos.is_valid = true;
@@ -248,10 +341,35 @@ static void output(uint64_t t)
         off = NAN; off_sd = NAN;
     }
     double gps = s_gps_t_us ? s_gps_s + ((double)t - (double)s_gps_t_us) * 1e-6 : NAN;
-    fprintf(s_out, "%.3f,%.3f,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.4f,%.3f,%.3f,%.3f,%.5f,%.4f,%.3f\n",
+    /* height breakdown: what nav_suite_get_height_ellipsoid() works with */
+    float drift = NAN, margin = NAN, anchor_sd = NAN, datum_err = NAN;
+    if (s_suite.datum_offset_valid && !isnan(off)) {
+        drift = off - s_suite.datum_offset_m;
+        anchor_sd = sqrtf(s_suite.datum_offset_var_min);
+        margin = sqrtf(off_sd * off_sd + s_suite.datum_offset_var_min);
+        if (ready) datum_err = (float)(llh[2] - s_truth_h_ell) + drift;
+    }
+    double ins_n = NAN, ins_e = NAN;
+    if (ready) {
+        double rn, re;
+        truth_radii(&rn, &re);
+        ins_n = (llh[0] - s_truth_lat) * rn;
+        ins_e = (llh[1] - s_truth_lon) * re;
+    }
+    fprintf(s_out, "%.3f,%.3f,%d,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.4f,%.3f,%.3f,%.3f,%.5f,%.4f,%.3f,"
+                   "%.4f,%.4f,%.4f,%.4f,%u,%d,%.3f,%.3f,%.3f,%.3f,%.3f\n",
             t * 1e-6, gps, (int)nav_suite_get_mode(&s_suite), ready, s_truth_h_ell, h_ell, llh[2], h_loc, hb, vb, isa,
             off, off_sd, s_suite.datum_offset_valid ? s_suite.datum_offset_m : NAN, s_last_p, s_last_tc,
-            r * DEG, p * DEG, ab[2], s_suite.baro_alt.is_initialized ? 1.0f : 0.0f, y * DEG);
+            r * DEG, p * DEG, ab[2], s_suite.baro_alt.is_initialized ? 1.0f : 0.0f, y * DEG,
+            drift, margin, anchor_sd, datum_err, s_suite.ins.diag.n_downweighted, s_fix_type,
+            s_fix_ned[0], s_fix_ned[1], s_fix_ned[2], ins_n, ins_e);
+    /* the moment the drift anchor freezes: everything after is "drift" */
+    static bool s_latched;
+    if (s_suite.datum_offset_valid && !s_latched) {
+        s_latched = true;
+        fprintf(stderr, "datum anchor frozen at t %.1f s: offset %.3f sd %.3f, ins_h - truth %.3f m\n", t * 1e-6,
+                s_suite.datum_offset_m, anchor_sd, ready ? llh[2] - s_truth_h_ell : NAN);
+    }
 }
 
 static void pass2(int type, const uint8_t *p, int n)
@@ -265,7 +383,10 @@ static void pass2(int type, const uint8_t *p, int n)
         return;
     }
     if (type == R_GNSS && n >= 92) {
-        gnss_ev_t g = { RD(uint64_t, p, 0), RD(uint64_t, p, 8), RD(uint16_t, p, 16), RD(uint32_t, p, 18) };
+        gnss_ev_t g = { RD(uint64_t, p, 0), RD(uint64_t, p, 8), RD(uint16_t, p, 16), RD(uint32_t, p, 18),
+                        p[22], p[25], RD(double, p, 26), RD(double, p, 34), RD(double, p, 42), RD(float, p, 50),
+                        { RD(float, p, 54), RD(float, p, 58), RD(float, p, 62) },
+                        RD(float, p, 72), RD(float, p, 76), RD(float, p, 80), RD(float, p, 84), RD(float, p, 88) };
         s_gps_t_us = g.t_valid;
         s_gps_s = g.week * 604800.0 + g.tow * 1e-3;
         if ((s_gt + 1) % QN != s_gh) { s_gq[s_gt] = g; s_gt = (s_gt + 1) % QN; }
@@ -331,7 +452,7 @@ static void usage(const char *a0)
 {
     fprintf(stderr, "usage: %s LOG.bin OUT.csv [--height gnss|baro] [--sd-hor M] [--sd-ver M] [--seed N]\n"
                     "       [--truth LAT LON H_ELL] [--offset-interval S] [--offset-inflation F] [--offset-rw M]\n"
-                    "       [--offset-local-sd M]\n",
+                    "       [--offset-local-sd M] [--gnss sim|logged]\n",
             a0);
     exit(2);
 }
@@ -352,6 +473,7 @@ int main(int argc, char **argv)
         else if (!strcmp(o, "--offset-inflation")) s_off_inflation = (float)atof(ARG());
         else if (!strcmp(o, "--offset-rw")) s_off_rw = (float)atof(ARG());
         else if (!strcmp(o, "--offset-local-sd")) s_off_local_sd = (float)atof(ARG());
+        else if (!strcmp(o, "--gnss")) { const char *v = ARG(); s_gnss_logged = !strcmp(v, "logged"); if (!s_gnss_logged && strcmp(v, "sim")) usage(argv[0]); }
         else usage(argv[0]);
     }
     log_set_sink(log_sink);
@@ -374,7 +496,8 @@ int main(int argc, char **argv)
     s_out = fopen(argv[2], "w");
     if (!s_out) { perror(argv[2]); return 1; }
     fprintf(s_out, "t_s,gps_s,mode,ins_ready,truth_h_ell,h_ell,ins_h,height_m,baro_alt_h,baro_alt_v,isa_alt,"
-                   "offset_m,offset_sd,datum_offset,p_pa,temp_c,roll_deg,pitch_deg,acc_bias_z,baro_init,yaw_deg\n");
+                   "offset_m,offset_sd,datum_offset,p_pa,temp_c,roll_deg,pitch_deg,acc_bias_z,baro_init,yaw_deg,"
+                   "drift,margin,anchor_sd,datum_err,n_dw,fix_type,fix_n,fix_e,fix_u,ins_n,ins_e\n");
     walk(argv[1], pass2);
     fclose(s_out);
     fprintf(stderr, "imu %ld, gnss %ld, baro %ld (late %ld), n_imu_loss %u\n", s_n_imu, s_n_gnss, s_n_baro,

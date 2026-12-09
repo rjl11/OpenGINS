@@ -28,7 +28,7 @@ Where the GNSS antenna (its phase centre) sits relative to the IMU, in metres, i
 
 | Setting | Default | Applies | What it does |
 |---|---|---|---|
-| mode | single | reboot | **single:** one antenna; the heading comes from the course over ground (needs motion) or the magnetometer. **dual (UM982):** two antennas; the receiver measures the heading between them, also standing still. The receiver is reconfigured at the reboot. Dual with a UM980 fitted falls back to single. |
+| mode | single | reboot | **single:** one antenna; the heading comes from the course over ground (needs motion) or the magnetometer. **dual (UM982):** two antennas; the receiver measures the heading between them, also standing still. The receiver is reconfigured at the reboot. Dual with a UM980 or a ZED-F9P fitted falls back to single ("dual refused"). |
 | baseline direction | 90° | live | Dual only. Direction of the line from ANT1 to ANT2, in degrees clockwise from forward. 90 = across the vehicle, left to right. Measure it on the vehicle. |
 | baseline gate | 0.05 m | live | Dual only. A heading measurement is dropped when its baseline length differs from the running median by more than this, which rejects wrong fixes of the heading. |
 
@@ -116,6 +116,14 @@ Wired output to AgOpenWeb / AgOpenGPS: `$PAOGI` at 10 Hz to the subnet broadcast
 |---|---|---|---|
 | source | auto | live | Where the receiver's RTK corrections come from: **Ethernet** (AgOpenWeb's NTRIP client), **Bluetooth** (the phone, SW Maps), **USB** (a phone on the USB cable) or **auto**, the first source to deliver, until it has been silent for 5 s. Only one source feeds the receiver; the others' frames are dropped. |
 
+## NTP server
+
+The unit serves the time on UDP 123 over Wi-Fi and Ethernet, for computers with no internet (the front camera unit, a tablet, a UAV companion computer). The time comes from the receiver's PPS and its fix: stratum 1 while they give it, "unsynchronised" before the first fix (clients then ignore it), and for a while after the PPS is lost (about 11 minutes, with a growing error bound) before it says "unsynchronised" again. On the access point `OpenGINS`, DHCP hands out 192.168.4.1 as the NTP server, so clients that ask for it (most Linux systems) need no setup; elsewhere, point the client at the unit's address. The **NTP** lines on USB and the **NTP server** card on the Details tab show its state.
+
+| Setting | Default | Applies | What it does |
+|---|---|---|---|
+| NTP server | on | live | Off = every request is dropped (counted on the Details tab). The DHCP on the access point still names the unit as the NTP server. |
+
 ## SW Maps (phone)
 
 Survey pole only. The unit sends NMEA for SW Maps: GGA, RMC and GST at 10 Hz (the pole tip, so set SW Maps' antenna height to 0) and the receiver's GSA and GSV at 1 Hz for the sky plot. RTCM from SW Maps' NTRIP client comes back the same way. On a Pico 2 W, Bluetooth LE runs from boot; in SW Maps choose the "Generic NMEA" instrument over Bluetooth LE and the device `OpenGINS-xxxx`.
@@ -143,7 +151,7 @@ Each button asks first.
 | Button | What it does |
 |---|---|
 | Reboot | Restarts the unit; changes waiting for a reboot take effect. The page waits and reloads when the unit is back. |
-| Reconfigure GNSS | Resets the receiver (FRESET) and sends the full configuration again. Output stops for a few seconds. |
+| Reconfigure GNSS | A UM980 / UM982 is reset (FRESET) and gets the full configuration again; a ZED-F9P is detected again and gets only the settings that differ. Output stops for a few seconds. |
 | Reconfigure IMU | Sends the TM210's configuration sequence again. |
 | Revert to defaults | Erases the saved settings; the unit goes back to the build defaults. |
 | IMU calibration to factory | Erases all learned IMU calibration (gyro bias, accelerometer, magnetometer, gyro matrix; not the survey pole's learned pole axis, which has its own reset on the Calibration tab); applies at once and restarts the filter. Keep the unit still. The calibration itself is on the **Calibration** tab, explained in [calibration.md](calibration.md). |

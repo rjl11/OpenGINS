@@ -35,9 +35,11 @@
  * version 10 (212 bytes, up to the correction source) and version 11 (224
  * bytes, up to the front TM171 mounting) and version 12 (244 bytes, the same
  * size as version 13: nmea_usb took tail padding) and version 13 (244 bytes,
- * up to nmea_usb) are read with the newer fields at their defaults.
+ * up to nmea_usb) and version 14 (248 bytes, up to the lidar offset) and
+ * version 15 (252 bytes, up to the NMEA UDP port) are read with the newer
+ * fields at their defaults.
  * (platform_p1 was added without a bump: see there.) */
-#define SETTINGS_VERSION    14
+#define SETTINGS_VERSION    16
 #define SETTINGS_V1_SIZE    140u
 #define SETTINGS_V2_SIZE    160u
 #define SETTINGS_V3_SIZE    164u
@@ -53,6 +55,13 @@
 #define SETTINGS_V12_FIELDS 241u /* where nmea_usb starts: v12's bytes past it are padding */
 #define SETTINGS_V13_SIZE   244u
 #define SETTINGS_V13_FIELDS 242u /* where pole_len_src starts: v13's bytes past it are padding */
+#define SETTINGS_V14_SIZE   248u
+#define SETTINGS_V15_SIZE   252u
+
+/* settings_t.nmea_rate_hz: the rates allowed, each a divisor of core 1's
+ * 10 Hz publish or a multiple of it whose period divides 100 ms
+ * (nav_set_publish_period()). */
+#define SETTINGS_NMEA_RATES { 1, 2, 5, 10, 20, 50 }
 
 /* settings_t.pole_len_src */
 #define SETTINGS_POLE_LEN_FIXED 0 /* the rod: ant_height_m                   */
@@ -173,11 +182,12 @@ typedef struct {
     float cab_roll_centre_m;
     uint8_t front_imu_backup;
 
-    /* Version 13. Survey pole: the USB port carries only NMEA for SW Maps
-     * on a phone (GGA, RMC, GST at 10 Hz; the receiver's GSA and GSV at
-     * 1 Hz), and no status text (usb_log.h, NMEA mode); 1 = on. Ignored on
-     * the other platforms. Applied live. Default APP_NMEA_USB. It sits in
-     * what was version 12's tail padding, so the record size is unchanged. */
+    /* Version 13. The USB port carries only NMEA (GGA, RMC, GST at
+     * nmea_rate_hz; on the survey pole also the receiver's GSA and GSV at
+     * 1 Hz for SW Maps), and no status text or $PAOGI (usb_log.h, NMEA
+     * mode); 1 = on. Any platform since version 15 (the survey pole only
+     * before). Applied live. Default APP_NMEA_USB. It sits in what was
+     * version 12's tail padding, so the record size is unchanged. */
     uint8_t nmea_usb;
 
     /* Version 14. Survey pole only: where the pole length comes from,
@@ -189,7 +199,26 @@ typedef struct {
      * version 13's tail padding. */
     uint8_t pole_len_src;
     float lidar_offset_m;        /* lidar zero point below the antenna, along the pole axis [m] */
+
+    /* Version 15. The NMEA stream (GGA, RMC, GST from the same fields as
+     * $PAOGI) for other software: its rate on USB (nmea_usb) and Ethernet,
+     * one of SETTINGS_NMEA_RATES [Hz], up to 50 Hz from the INS between
+     * GNSS epochs; and over the W5500 (1 = on) to the subnet broadcast on
+     * nmea_eth_port, one datagram per epoch. $PAOGI and Bluetooth keep
+     * 10 Hz. Applied live. Defaults APP_NMEA_RATE_HZ, APP_NMEA_ETH,
+     * APP_NMEA_ETH_PORT. */
+    uint8_t nmea_rate_hz;
+    uint8_t nmea_eth;
+    uint16_t nmea_eth_port;
+
+    /* Version 16. The NTP server on UDP 123 over Wi-Fi and the W5500
+     * (core/ntp_server.h, plans/ntp-server.md), 1 = on; off drops every
+     * request. Applied live. Default APP_NTP_SERVER. */
+    uint8_t ntp_server;
 } settings_t;
+
+/* True when rate_hz is one of SETTINGS_NMEA_RATES. */
+bool settings_nmea_rate_ok(unsigned rate_hz);
 
 /* The platform (APP_PLATFORM_*) the settings ask for. */
 unsigned settings_platform(const settings_t *s);
