@@ -15,7 +15,7 @@ void imu_calib_gnss_heading(uint64_t t_us, float yaw_rad, float sd_rad, bool is_
 { (void)t_us; (void)yaw_rad; (void)sd_rad; (void)is_course; }
 void imu_calib_set_position(double lat_rad, double lon_rad, float h_m, float year)
 { (void)lat_rad; (void)lon_rad; (void)h_m; (void)year; }
-void imu_calib_correct(float gyr[3], const tm210_stats_t *st) { (void)gyr; (void)st; }
+void imu_calib_correct(float gyr[3], const imu_info_t *st) { (void)gyr; (void)st; }
 
 static int s_fail;
 

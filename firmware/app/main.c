@@ -55,6 +55,7 @@
 #include "settings.h"
 #include "tfluna.h"
 #include "tm210.h"
+#include "roof_imu.h"
 #include "uart_dma.h"
 #include "gnss_rx.h"
 #include "gnss_time.h"
@@ -102,7 +103,6 @@ static uint8_t s_imu_tx[1u << IMU_TX_BITS];
 static uint8_t s_gnss_tx[1u << GNSS_TX_BITS];
 
 static uart_dma_t s_imu_port, s_gnss_port;
-static tm210_t s_imu;
 static bmp581_t s_baro;
 static bool s_baro_ok;
 
@@ -116,7 +116,7 @@ static tfluna_sample_t s_last_lidar;
 static bool s_have_lidar;
 static uint32_t s_lidar_hz; /* readings in the last status second */
 
-static tm210_sample_t s_last_imu;
+static imu_sample_t s_last_imu;
 
 /* The IMU core 1 runs on: the roof TM210, or the front unit's TM171 as its
  * backup (imu_source.h, imu_source_poll()). The TM171 also gives the
@@ -191,7 +191,7 @@ static void noise_acc_add(noise_acc_t *a, float x, bool first)
     a->sum = first ? x : a->sum + x;
 }
 
-static void noise_push(const tm210_sample_t *s)
+static void noise_push(const imu_sample_t *s)
 {
     noise_t *z = &s_noise;
     const float x[6] = { s->gyr[0], s->gyr[1], s->gyr[2], s->acc[0], s->acc[1], s->acc[2] };
@@ -366,6 +366,17 @@ static void nav_params_from_settings(nav_params_t *p, const settings_t *s)
     nav_params_build(p, s, (int)settings_platform(&s_boot_settings), s_isrc.src);
 }
 
+/* The noise figures the background calibration weights its fits with: the
+ * settings' (TM210), or APP_ISM330_* with the ISM330DHCX (nav_params.c). */
+static void calib_psd(const settings_t *s)
+{
+    if (roof_imu_type() == IMU_TYPE_ISM330) {
+        imu_calib_set_psd(APP_ISM330_GYR_PSD, APP_ISM330_ACC_PSD);
+    } else {
+        imu_calib_set_psd(s->gyr_psd, s->acc_psd);
+    }
+}
+
 static bool baro_start(void)
 {
     bmp581_config_t cfg;
@@ -432,7 +443,7 @@ static const char *calib_id_name(imu_calib_id_t s)
     switch (s) {
     case IMU_CALIB_ID_OK:      return "ok";
     case IMU_CALIB_ID_UNKNOWN: return "unknown (not learning)";
-    default:                   return "waiting for the TM210";
+    default:                   return "waiting for the IMU";
     }
 }
 
@@ -674,6 +685,16 @@ static void raw_tap(uart_dma_t *u, raw_tap_t *tp, unsigned type)
     tp->rd = rd;
 }
 
+/* The ISM330DHCX's FIFO reads into LOG_RAW_IMU: the read's start time and
+ * its 7-byte words (84 bytes, one record). firmware/tools/field_log.py
+ * writes them to raw_imu.bin, ism330_to_imu_csv.py turns that into imu.csv. */
+static void raw_ism330(uint64_t t_us, const uint8_t *words, uint32_t n)
+{
+    if (log_rec_wants(LOG_RAW_IMU)) {
+        log_rec_raw(LOG_RAW_IMU, t_us, words, n);
+    }
+}
+
 /* CONFIG records at the start of each SD file (sd_log.h): who wrote the log
  * and with which settings. */
 static void sd_config_records(log_sink_t *sink)
@@ -683,11 +704,12 @@ static void sd_config_records(log_sink_t *sink)
     const char *fws = gnss_rx_firmware(fw, sizeof fw);
     int n = snprintf(t, sizeof t,
                      "fw=%s\nfw_date=%s\nboard=%s\nplatform=%s\nsys_hz=%lu\ngnss_model=%s\ngnss_firmware=%s\n"
-                     "gnss_antenna=%s\nimu=%s\nsettings_version=%u\n",
+                     "gnss_antenna=%s\nimu=%s\nimu_freq_fine=%d\nsettings_version=%u\n",
                      app_fw_version, app_fw_date, APP_BOARD_NAME,
                      settings_platform_name(settings_platform(&s_boot_settings)),
                      (unsigned long)clock_get_hz(clk_sys), model_name() ? model_name() : "",
-                     fws ? fws : "", gnss_rx_dual() ? "dual" : "single", tm210_state_name(tm210_state(&s_imu)),
+                     fws ? fws : "", gnss_rx_dual() ? "dual" : "single", roof_imu_name(),
+                     roof_imu_ism330() ? ism330dhcx_stats(roof_imu_ism330())->freq_fine : 0,
                      (unsigned)SETTINGS_VERSION);
     if (n > 0) log_rec_config(sink, LOG_CFG_TEXT, (const uint8_t *)t, (uint32_t)(n < (int)sizeof t ? n : (int)sizeof t - 1));
     uint8_t b[2u + sizeof(settings_t)];
@@ -1283,7 +1305,6 @@ static void print_rtcm(uint64_t now)
 
 static void print_status(uint64_t now, uint32_t baro_hz)
 {
-    const tm210_stats_t *is = tm210_stats(&s_imu);
     gnss_rx_stats_t gs_s;
     gnss_rx_stats(&gs_s);
     const gnss_rx_stats_t *gs = &gs_s;
@@ -1333,17 +1354,28 @@ static void print_status(uint64_t now, uint32_t baro_hz)
 #endif
     print_ntp(now);
 
-    printf("IMU   %-15s %4lu Hz  crc %lu  gaps %lu  ", tm210_state_name(tm210_state(&s_imu)),
-           (unsigned long)is->rate_hz, (unsigned long)is->crc_errors, (unsigned long)is->gaps);
-    if (is->status_valid) {
-        printf("%.1f C  qos %u  status %lu Hz", (double)is->temperature_c, is->qos,
-               (unsigned long)is->status_rate_hz);
+    printf("IMU   %-15s %4lu Hz  %s %lu  gaps %lu  ", roof_imu_state_name(), (unsigned long)roof_imu_rate_hz(),
+           roof_imu_type() == IMU_TYPE_ISM330 ? "i2c err" : "crc", (unsigned long)roof_imu_errors(),
+           (unsigned long)roof_imu_gaps());
+    if (roof_imu_tm210()) {
+        const tm210_stats_t *is = tm210_stats(roof_imu_tm210());
+        if (is->status_valid) {
+            printf("%.1f C  qos %u  status %lu Hz", (double)is->temperature_c, is->qos,
+                   (unsigned long)is->status_rate_hz);
+        }
+    } else if (roof_imu_ism330()) {
+        const ism330dhcx_t *im = roof_imu_ism330();
+        const ism330dhcx_stats_t *st = ism330dhcx_stats(im);
+        if (im->dec.temp_valid) printf("%.1f C  ", (double)im->dec.temperature_c);
+        printf("ISM330DHCX %.1f Hz  overruns %lu  read max %lu us  unpaired %lu  steps %lu",
+               (double)st->odr_hz, (unsigned long)st->overruns, (unsigned long)st->read_us_max,
+               (unsigned long)im->dec.st.unpaired, (unsigned long)im->dec.st.time_steps);
     }
-    if (tm210_last_error(&s_imu) != TM210_OK) {
-        printf("  [%s]", tm210_strerror(tm210_last_error(&s_imu)));
+    if (roof_imu_error()) {
+        printf("  [%s]", roof_imu_error());
     }
     printf("\n");
-    if (tm210_state(&s_imu) == TM210_ST_RUN) {
+    if (roof_imu_running()) {
         printf("      acc %7.3f %7.3f %7.3f m/s2   gyr %7.4f %7.4f %7.4f rad/s\n",
                (double)s_last_imu.acc[0], (double)s_last_imu.acc[1], (double)s_last_imu.acc[2],
                (double)s_last_imu.gyr[0], (double)s_last_imu.gyr[1], (double)s_last_imu.gyr[2]);
@@ -1363,7 +1395,7 @@ static void print_status(uint64_t now, uint32_t baro_hz)
         if (fs->batches || s_isrc.src != IMU_SRC_ROOF) {
             printf("      source %s (switches %lu)  front TM171: %lu batches, %lu samples, lost %lu, unit gaps %lu,"
                    " synced %lu, %s",
-                   s_isrc.src == IMU_SRC_FRONT ? "FRONT TM171" : "roof TM210", (unsigned long)s_isrc.switches,
+                   s_isrc.src == IMU_SRC_FRONT ? "FRONT TM171" : "roof", (unsigned long)s_isrc.switches,
                    (unsigned long)fs->batches, (unsigned long)fs->samples, (unsigned long)fs->lost,
                    (unsigned long)fs->unit_gaps, (unsigned long)fs->synced,
                    front_imu_fresh(&s_fimu, tnow, APP_FRONT_IMU_FRESH_MS * 1000u) ? "live" : "not live");
@@ -1637,7 +1669,6 @@ static void jw_load(jw_t *w, const char *key, const cpu_load_result_t *r)
 static void publish_status_json(uint64_t now, uint32_t baro_hz)
 {
     char *const buf = web_json_scratch(); /* shared: web.h */
-    const tm210_stats_t *is = tm210_stats(&s_imu);
     gnss_rx_stats_t gs_s;
     gnss_rx_stats(&gs_s);
     const gnss_rx_stats_t *gs = &gs_s;
@@ -1874,18 +1905,35 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
 #endif
 
     jw_obj(&w, "imu");
-    jw_str(&w, "state", tm210_state_name(tm210_state(&s_imu)));
-    jw_str(&w, "error", tm210_last_error(&s_imu) == TM210_OK ? "ok" :
-                        tm210_strerror(tm210_last_error(&s_imu)));
-    jw_int(&w, "rate_hz", is->rate_hz);
-    jw_int(&w, "crc_errors", is->crc_errors);
-    jw_int(&w, "gaps", is->gaps);
-    if (is->status_valid) {
-        jw_num(&w, "temp_c", (double)is->temperature_c, 1);
-        jw_int(&w, "qos", is->qos);
+    jw_str(&w, "type", roof_imu_name());
+    jw_str(&w, "state", roof_imu_state_name());
+    jw_str(&w, "error", roof_imu_error() ? roof_imu_error() : "ok");
+    jw_int(&w, "rate_hz", roof_imu_rate_hz());
+    jw_int(&w, roof_imu_type() == IMU_TYPE_ISM330 ? "i2c_errors" : "crc_errors", roof_imu_errors());
+    jw_int(&w, "gaps", roof_imu_gaps());
+    {
+        imu_info_t ii;
+        roof_imu_info(&ii);
+        if (ii.temp_valid) {
+            jw_num(&w, "temp_c", (double)ii.temperature_c, 1);
+        } else {
+            jw_null(&w, "temp_c");
+        }
+    }
+    if (roof_imu_tm210() && tm210_stats(roof_imu_tm210())->status_valid) {
+        jw_int(&w, "qos", tm210_stats(roof_imu_tm210())->qos);
     } else {
-        jw_null(&w, "temp_c");
         jw_null(&w, "qos");
+    }
+    if (roof_imu_ism330()) {
+        const ism330dhcx_t *im = roof_imu_ism330();
+        const ism330dhcx_stats_t *st = ism330dhcx_stats(im);
+        jw_num(&w, "odr_hz", (double)st->odr_hz, 1);
+        jw_int(&w, "overruns", st->overruns);
+        jw_int(&w, "read_us_max", st->read_us_max);
+        jw_int(&w, "unpaired", im->dec.st.unpaired);
+        jw_int(&w, "time_steps", im->dec.st.time_steps);
+        jw_int(&w, "reinits", st->reinits);
     }
     jw_str(&w, "source", s_isrc.src == IMU_SRC_FRONT ? "front" : "roof");
     jw_int(&w, "source_switches", s_isrc.switches);
@@ -1906,7 +1954,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         }
         jw_end(&w, '}');
     }
-    if (tm210_state(&s_imu) == TM210_ST_RUN) {
+    if (roof_imu_running()) {
         jw_vec3(&w, "acc_mps2", s_last_imu.acc, 3);
         jw_vec3(&w, "gyr_rps", s_last_imu.gyr, 4);
         if (s_noise_rep.windows > 0) {
@@ -2242,6 +2290,9 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         static const char *const k_lbl[IMU_CALIB_GROUPS] = { "gyro_bias", "accelerometer", "magnetometer",
                                                              "gyro_matrix" };
         for (int g = 0; g < IMU_CALIB_GROUPS; g++) {
+            if (g == IMU_CALIB_MAG && roof_imu_type() == IMU_TYPE_ISM330) {
+                continue; /* no magnetometer */
+            }
             char t[32];
             snprintf(t, sizeof t, "%s, %s", ap[g] ? "in use" : "none", c.hold[g] ? "hold" : "auto");
             jw_str(&w, k_lbl[g], t);
@@ -2308,6 +2359,7 @@ static void publish_calib_json(void)
     jw_init(&w, buf, WEB_DOC_MAX);
     jw_obj(&w, NULL);
     jw_int(&w, "record", c.rec_seq);
+    jw_str(&w, "imu", roof_imu_name());
     jw_str(&w, "imu_id", calib_id_name(c.id_state));
     jw_bool(&w, "still", c.still);
     jw_int(&w, "unsaved", c.unsaved);
@@ -2376,52 +2428,55 @@ static void publish_calib_json(void)
     jw_end(&w, '}');
     jw_end(&w, '}');
 
-    /* Magnetometer. */
-    calib_group_head(&w, &c, IMU_CALIB_MAG, c.mag_applied, c.mag_boot_note);
-    jw_str(&w, "state", c.mag_state ? c.mag_state : "");
-    const mcal_cal_t *mc[2] = { c.mag_applied ? &c.mag_use : NULL, c.mag_solved ? &c.mag_learned : NULL };
-    for (int k = 0; k < 2; k++) {
-        if (!mc[k]) {
-            continue;
+    /* Magnetometer: none with the ISM330DHCX (no magnetometer on the roof),
+     * so calib.html shows no such group. */
+    if (roof_imu_type() != IMU_TYPE_ISM330) {
+        calib_group_head(&w, &c, IMU_CALIB_MAG, c.mag_applied, c.mag_boot_note);
+        jw_str(&w, "state", c.mag_state ? c.mag_state : "");
+        const mcal_cal_t *mc[2] = { c.mag_applied ? &c.mag_use : NULL, c.mag_solved ? &c.mag_learned : NULL };
+        for (int k = 0; k < 2; k++) {
+            if (!mc[k]) {
+                continue;
+            }
+            jw_obj(&w, k_key[k]);
+            jw_floats(&w, "m", mc[k]->m, 9, 4);
+            jw_vec3(&w, "hard_iron_ut", mc[k]->b, 2);
+            if (k == 1) {
+                jw_num(&w, "m_sd", (double)mc[k]->sd_m, 4);
+                jw_num(&w, "hard_iron_sd_ut", (double)mc[k]->sd_b_ut, 2);
+            }
+            jw_end(&w, '}');
         }
-        jw_obj(&w, k_key[k]);
-        jw_floats(&w, "m", mc[k]->m, 9, 4);
-        jw_vec3(&w, "hard_iron_ut", mc[k]->b, 2);
-        if (k == 1) {
-            jw_num(&w, "m_sd", (double)mc[k]->sd_m, 4);
-            jw_num(&w, "hard_iron_sd_ut", (double)mc[k]->sd_b_ut, 2);
+        jw_obj(&w, "data");
+        jw_int(&w, "samples", c.mag_bins);
+        jw_int(&w, "samples_boot", c.mag_groups_boot);
+        jw_int(&w, "outliers", c.mag_outliers);
+        jw_int(&w, "dropped", c.mag_dropped);
+        jw_num(&w, "coverage", (double)c.mag_coverage, 3);
+        jw_int(&w, "reference", c.mag_n_ref);
+        jw_int(&w, "reference_boot", c.mag_ref_boot);
+        jw_str(&w, "yaw_from", c.mag_ref_source ? c.mag_ref_source : "no GNSS heading");
+        if (c.mag_solved) {
+            jw_num(&w, "field_ut", (double)c.mag_ell.field_ut, 1);
+            jw_num(&w, "rms_before_ut", (double)c.mag_ell.rms_before, 2);
+            jw_num(&w, "rms_after_ut", (double)c.mag_ell.rms_after, 2);
         }
         jw_end(&w, '}');
+        /* Phase 6: does the set in use still fit (the unit moved)? */
+        jw_obj(&w, "check");
+        jw_str(&w, "says", c.mag_check ? c.mag_check : "");
+        jw_bool(&w, "relearn", c.mag_relearn);
+        jw_bool(&w, "withheld", c.mag_withheld);
+        jw_int(&w, "periods", c.mag_periods);
+        jw_int(&w, "bad_dirs", c.mag_chk.bad_dirs);
+        jw_num(&w, "bad_s", (double)c.mag_chk.bad_s, 0);
+        jw_int(&w, "good_dirs", c.mag_chk.good_dirs);
+        jw_num(&w, "good_s", (double)c.mag_chk.good_s, 0);
+        jw_num(&w, "heading_bad_s", (double)c.mag_chk.hdg_bad_s, 0);
+        jw_num(&w, "heading_good_s", (double)c.mag_chk.hdg_good_s, 0);
+        jw_end(&w, '}');
+        jw_end(&w, '}');
     }
-    jw_obj(&w, "data");
-    jw_int(&w, "samples", c.mag_bins);
-    jw_int(&w, "samples_boot", c.mag_groups_boot);
-    jw_int(&w, "outliers", c.mag_outliers);
-    jw_int(&w, "dropped", c.mag_dropped);
-    jw_num(&w, "coverage", (double)c.mag_coverage, 3);
-    jw_int(&w, "reference", c.mag_n_ref);
-    jw_int(&w, "reference_boot", c.mag_ref_boot);
-    jw_str(&w, "yaw_from", c.mag_ref_source ? c.mag_ref_source : "no GNSS heading");
-    if (c.mag_solved) {
-        jw_num(&w, "field_ut", (double)c.mag_ell.field_ut, 1);
-        jw_num(&w, "rms_before_ut", (double)c.mag_ell.rms_before, 2);
-        jw_num(&w, "rms_after_ut", (double)c.mag_ell.rms_after, 2);
-    }
-    jw_end(&w, '}');
-    /* Phase 6: does the set in use still fit (the unit moved)? */
-    jw_obj(&w, "check");
-    jw_str(&w, "says", c.mag_check ? c.mag_check : "");
-    jw_bool(&w, "relearn", c.mag_relearn);
-    jw_bool(&w, "withheld", c.mag_withheld);
-    jw_int(&w, "periods", c.mag_periods);
-    jw_int(&w, "bad_dirs", c.mag_chk.bad_dirs);
-    jw_num(&w, "bad_s", (double)c.mag_chk.bad_s, 0);
-    jw_int(&w, "good_dirs", c.mag_chk.good_dirs);
-    jw_num(&w, "good_s", (double)c.mag_chk.good_s, 0);
-    jw_num(&w, "heading_bad_s", (double)c.mag_chk.hdg_bad_s, 0);
-    jw_num(&w, "heading_good_s", (double)c.mag_chk.hdg_good_s, 0);
-    jw_end(&w, '}');
-    jw_end(&w, '}');
 
     /* Gyro scale and misalignment. */
     calib_group_head(&w, &c, IMU_CALIB_GYR_M, c.gyr_m_applied, c.gyr_m_boot_note);
@@ -2537,7 +2592,7 @@ static void front_batch(const uint8_t *payload, size_t len, uint64_t t_arrival_u
 static void imu_source_poll(uint64_t now)
 {
     const uint64_t fresh = APP_FRONT_IMU_FRESH_MS * 1000u;
-    const bool roof_live = tm210_state(&s_imu) == TM210_ST_RUN && s_last_imu.t_us != 0 &&
+    const bool roof_live = roof_imu_running() && s_last_imu.t_us != 0 &&
                            (now < s_last_imu.t_us || now - s_last_imu.t_us < fresh);
     const bool front_live = front_imu_fresh(&s_fimu, now, fresh);
     if (!imu_source_step(&s_isrc, now, roof_live, front_live, s_settings.front_imu_backup)) return;
@@ -2546,7 +2601,7 @@ static void imu_source_poll(uint64_t now)
     nav_params_from_settings(&p, &s_settings);
     nav_set_params(&p);
     printf("[imu] source now the %s; the filter re-initialises\n",
-           want == IMU_SRC_FRONT ? "front unit's TM171 (roof TM210 lost)" : "roof TM210");
+           want == IMU_SRC_FRONT ? "front unit's TM171 (roof IMU lost)" : "roof IMU");
 }
 
 #if APP_WEB_BUILT
@@ -2562,7 +2617,7 @@ static void apply_live(const settings_t *s)
     if (memcmp(&old_p, &new_p, sizeof old_p) != 0) {
         nav_set_params(&new_p);
     }
-    imu_calib_set_psd(s->gyr_psd, s->acc_psd);
+    calib_psd(s);
     pole_mount_set_height(s->ant_height_m);
     {
         /* The same condition as at boot (main()): the learned axis also
@@ -2637,7 +2692,7 @@ static void handle_config_cmd(uint64_t now)
         snprintf(res, sizeof res, "GNSS receiver: full re-provision started");
         break;
     case CFG_CMD_RECONFIGURE_IMU:
-        tm210_reconfigure(&s_imu);
+        roof_imu_reconfigure();
         snprintf(res, sizeof res, "IMU: provisioning sequence started");
         break;
     case CFG_CMD_CALIB_RESET:
@@ -2836,8 +2891,14 @@ int main(void)
     }
 #endif
 
-    if (!uart_dma_init(&s_imu_port, PIN_TM210_UART, PIN_TM210_TX, PIN_TM210_RX, TM210_BAUD,
-                       s_imu_rx, IMU_RX_BITS, s_imu_tx, IMU_TX_BITS) ||
+    /* The roof IMU on GP0 / GP1: a TM210 on UART0, or an ISM330DHCX on
+     * I2C0 (roof_imu.h); found before UART0 takes the pins. */
+    roof_imu_set_raw_fn(raw_ism330);
+    const bool imu_uart = roof_imu_detect() == IMU_TYPE_TM210;
+    nav_params_set_roof_imu(roof_imu_type());
+    calib_psd(&s_settings);
+    if ((imu_uart && !uart_dma_init(&s_imu_port, PIN_TM210_UART, PIN_TM210_TX, PIN_TM210_RX, TM210_BAUD,
+                                    s_imu_rx, IMU_RX_BITS, s_imu_tx, IMU_TX_BITS)) ||
         !uart_dma_init(&s_gnss_port, PIN_UM980_UART, PIN_UM980_TX, PIN_UM980_RX, UM980_BAUD,
                        s_gnss_rx, GNSS_RX_BITS, s_gnss_tx, GNSS_TX_BITS)) {
         panic("no free DMA channel");
@@ -2877,7 +2938,9 @@ int main(void)
         .pps_pin = PIN_UM980_PPS, .dual_antenna = dual_set, .f9p_dyn_model = dyn,
         .nmea_line = gnss_nmea_line,
     };
-    tm210_init(&s_imu, &s_imu_port, &imu_cfg);
+    if (imu_uart) {
+        roof_imu_start_tm210(&s_imu_port, &imu_cfg);
+    }
     gnss_rx_init(&s_gnss_port, &gnss_cfg);
     gnss_time_init(&s_gtime);
     ntp_server_init(&s_ntp, &s_gtime);
@@ -2933,11 +2996,13 @@ int main(void)
         worked = false;
 
         /* IMU: every sample goes to core 1. */
-        tm210_sample_t is;
-        while (tm210_poll(&s_imu, &is)) {
+        imu_sample_t is;
+        while (roof_imu_poll(&is)) {
             nav_imu_t n;
-            imu_calib_push(&is, tm210_stats(&s_imu)); /* raw, before the correction */
-            glue_imu_to_nav(&is, tm210_stats(&s_imu), &n);
+            imu_info_t ii;
+            roof_imu_info(&ii);
+            imu_calib_push(&is, &ii); /* raw, before the correction */
+            glue_imu_to_nav(&is, &ii, &n);
             if (s_isrc.src == IMU_SRC_ROOF) {
                 nav_push_imu(&n);
                 field_io_imu(&n);
@@ -2948,7 +3013,9 @@ int main(void)
             s_last_imu = is;
             worked = true;
         }
-        raw_tap(&s_imu_port, &s_tap_imu, LOG_RAW_IMU);
+        if (imu_uart) {
+            raw_tap(&s_imu_port, &s_tap_imu, LOG_RAW_IMU); /* the ISM330DHCX's: raw_ism330() */
+        }
         imu_source_poll(time_us_64());
 
         /* GNSS: epochs flow once the receiver is configured. */
@@ -3003,9 +3070,11 @@ int main(void)
         /* Barometer. */
         uint64_t now = time_us_64();
 
-        /* Gyro calibration: identity check and saving. Another TM210 than
+        /* Gyro calibration: identity check and saving. Another IMU than
          * the record's: restart the filter without the correction. */
-        if (imu_calib_poll(now, &s_imu)) {
+        imu_info_t calib_ii;
+        roof_imu_info(&calib_ii);
+        if (imu_calib_poll(now, &calib_ii)) {
             nav_params_t p;
             nav_params_from_settings(&p, &s_settings);
             nav_set_params(&p);

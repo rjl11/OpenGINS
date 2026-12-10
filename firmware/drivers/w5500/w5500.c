@@ -46,17 +46,28 @@
 #define SN_RX_RSR           0x0026u
 #define SN_RX_RD            0x0028u
 #define SN_IMR              0x002Cu
+#define SN_KPALVTR          0x002Fu
+#define MR_TCP              0x01u
+#define MR_ND               0x20u /* TCP: ACK at once, no delayed ACK      */
 #define MR_UDP              0x02u
 #define MR_MACRAW           0x04u /* P[3:0] = 0100, socket 0 only (4.2, Sn_MR) */
 #define MR_MIP6B            0x10u /* MACRAW: block IPv6                       */
 #define CR_OPEN             0x01u
+#define CR_CONNECT          0x04u
+#define CR_DISCON           0x08u
 #define CR_CLOSE            0x10u
 #define CR_SEND             0x20u
 #define CR_RECV             0x40u
 #define IR_SEND_OK          0x10u
 #define IR_TIMEOUT          0x08u
 #define IR_RECV             0x04u
+#define IR_DISCON           0x02u
+#define IR_CON              0x01u
 #define SR_CLOSED           0x00u
+#define SR_INIT             0x13u
+#define SR_SYNSENT          0x15u
+#define SR_ESTABLISHED      0x17u
+#define SR_CLOSE_WAIT       0x1Cu
 #define SR_UDP              0x22u
 #define SR_MACRAW           0x42u
 #define RAW_SEND_WAIT_US    2000u /* 1514 bytes take 1.2 ms at 10 Mb/s       */
@@ -177,10 +188,13 @@ int w5500_init(w5500_t *w, const w5500_config_t *cfg)
             return W5500_E_TIMEOUT;
         }
     }
-    /* ARP retries for a unicast destination: 100 ms x 3 (default 200 ms x 8,
-     * which would hold a socket's send for 1.6 s). */
+    /* Retries: 100 ms x 5. For ARP to a unicast UDP destination they don't
+     * double, so a send is held at most 0.6 s (the default 200 ms x 8
+     * would hold it 1.8 s). TCP doubles the timeout per retry: 0.1 + 0.2 +
+     * ... + 3.2 = 6.3 s without an answer before the NTRIP connection is
+     * dropped (datasheet 4.1, RTR / RCR; 3 retries would give only 1.5 s). */
     wr16(w, BSB_COMMON, RTR, 1000); /* units of 100 us */
-    wr8(w, BSB_COMMON, RCR, 3);
+    wr8(w, BSB_COMMON, RCR, 5);
     for (unsigned s = 0; s < W5500_SOCKETS; s++) {
         wr8(w, BSB_SREG(s), SN_TXBUF_SIZE, cfg->tx_kb[s]);
         wr8(w, BSB_SREG(s), SN_RXBUF_SIZE, cfg->rx_kb[s]);
@@ -197,6 +211,7 @@ void w5500_hold_reset(w5500_t *w)
     memset(w->send_pending, 0, sizeof w->send_pending);
     memset(w->send_failed, 0, sizeof w->send_failed);
     memset(w->dst_set, 0, sizeof w->dst_set);
+    memset(w->tcp_live, 0, sizeof w->tcp_live);
     w->int_on = false;
 }
 
@@ -261,6 +276,7 @@ void w5500_close(w5500_t *w, unsigned s)
     w->send_pending[s] = false;
     w->send_failed[s] = false;
     w->dst_set[s] = false;
+    w->tcp_live[s] = false;
 }
 
 /* ---- INTn as an arrival stamp --------------------------------------------- */
@@ -529,6 +545,140 @@ int w5500_macraw_recv(w5500_t *w, void *buf, size_t cap)
     wr16(w, BSB_SREG(0), SN_RX_RD, (uint16_t)(ptr + total));
     (void)sock_cmd(w, 0, CR_RECV);
     return (int)take;
+}
+
+/* ---- TCP client ----------------------------------------------------------- */
+
+int w5500_tcp_connect(w5500_t *w, unsigned s, uint16_t local_port, const uint8_t ip[4], uint16_t port,
+                      uint8_t keepalive_5s)
+{
+    if (!w->present || s >= W5500_SOCKETS) {
+        return W5500_E_SOCKET;
+    }
+    w5500_close(w, s);
+    wr8(w, BSB_SREG(s), SN_MR, MR_TCP | MR_ND);
+    wr16(w, BSB_SREG(s), SN_PORT, local_port);
+    int rc = sock_cmd(w, s, CR_OPEN);
+    if (rc != W5500_OK) {
+        return rc;
+    }
+    if (rd8(w, BSB_SREG(s), SN_SR) != SR_INIT) {
+        w5500_close(w, s);
+        return W5500_E_SOCKET;
+    }
+    wr8(w, BSB_SREG(s), SN_KPALVTR, keepalive_5s);
+    wr(w, BSB_SREG(s), SN_DIPR, ip, 4);
+    wr16(w, BSB_SREG(s), SN_DPORT, port);
+    w->open[s] = true;
+    w->tcp_live[s] = true;
+    return sock_cmd(w, s, CR_CONNECT);
+}
+
+w5500_tcp_state_t w5500_tcp_poll(w5500_t *w, unsigned s, w5500_tcp_end_t *end)
+{
+    if (end != NULL) {
+        *end = W5500_TCP_END_NONE;
+    }
+    if (!w->present || s >= W5500_SOCKETS || !w->open[s]) {
+        return W5500_TCP_CLOSED;
+    }
+    const uint8_t sr = rd8(w, BSB_SREG(s), SN_SR);
+    switch (sr) {
+    case SR_INIT:
+    case SR_SYNSENT:
+        return W5500_TCP_CONNECTING;
+    case SR_ESTABLISHED:
+        return W5500_TCP_ESTABLISHED;
+    case SR_CLOSE_WAIT:
+        return W5500_TCP_PEER_CLOSED;
+    case SR_CLOSED:
+        if (w->tcp_live[s]) {
+            /* Reported once: ioLibrary's connect() tells the two apart the
+             * same way (TIMEOUT flag, else the socket closed: an RST). */
+            w->tcp_live[s] = false;
+            const uint8_t ir = rd8(w, BSB_SREG(s), SN_IR);
+            if (end != NULL) {
+                *end = (ir & IR_TIMEOUT) ? W5500_TCP_END_TIMEOUT : W5500_TCP_END_RESET;
+            }
+        }
+        return W5500_TCP_CLOSED;
+    default:
+        /* SYNRECV (not a client's), or FIN_WAIT, CLOSING, TIME_WAIT,
+         * LAST_ACK after our DISCON: no longer usable. */
+        return W5500_TCP_CLOSED;
+    }
+}
+
+int w5500_tcp_send(w5500_t *w, unsigned s, const void *data, size_t len)
+{
+    if (!w->present || s >= W5500_SOCKETS || !w->open[s]) {
+        return W5500_E_SOCKET;
+    }
+    const uint8_t sr = rd8(w, BSB_SREG(s), SN_SR);
+    if (sr != SR_ESTABLISHED && sr != SR_CLOSE_WAIT) {
+        return W5500_E_SOCKET;
+    }
+    if (w->send_pending[s]) {
+        if (!(rd8(w, BSB_SREG(s), SN_IR) & IR_SEND_OK)) {
+            return W5500_E_BUSY;
+        }
+        wr8(w, BSB_SREG(s), SN_IR, IR_SEND_OK);
+        w->send_pending[s] = false;
+    }
+    if (len == 0) {
+        return W5500_OK;
+    }
+    if (len > rd16_stable(w, BSB_SREG(s), SN_TX_FSR)) {
+        return W5500_E_BUSY;
+    }
+    uint16_t ptr = rd16(w, BSB_SREG(s), SN_TX_WR);
+    wr(w, BSB_STX(s), ptr, data, len);
+    wr16(w, BSB_SREG(s), SN_TX_WR, (uint16_t)(ptr + len));
+    int rc = sock_cmd(w, s, CR_SEND);
+    if (rc != W5500_OK) {
+        return rc;
+    }
+    w->send_pending[s] = true;
+    return W5500_OK;
+}
+
+uint16_t w5500_tcp_avail(w5500_t *w, unsigned s)
+{
+    if (!w->present || s >= W5500_SOCKETS || !w->open[s]) {
+        return 0;
+    }
+    return rd16_stable(w, BSB_SREG(s), SN_RX_RSR);
+}
+
+int w5500_tcp_read(w5500_t *w, unsigned s, void *buf, size_t cap)
+{
+    if (!w->present || s >= W5500_SOCKETS || !w->open[s]) {
+        return W5500_E_SOCKET;
+    }
+    uint16_t avail = rd16_stable(w, BSB_SREG(s), SN_RX_RSR);
+    size_t take = avail < cap ? avail : cap;
+    if (take == 0) {
+        return 0;
+    }
+    uint16_t ptr = rd16(w, BSB_SREG(s), SN_RX_RD);
+    rd(w, BSB_SRX(s), ptr, buf, take); /* the offset wraps in the chip */
+    wr16(w, BSB_SREG(s), SN_RX_RD, (uint16_t)(ptr + take));
+    (void)sock_cmd(w, s, CR_RECV);
+    return (int)take;
+}
+
+void w5500_tcp_disconnect(w5500_t *w, unsigned s)
+{
+    if (!w->present || s >= W5500_SOCKETS || !w->open[s]) {
+        return;
+    }
+    w->tcp_live[s] = false;
+    const uint8_t sr = rd8(w, BSB_SREG(s), SN_SR);
+    if (sr == SR_ESTABLISHED || sr == SR_CLOSE_WAIT) {
+        (void)sock_cmd(w, s, CR_DISCON);
+    } else {
+        w5500_close(w, s);
+    }
 }
 
 const char *w5500_strerror(int rc)

@@ -6,7 +6,9 @@
                           Ctrl-C turns the log off again
   summary FILE...         record counts, rates, time span, CRC errors
   decode FILE... [-o DIR] one CSV per record type, and segments.csv; the
-                          SD card's raw records as raw_imu.bin (TM210),
+                          SD card's raw records as raw_imu.bin (the TM210's
+                          stream, or the ISM330DHCX's FIFO words: config.txt
+                          imu=; tm210_to_imu_csv.py / ism330_to_imu_csv.py),
                           raw_gnss.bin (the receiver's COM1), rtcm_in.rtcm
                           and config.txt / settings_vNN.bin
 

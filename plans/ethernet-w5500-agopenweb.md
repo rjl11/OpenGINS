@@ -105,14 +105,15 @@ The earlier rule sent the antenna and left the roll compensation to AgOpenWeb.
 
 ## Software stack
 - The W5500's hardware TCP/IP stack and its 8 sockets, driven by our own register-level driver (`firmware/drivers/w5500`, from the W5500 datasheet v1.1, `docs/datasheets/W5500_ds_v110e.pdf`) instead of WIZnet's `ioLibrary_Driver`: only static IPv4, UDP sockets and the PHY link bit are needed, which is about 300 lines. With `-DETH_STACK=sockets` (the default on a Pico 2 W) no lwIP is needed for Ethernet.
-- Sending does not wait: SEND is issued and the next send on the socket checks that it ended. The ARP retry is set to 100 ms × 3 instead of 200 ms × 8, for a unicast destination later.
+- Sending does not wait: SEND is issued and the next send on the socket checks that it ended. The retry is set to 100 ms × 5 instead of 200 ms × 8 (100 ms × 3 until 2026-12-10): ARP for a unicast destination gives up after 0.6 s, and the NTRIP client's TCP connection (socket 6, below), whose retransmissions double, after about 6.3 s without an answer.
 - Everything runs on core 0, as in [rtos-decision.md](rtos-decision.md). The filter stays alone on core 1.
 - The Wi-Fi web server ([web-config-server.md](web-config-server.md)) keeps using lwIP on the CYW43439. The two stacks are independent. Written 2026-11-26, not yet run on a W5500 (`-DETH_STACK=lwip`, the default on a plain Pico 2): lwIP on the W5500 in MACRAW mode instead of the hardware sockets (`firmware/app/eth_netif.c`), so the page is also served over Ethernet and a plain Pico 2 works without Wi-Fi ([pico-variants-and-options.md](pico-variants-and-options.md)).
 - **Network settings:**
   - Static IP 192.168.5.124 (the AOG GPS-module address), mask /24, gateway 192.168.5.1, configurable from the web config page (`eth_ip`, `eth_mask`, `eth_gw`; the gateway may be 0.0.0.0).
   - Socket 0: UDP, sends `$PAOGI` to 192.168.5.255:9999.
-  - Socket 1: UDP, listens on 2233 for RTCM, unicast and broadcast. Datagrams are up to 512 bytes, so give the socket at least a 2 KB RX buffer (it has 8 KB, polled every 1 ms, up to 8 datagrams a poll).
+  - Socket 1: UDP, listens on 2233 for RTCM, unicast and broadcast. Datagrams are up to 512 bytes, so give the socket at least a 2 KB RX buffer (it has 4 KB, polled every 1 ms, up to 8 datagrams a poll; 8 KB until 2026-12-10, when socket 6 took 4 KB).
   - Socket 2 (done 2026-11-20 for flow and the clock sync): UDP to and from the front camera unit ([front-camera-unit.md](front-camera-unit.md)): flow frames, TM171 sample batches, and the clock sync that replaces the camera's trigger and strobe wires. The unit has its own 12 V feed, and a small switch in the cab joins it, the Pico and the tablet.
+  - Socket 6 (2026-12-10, a Pico 2 W only): the unit's own NTRIP client ([ntrip-client.md](ntrip-client.md), Phase 3): a DNS query over UDP to `eth_dns`, then TCP to the caster; 4 KB RX, 2 KB TX.
   - Socket 5 (2026-12-08): the NTP server on UDP 123, timed by the W5500's `INTn` (GP21) where it can be ([ntp-server.md](ntp-server.md), "Network paths").
   - Link up/down is read from the W5500 PHY status register and shown on the diagnostics page.
   - The MAC address is derived from the RP2350 unique ID, with the locally administered bit set.
@@ -123,7 +124,7 @@ The earlier rule sent the antenna and left the roll compensation to AgOpenWeb.
 - Bluetooth RTCM from the phone (SW Maps, [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) goes into the same queue. Only one correction source may be active at a time; the arbiter takes frames from the selected source and drops the other's. The diagnostics page shows which source has delivered frames recently.
   - Done 2026-11-20 (`firmware/core/rtcm_src.c`, `rtcm_offer()` in `main.c`): web setting `rtcm_src`. `auto` takes the first source to deliver a frame and keeps it until it has sent nothing for `APP_RTCM_SRC_HOLD_S` (5 s, an estimate), then the next one to deliver wins; `ethernet` or `bluetooth` takes only that one. Whole frames only, so a switch never splits a frame. Counted per source (frames, dropped, age) under `corrections` in `/status.json` and on the `RTCM` status line.
 - With this in place, AgOpenWeb's NTRIP client can replace the phone as the correction source.
-- **Hold several datagrams between polls.** The AiO v26 Teensy firmware lost corrections in the field because its receive queue held a single datagram; it now queues 8 (its issue #32; details in [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md), "Path into the UM980"). AgOpenWeb's datagrams come 10–25 ms apart, so the W5500 socket's RX buffer must be drained at least that often; it has 8 KB, polled every 1 ms.
+- **Hold several datagrams between polls.** The AiO v26 Teensy firmware lost corrections in the field because its receive queue held a single datagram; it now queues 8 (its issue #32; details in [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md), "Path into the UM980"). AgOpenWeb's datagrams come 10–25 ms apart, so the W5500 socket's RX buffer must be drained at least that often; it has 4 KB, polled every 1 ms.
 
 ## Discovery
 - Nothing is needed for v1, because AgOpenWeb learns the GPS source from the first `$` datagram.

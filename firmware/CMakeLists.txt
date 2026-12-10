@@ -55,6 +55,7 @@ endif()
 add_subdirectory(port/pico)
 add_subdirectory(drivers/uart_dma)
 add_subdirectory(drivers/bmp581)
+add_subdirectory(drivers/ism330dhcx)
 add_subdirectory(drivers/tfluna)
 add_subdirectory(drivers/inslib)
 add_subdirectory(drivers/pulse_in)
@@ -108,6 +109,7 @@ add_executable(app
     core/front_link.c
     app/reset_reason.c
     app/fault_guard.c
+    app/roof_imu.c
     core/drivers/tm210/tm210.c
     core/drivers/tm210/tm210_ep.c
     core/drivers/um980/um980.c
@@ -212,8 +214,11 @@ if(WEB_MODE STREQUAL "always" OR WEB_MODE STREQUAL "switch")
         set(APP_WEB_MODE_VALUE 2)
     endif()
     target_sources(app PRIVATE app/web/web.c core/web/jsonw.c core/web/config_web.c)
-    # The NTRIP client on the same lwIP (plans/ntrip-client.md).
-    target_sources(app PRIVATE app/ntrip.c app/ntrip_net_lwip.c core/ntrip_proto.c)
+    # The NTRIP client on the same lwIP (plans/ntrip-client.md); on a
+    # pico2_w also over the W5500's own TCP (ntrip_net_w5500.c, Phase 3;
+    # empty on a pico2, where the W5500 is an lwIP netif).
+    target_sources(app PRIVATE app/ntrip.c app/ntrip_net_lwip.c app/ntrip_net_w5500.c
+        core/ntrip_proto.c core/dns_query.c)
     target_compile_definitions(app PRIVATE
         APP_WEB_MODE=${APP_WEB_MODE_VALUE}
         APP_WIFI_MODE=${APP_WIFI_MODE_VALUE}
@@ -327,6 +332,7 @@ target_link_libraries(app PRIVATE
     port
     uart_dma
     bmp581
+    ism330dhcx
     tfluna
     inslib
     pulse_in
@@ -369,6 +375,7 @@ set(APP_CORE0_OPT -O2 CACHE STRING "Optimisation flag for core 0's own sources: 
 set_source_files_properties(${APP_CORE0_SOURCES}
     PROPERTIES COMPILE_OPTIONS ${APP_CORE0_OPT})
 target_compile_options(tfluna PRIVATE ${APP_CORE0_OPT})
+target_compile_options(ism330dhcx PRIVATE ${APP_CORE0_OPT})
 target_compile_options(w5500 PRIVATE ${APP_CORE0_OPT})
 target_compile_options(sd_card PRIVATE ${APP_CORE0_OPT})
 

@@ -23,6 +23,7 @@
 
 #include "uart_dma.h"
 #include "tm210_ep.h"
+#include "imu_types.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,16 +64,8 @@ typedef struct {
     bool verbose;            /* print state changes with printf               */
 } tm210_config_t;
 
-/* One raw sample, already in INSLIB's frame (FRD) and units. */
-typedef struct {
-    uint64_t t_us;           /* sample time on the Pico clock                 */
-    float    dt_s;           /* spacing to the previous sample, TM210 clock   */
-    float    gyr[3];         /* rad/s                                         */
-    float    acc[3];         /* specific force, m/s^2                         */
-    float    mag[3];         /* uT (approximate scale until calibrated)       */
-    bool     mag_new;        /* the magnetometer value changed                */
-    bool     gap;            /* one or more samples were lost before this one */
-} tm210_sample_t;
+/* One raw sample, already in INSLIB's frame (FRD) and units (imu_types.h). */
+typedef imu_sample_t tm210_sample_t;
 
 typedef struct {
     uint32_t packets;        /* valid packets of any type                     */
@@ -154,6 +147,9 @@ static inline int tm210_last_error(const tm210_t *t) { return t->last_error; }
 
 const char *tm210_state_name(tm210_state_t s);
 const char *tm210_strerror(int err);
+
+/* The IMU's state for the calibration (imu_types.h). */
+void tm210_info(const tm210_t *t, imu_info_t *out);
 
 #ifdef __cplusplus
 }

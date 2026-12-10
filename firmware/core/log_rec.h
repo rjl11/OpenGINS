@@ -63,7 +63,9 @@ enum {
     /* Version 4. */
     LOG_CONFIG      = 14, /* u8 kind (LOG_CFG_*), u16 offset, u16 total, data: one piece of a
                              blob of total bytes; field_log.py joins the pieces                */
-    LOG_RAW_IMU     = 15, /* u64 t (the UART snapshot all bytes arrived before), TM210 bytes   */
+    LOG_RAW_IMU     = 15, /* u64 t (the UART snapshot all bytes arrived before), TM210 bytes;
+                             or, with the ISM330DHCX (CONFIG imu=ISM330DHCX), t = the FIFO
+                             read's start and its 7-byte FIFO words, whole words only       */
     LOG_RAW_GNSS    = 16, /* u64 t, bytes from the receiver's COM1 (UART1 RX)                  */
     LOG_RTCM_IN     = 17, /* u64 t, u8 source (RTCM_SRC_*), bytes of one RTCM frame forwarded
                              to the receiver (a long frame takes several records)             */

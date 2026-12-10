@@ -33,7 +33,7 @@ button.on{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
 /* Every object in /status.json becomes a card, in this order, the unknown
  * ones after; its scalars are rows, nested objects indented rows. */
 const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","ntrip","eth","bt","usb","front","ntp","flow","speed","pole","lidar","calib","wifi","cpu","usb_log","sd","rx_overflows"];
-const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",ntrip:"NTRIP client",imu:"IMU (TM210)",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",sd:"SD card log",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit",ntp:"NTP server"};
+const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",ntrip:"NTRIP client",imu:"IMU",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",sd:"SD card log",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit",ntp:"NTP server"};
 /* What is off, not fitted or not used on this platform is left out unless
  * "Show inactive" is ticked; the downloaded JSON always has everything.
  * CARD_ON: whether a whole card is shown. SUB_ON: whether a row or nested

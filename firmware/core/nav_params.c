@@ -6,6 +6,13 @@
 #include "imu_calib.h"
 #include "pole_mount.h"
 
+static imu_type_t s_roof = IMU_TYPE_TM210;
+
+void nav_params_set_roof_imu(imu_type_t t)
+{
+    s_roof = t;
+}
+
 void nav_params_build(nav_params_t *p, const settings_t *s, int boot_platform, imu_src_t src)
 {
     /* Zeroed first: apply_live() compares two of these with memcmp, and the
@@ -51,6 +58,15 @@ void nav_params_build(nav_params_t *p, const settings_t *s, int boot_platform, i
     imu_calib_acc_calibration(p->acc_misalignment, p->acc_fixed_bias);
     imu_calib_mag_calibration(p->mag_misalignment, p->mag_fixed_bias);
     imu_calib_gyr_misalignment(p->gyr_misalignment);
+    if (src == IMU_SRC_ROOF && s_roof == IMU_TYPE_ISM330) {
+        /* No magnetometer on the ISM330DHCX; its own noise figures (the
+         * saved ones were measured on the TM210). */
+        p->use_mag = false;
+        p->acc_psd = APP_ISM330_ACC_PSD;
+        p->gyr_psd = APP_ISM330_GYR_PSD;
+        p->gyr_bias_rw = APP_ISM330_GYR_BIAS_RW;
+        p->acc_bias_rw = APP_ISM330_ACC_BIAS_RW;
+    }
     if (src == IMU_SRC_FRONT) {
         /* On the TM171: the antenna seen from it, and none of the TM210's
          * learned calibration or magnetometer (all zero = identity). The

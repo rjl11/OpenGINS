@@ -3,9 +3,9 @@
 The plans cite these vendor manuals, datasheets, papers, receiver
 firmware images and bench records by their path in `docs/`. They are
 not included here. Get the vendor documents from the vendor (Unicore,
-SYD Dynamics, Bosch, Raspberry Pi, Analog Devices, Septentrio) or the
-publisher, and put them at the same path if you want the links in the
-plans to work. The bench records are not published.
+SYD Dynamics, Bosch, Raspberry Pi, Analog Devices, Septentrio,
+Murata) or the publisher, and put them at the same path if you want
+the links in the plans to work. The bench records are not published.
 
 - `docs/PRECISION PRODUCTS LIST 2026_En.pdf`
 - `docs/RP-008276-DS-4-getting-started-with-pico.pdf`
@@ -15,9 +15,11 @@ plans to work. The bench records are not published.
 - `docs/UM982_Product_Brief_En_mail.pdf`
 - `docs/Unicore Reference Commands Manual For N4 High Precision Products_V2_EN_R1.16.pdf`
 - `docs/datasheets/Datasheet_AS-RTK2B-F9P-L1L2-NH-03_simpleRTK2B_Budget.pdf`
+- `docs/datasheets/ISM330DHCX.pdf`
 - `docs/datasheets/Mosaic-X5_Datasheet.pdf`
 - `docs/datasheets/RP-008304-DS-3-pico-2-w-datasheet.pdf`
 - `docs/datasheets/RP-008373-DS-3-rp2350-datasheet.pdf`
+- `docs/datasheets/SCH16T-K01.pdf`
 - `docs/datasheets/SJ-GU-TF-Luna_A05_Datasheet.pdf`
 - `docs/datasheets/SJ-PM-TF-Luna_A05_Product_Manual.pdf`
 - `docs/datasheets/TransducerM_TM151_TM171_Datasheet_EN_V116-R.pdf`

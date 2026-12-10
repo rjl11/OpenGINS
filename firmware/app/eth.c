@@ -57,6 +57,7 @@ static uint64_t       s_rtcm_last_us;
 static eth_status_t   s_st; /* the counters; state fields filled on read */
 static ntp_server_t  *s_ntp;     /* NULL: no NTP server on Ethernet */
 static bool           s_ntp_open;
+static uint32_t       s_setup_gen; /* configure() and chip_down() calls */
 
 const char *eth_state_name(eth_state_t s)
 {
@@ -389,6 +390,7 @@ void eth_apply_settings(const settings_t *s)
 static void configure(void)
 {
     s_socks_open = false;
+    s_setup_gen++;
 #if APP_ETH_LWIP
     /* lwIP on MACRAW (plans/pico-variants-and-options.md): the chip gets
      * only the MAC; its own IP stays 0.0.0.0 so it doesn't answer ARP or
@@ -407,6 +409,7 @@ static void configure(void)
         w5500_close(&s_w, k);
     }
     w5500_close(&s_w, NTP_SOCK);
+    w5500_close(&s_w, ETH_NTRIP_SOCK); /* the NTRIP client sees the new gen and starts over */
     int rc = w5500_set_net(&s_w, s_st.mac, s_ip, s_mask, s_gw);
     if (rc == W5500_OK) rc = ch_open_all();
     const char *how = "W5500 sockets";
@@ -442,13 +445,16 @@ static void start(uint64_t now)
         .tx_kb = { 16, 0, 0, 0, 0, 0, 0, 0 },
         .rx_kb = { 16, 0, 0, 0, 0, 0, 0, 0 },
 #else
-        /* RTCM gets the big receive buffer: several datagrams between polls
-         * (plan, "Hold several datagrams between polls"). The $PAOGI socket
-         * receives nothing (other modules' broadcasts to 9999 would only
-         * fill it), the RTCM socket sends nothing. The NMEA socket only
-         * sends, one datagram of about 250 bytes per epoch. */
-        .tx_kb = { 2, 0, 2, 1, 1, 1, 0, 0 },
-        .rx_kb = { 0, 8, 4, 1, 0, 1, 0, 0 }, /* socket 5: NTP */
+        /* RTCM gets 4 KB to receive: 8 of AgOpenWeb's 512-byte datagrams
+         * between 1 ms polls (plan, "Hold several datagrams between
+         * polls"). The $PAOGI socket receives nothing (other modules'
+         * broadcasts to 9999 would only fill it), the RTCM socket sends
+         * nothing. The NMEA socket only sends, one datagram of about 250
+         * bytes per epoch. Socket 6, the NTRIP client's TCP, gets 4 KB of
+         * window (plans/ntrip-client.md, Phase 3) and 2 KB for the request;
+         * the RX memory is all 16 KB used. */
+        .tx_kb = { 2, 0, 2, 1, 1, 1, 2, 0 },
+        .rx_kb = { 0, 4, 4, 1, 0, 1, 4, 0 }, /* socket 5: NTP, 6: NTRIP */
 #endif
     };
     s_pins_used = true;
@@ -474,6 +480,7 @@ static void start(uint64_t now)
 /* The chip is reset or gone: its settings and sockets are lost. */
 static void chip_down(void)
 {
+    s_setup_gen++;
 #if APP_ETH_LWIP
     eth_netif_stop();
 #endif
@@ -650,6 +657,17 @@ bool eth_poll(uint64_t now)
 }
 
 bool eth_up(void) { return s_state == ETH_UP && s_socks_open; }
+
+struct w5500 *eth_w5500(void)
+{
+#if APP_ETH_LWIP
+    return NULL;
+#else
+    return eth_up() ? &s_w : NULL;
+#endif
+}
+
+uint32_t eth_setup_gen(void) { return s_setup_gen; }
 
 void eth_send_paogi(const char *line, size_t len)
 {

@@ -181,7 +181,7 @@ void glue_heading_stats(glue_heading_stats_t *out)
     out->gated = s_hdg_gated;
 }
 
-void glue_imu_to_nav(const tm210_sample_t *is, const tm210_stats_t *st, nav_imu_t *out)
+void glue_imu_to_nav(const imu_sample_t *is, const imu_info_t *st, nav_imu_t *out)
 {
     out->t_us = is->t_us;
     out->dt_s = is->dt_s;

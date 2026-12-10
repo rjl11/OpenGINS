@@ -50,7 +50,7 @@ Turn off what this unit doesn't have: it isn't started or read, and none of its 
 |---|---|---|---|
 | barometer | on | restarts the filter | The BMP581 barometer. Used for the height, see the next row and "Barometer height offset". |
 | INS height from | auto | restarts the filter | Where the filter takes its height from. **GNSS (RTK):** the receiver's height, centimetre-level with RTK. **barometer:** a steady relative height (decimetres) whose absolute level follows GNSS through the offset filter below; it carries on smoothly through GNSS outages. **auto:** GNSS on the survey pole, barometer on the other platforms. With the barometer off, GNSS is used anyway. |
-| magnetometer | on | restarts the filter | The TM210's magnetometer into the filter, for heading at standstill and before the course over ground is known. Turn it off where the field is badly disturbed. |
+| magnetometer | on | restarts the filter | The TM210's magnetometer into the filter (ignored with an ISM330DHCX, which has none), for heading at standstill and before the course over ground is known. Turn it off where the field is badly disturbed. |
 | optical flow | on | live | Not on the survey pole. The camera trigger and the optical-flow speed from the Raspberry Pi, fused as a body velocity. |
 | wheel pulses | on | live | Not on the survey pole. The two speed pulse inputs (wheel or radar). Measured and shown, not fused yet. |
 
@@ -72,7 +72,7 @@ Shown with Ethernet on, or with optical flow on (the unit may also talk over USB
 |---|---|---|---|---|
 | TM171 roll, pitch, yaw | 0° | −180 to 360° | live | How the front unit's TM171 IMU is mounted against the vehicle body. 0 0 0 = level, x forward. |
 | TM171 x forward, y right, z down | 0 m | −20 to 20 m | live, but restarts the filter while the TM171 is the IMU in use | TM171 position from the roof IMU (the TM210). |
-| TM171 as backup IMU | on | | live | When the roof TM210 is lost, the filter switches to the TM171 instead of stopping. |
+| TM171 as backup IMU | on | | live | When the roof IMU (TM210 or ISM330DHCX) is lost, the filter switches to the TM171 instead of stopping. |
 
 ## Filter tuning
 
@@ -109,7 +109,7 @@ Wired output to AgOpenWeb / AgOpenGPS: `$PAOGI` at 10 Hz to the subnet broadcast
 | IP address | 192.168.5.124 | Static address. 192.168.5.124 is the address AgOpenGPS expects for its GPS module. |
 | subnet mask | 255.255.255.0 | |
 | gateway | 192.168.5.1 | 0.0.0.0 = none. |
-| DNS server | the gateway | Only on a plain Pico 2, with the NTRIP client on: resolves a caster given by name over the W5500. |
+| DNS server | the gateway | Only with the NTRIP client on and running over the W5500 (a plain Pico 2, or a Pico 2 W with the W5500 fitted): resolves a caster given by name. |
 
 ## Corrections (RTCM)
 
@@ -119,12 +119,12 @@ Wired output to AgOpenWeb / AgOpenGPS: `$PAOGI` at 10 Hz to the subnet broadcast
 
 ## NTRIP client
 
-The unit's own NTRIP client ([plans/ntrip-client.md](../plans/ntrip-client.md)): RTK corrections straight from a caster, or from a base's plain TCP stream, without a phone or AgOpenWeb. Over the Wi-Fi network on a Pico 2 W (not the access point OpenGINS, which has no internet), over the W5500 on a plain Pico 2. Plain NTRIP only, not NTRIPS (TLS). It tries NTRIP 2.0 first and falls back to 1.0 once when the caster does not understand 2.0; after a failure it waits 1, 2, 4, 8, then 15 s between attempts, and stops for good on a refused login or an unknown mount point until the settings are saved again. Its state is under "NTRIP client" on the status page and on the `NTRIP` USB status line. All apply live; saving restarts the connection.
+The unit's own NTRIP client ([plans/ntrip-client.md](../plans/ntrip-client.md)): RTK corrections straight from a caster, or from a base's plain TCP stream, without a phone or AgOpenWeb. Over the Wi-Fi network (not the access point OpenGINS, which has no internet) or the W5500 on a Pico 2 W, over the W5500 on a plain Pico 2. Plain NTRIP only, not NTRIPS (TLS). It tries NTRIP 2.0 first and falls back to 1.0 once when the caster does not understand 2.0; after a failure it waits 1, 2, 4, 8, then 15 s between attempts, and stops for good on a refused login or an unknown mount point until the settings are saved again. Its state is under "NTRIP client" on the status page and on the `NTRIP` USB status line. All apply live; saving restarts the connection.
 
 | Setting | Default | What it does |
 |---|---|---|
 | NTRIP client | off | On: connect and feed the receiver (as the correction source `ntrip`, or on auto). |
-| network | auto | auto: the Wi-Fi network on a Pico 2 W, the W5500 on a plain Pico 2. Ethernet on a Pico 2 W is not supported yet. |
+| network | auto | auto: the Wi-Fi network while the unit is joined to one, else the W5500 when fitted (always, on a plain Pico 2). A running connection stays on its network until that network goes down. **Wi-Fi network** or **Ethernet (W5500)** keeps it on one. On a Pico 2 W the W5500 path is written and host-tested, not yet run on hardware. |
 | mode | NTRIP caster | NTRIP caster: a request for the mount point, then the stream. Plain TCP: the stream from the first byte (an RTKBase or `str2str` TCP server). |
 | caster | empty | Name or IP address, up to 63 characters. |
 | port | 2101 | |
@@ -155,7 +155,7 @@ A microSD card on the unit records every sensor sample, the filter output and th
 | Setting | Default | Range | Applies | What it does |
 |---|---|---|---|---|
 | SD log | off | | live | Turns the log on. Off closes the file cleanly. |
-| raw IMU bytes | on | | live | The TM210's stream as received, about 56 kB/s: doubles the log. |
+| raw IMU bytes | on | | live | The TM210's stream as received, about 56 kB/s: doubles the log. With an ISM330DHCX, its FIFO words as read (`firmware/tools/ism330_to_imu_csv.py` turns them into INSLIB's `imu.csv`). |
 | raw receiver bytes | on | | live | Everything the receiver sends on COM1, for re-reading and post-processing (PPK). |
 | RTCM in | on | | live | The corrections sent to the receiver: the base's data for post-processing. |
 | file size | 256 MiB | 16 to 4095 MiB | next file | Size of each file (about 35 min each with everything on). |
@@ -181,6 +181,6 @@ Each button asks first.
 |---|---|
 | Reboot | Restarts the unit; changes waiting for a reboot take effect. The page waits and reloads when the unit is back. |
 | Reconfigure GNSS | A UM980 / UM982 is reset (FRESET) and gets the full configuration again; a ZED-F9P is detected again and gets only the settings that differ. Output stops for a few seconds. |
-| Reconfigure IMU | Sends the TM210's configuration sequence again. |
+| Reconfigure IMU | Sends the roof IMU's configuration again (the TM210's sequence, or the ISM330DHCX's registers). |
 | Revert to defaults | Erases the saved settings; the unit goes back to the build defaults. |
 | IMU calibration to factory | Erases all learned IMU calibration (gyro bias, accelerometer, magnetometer, gyro matrix; not the survey pole's learned pole axis, which has its own reset on the Calibration tab); applies at once and restarts the filter. Keep the unit still. The calibration itself is on the **Calibration** tab, explained in [calibration.md](calibration.md). |

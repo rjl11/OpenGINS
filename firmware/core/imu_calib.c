@@ -57,7 +57,8 @@ typedef struct {
     gcal_stats_t stats;
     double   lat_rad;      /* last GNSS latitude                          */
     float    h_m;          /* last GNSS ellipsoid height                  */
-    uint16_t node_id;      /* TM210 the statistics belong to              */
+    uint16_t node_id;      /* IMU the statistics belong to (TM210 node ID,
+                            * or IMU_ID_ISM330, imu_types.h)               */
     uint8_t  id_valid;     /* node_id is set                              */
     uint8_t  lat_valid;
     uint32_t boots;        /* boots that loaded this record               */
@@ -767,9 +768,9 @@ void imu_calib_acc_calibration(float m_colmajor[9], float bias[3])
     memcpy(bias, s_ab_use, sizeof s_ab_use);
 }
 
-void imu_calib_correct(float gyr[3], const tm210_stats_t *st)
+void imu_calib_correct(float gyr[3], const imu_info_t *st)
 {
-    if (!s_st.applied || !st->status_valid) {
+    if (!s_st.applied || !st->temp_valid) {
         return;
     }
     const float d = st->temperature_c - APP_CALIB_T_REF_C;
@@ -1141,7 +1142,7 @@ static void mag_group_done(void)
     s_mag_dirty = true;
 }
 
-static void mag_push(const tm210_sample_t *s)
+static void mag_push(const imu_sample_t *s)
 {
     const float rate = sqrtf(s->gyr[0] * s->gyr[0] + s->gyr[1] * s->gyr[1] + s->gyr[2] * s->gyr[2]) *
                        RAD2DEG_F;
@@ -1179,7 +1180,7 @@ static void mag_push(const tm210_sample_t *s)
 
 /* Gyro sample for the rotation and turn integration: raw minus the bias in
  * use, through the matrix in use. */
-static void gyr_push(const tm210_sample_t *s, const tm210_stats_t *st)
+static void gyr_push(const imu_sample_t *s, const imu_info_t *st)
 {
     if (s->gap) {
         rot_preint_reset(&s_rot);
@@ -1188,7 +1189,7 @@ static void gyr_push(const tm210_sample_t *s, const tm210_stats_t *st)
         return;
     }
     float u[3];
-    const float d = (s_st.applied && st->status_valid) ? st->temperature_c - APP_CALIB_T_REF_C : 0.0f;
+    const float d = (s_st.applied && st->temp_valid) ? st->temperature_c - APP_CALIB_T_REF_C : 0.0f;
     for (int i = 0; i < 3; i++) {
         u[i] = s->gyr[i] - s_b0_use[i] - s_k_use[i] * d;
     }
@@ -1276,7 +1277,7 @@ void imu_calib_gnss_heading(uint64_t t_us, float heading, float sd, bool is_cour
 #endif
 }
 
-void imu_calib_push(const tm210_sample_t *s, const tm210_stats_t *st)
+void imu_calib_push(const imu_sample_t *s, const imu_info_t *st)
 {
 #if APP_CALIB_ENABLE
     gyr_push(s, st);
@@ -1322,7 +1323,7 @@ void imu_calib_push(const tm210_sample_t *s, const tm210_stats_t *st)
         s_st.windows_not_rest++;
     }
     window_done(pass, s_win.mean, s_win.n, s_win.dt_s,
-                st->status_valid ? st->temperature_c : NAN);
+                st->temp_valid ? st->temperature_c : NAN);
     s_win.n = 0;
 #else
     (void)s;
@@ -1332,37 +1333,43 @@ void imu_calib_push(const tm210_sample_t *s, const tm210_stats_t *st)
 
 /* ---- Identity and saving --------------------------------------------------- */
 
-static bool check_identity(const tm210_t *imu)
+static const char *id_name(uint16_t id)
 {
-    if (s_st.id_state != IMU_CALIB_ID_WAIT || tm210_state(imu) != TM210_ST_RUN) {
+    return id == IMU_ID_ISM330 ? "ISM330DHCX" : "TM210 node";
+}
+
+static bool check_identity(const imu_info_t *imu)
+{
+    if (s_st.id_state != IMU_CALIB_ID_WAIT || !imu->running) {
         return false;
     }
     const bool was = s_st.applied || s_st.acc_applied || s_st.mag_applied || s_st.gyr_m_applied;
-    if (!imu->got_setting) {
+    if (!imu->id_known) {
         /* Running on the raw stream without a Setting reply (TM210_E_DEAF):
          * the IMU can't be told apart, so nothing is learned or applied. */
         s_st.id_state = IMU_CALIB_ID_UNKNOWN;
-        printf("[calib] TM210 node ID unknown: calibration %s, not learning\n",
+        printf("[calib] IMU not identified: calibration %s, not learning\n",
                was ? "dropped" : "off");
         drop_correction();
         return was;
     }
-    s_st.node_id = imu->node_id;
+    s_st.node_id = imu->id;
     s_st.id_state = IMU_CALIB_ID_OK;
     s_learn = true;
     if (!s_p.id_valid) {
-        s_p.node_id = imu->node_id;
+        s_p.node_id = imu->id;
         s_p.id_valid = 1;
         return false;
     }
-    if (s_p.node_id == imu->node_id) {
+    if (s_p.node_id == imu->id) {
         return false;
     }
-    printf("[calib] record is for TM210 node %u, this is %u: starting anew\n", s_p.node_id,
-           imu->node_id);
+    printf("[calib] record is for IMU %s %u, this is %s %u: starting anew\n", id_name(s_p.node_id), s_p.node_id,
+           id_name(imu->id),
+           imu->id);
     drop_correction();
     memset(&s_p, 0, sizeof s_p);
-    s_p.node_id = imu->node_id;
+    s_p.node_id = imu->id;
     s_p.id_valid = 1;
     const float id[9] = { 1, 0, 0, 0, 1, 0, 0, 0, 1 };
     memcpy(s_gm_use, id, sizeof id);
@@ -1566,7 +1573,7 @@ static bool mag_check_poll(uint64_t now_us)
     return changed;
 }
 
-bool imu_calib_poll(uint64_t now_us, const tm210_t *imu)
+bool imu_calib_poll(uint64_t now_us, const imu_info_t *imu)
 {
 #if APP_CALIB_ENABLE
     bool restart = check_identity(imu);
@@ -1578,7 +1585,7 @@ bool imu_calib_poll(uint64_t now_us, const tm210_t *imu)
     if (mag_check_poll(now_us)) {
         restart = true;
     }
-    if (tm210_state(imu) != TM210_ST_RUN && s_run) {
+    if (!imu->running && s_run) {
         s_win.n = 0;
         run_end();
     }

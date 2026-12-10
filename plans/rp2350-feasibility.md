@@ -59,6 +59,7 @@ A second RP2350 linked over SPI (I2C is too slow for streaming) would work. It d
 | Port | Device | Direction | Baud |
 |---|---|---|---|
 | UART0 (hardware) | TM210 IMU | RX raw data, TX config + status request | 921600 |
+| or I2C0 (hardware), same pins | ISM330DHCX IMU instead of the TM210 ([imu-ism330dhcx.md](imu-ism330dhcx.md)), INT1 on GP26 | FIFO words by DMA | 400 kHz |
 | UART1 (hardware) | UM980 / UM982 COM1, or the ZED-F9P's UART1 | RX binary logs, TX config + RTCM | 460800 |
 | On-board CYW43439 (BLE, or Classic SPP as fallback) | Phone (SW Maps) | position output 10 Hz, RTCM in | — |
 | SPI0 (GP16–21) | W5500 Ethernet (optional, "Ethernet fitted") | UDP `$PAOGI` out 10 Hz, RTCM in (also to COM1) | ~30 MHz SPI |
@@ -66,7 +67,7 @@ A second RP2350 linked over SPI (I2C is too slow for streaming) would work. It d
 | I2C1 (e.g. GP2/GP3) | BMP581 | — | — |
 
 Notes:
-- **Pins:** the GPIO numbers the firmware uses are all in `firmware/app/board_pins.h` (UART0 on GP0/GP1, I2C1 on GP2/GP3, UART1 on GP4/GP5, PPS on GP6, BMP581 INT on GP7). They are suggestions until the board is wired. Optical flow takes GP8 (PIO UART RX from the Pi), GP10 (camera trigger, PWM) and GP11 (camera strobe in); see [optical-flow-aiding.md](optical-flow-aiding.md). The wheel / ground-speed inputs take GP12 (input A: a Hall pickup, the ISO 11786 radar or wheel signal, or encoder channel A) and GP13 (input B: encoder channel B), each behind an opto-isolated 12 V input; see [wheel-odometry-aiding.md](wheel-odometry-aiding.md). The Pico 2 W header pinout (physical pin numbers, GPIO alternate functions, power and ground pins) is `docs/pico2w-pinout.svg`.
+- **Pins:** the GPIO numbers the firmware uses are all in `firmware/app/board_pins.h` (UART0 on GP0/GP1, or I2C0 there for the ISM330DHCX with its INT1 on GP26, I2C1 on GP2/GP3, UART1 on GP4/GP5, PPS on GP6, BMP581 INT on GP7). They are suggestions until the board is wired. Optical flow takes GP8 (PIO UART RX from the Pi), GP10 (camera trigger, PWM) and GP11 (camera strobe in); see [optical-flow-aiding.md](optical-flow-aiding.md). The wheel / ground-speed inputs take GP12 (input A: a Hall pickup, the ISO 11786 radar or wheel signal, or encoder channel A) and GP13 (input B: encoder channel B), each behind an opto-isolated 12 V input; see [wheel-odometry-aiding.md](wheel-odometry-aiding.md). The Pico 2 W header pinout (physical pin numbers, GPIO alternate functions, power and ground pins) is `docs/pico2w-pinout.svg`.
 - **GNSS module:** the UM980 or UM982 is a ready-made module with USB-C (COM3), COM1 RX/TX and COM2 RX/TX on pins, PPS, 5 V and GND. It takes 5 V, so it runs from the 5 V rail, not the Pico's 3V3. Check the module's UART and PPS logic level against the Pico's 3.3 V GPIO on the bench.
 - **Receiver firmware upgrades are out of scope for this project.** They are done with UPrecise on a Windows PC over the module's USB-C (COM3), so the firmware needs no passthrough for them.
 - UM980 COM2 is not connected to the MCU. It runs at 460800 and is unlocked, so a PC tool on its pins can use it.

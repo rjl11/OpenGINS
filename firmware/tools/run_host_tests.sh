@@ -41,6 +41,7 @@ t test_nmea_out         $T/test_nmea_out.c $C/nmea_out.c $C/paogi.c
 t test_rtcm_frame       $T/test_rtcm_frame.c $C/rtcm_frame.c
 t test_aog_pgn          $T/test_aog_pgn.c $C/aog_pgn.c $C/rtcm_src.c
 t test_ntrip            $T/test_ntrip.c $C/ntrip_proto.c
+t test_dns_query        $T/test_dns_query.c $C/dns_query.c
 t test_clock_sync       $T/test_clock_sync.c $C/clock_sync.c
 t test_gnss_time        $T/test_gnss_time.c $C/gnss_time.c
 t test_ntp_server       $T/test_ntp_server.c $C/ntp_server.c $C/gnss_time.c
@@ -54,6 +55,8 @@ INC="-I $C/drivers/um980"
 t test_um980_bin        $T/test_um980_bin.c firmware/core/drivers/um980/um980_bin.c
 INC="-I $C/drivers/tm210"
 t test_tm210_ep         $T/test_tm210_ep.c firmware/core/drivers/tm210/tm210_ep.c
+INC="-I $C -I $C/drivers/ism330"
+t test_ism330_fifo      $T/test_ism330_fifo.c firmware/core/drivers/ism330/ism330_fifo.c
 
 INC="-I $C $P -I common"
 t test_settings         $T/test_settings.c $C/settings.c $C/rtcm_src.c $T/host/flash_rec_host.c

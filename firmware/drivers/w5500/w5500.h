@@ -5,7 +5,8 @@
  *
  * A small register-level driver in place of WIZnet's ioLibrary: the W5500
  * runs the TCP/IP stack itself, and this firmware needs only static IP
- * settings, UDP sockets and the PHY link bit. Register map and SPI frame
+ * settings, UDP sockets, one TCP client socket (the NTRIP client on a
+ * Pico 2 W, plans/ntrip-client.md) and the PHY link bit. Register map and SPI frame
  * format: W5500 datasheet v1.1 (docs/datasheets/W5500_ds_v110e.pdf),
  * sections 2 (SPI frame), 4.1 (common registers) and 4.2 (socket
  * registers). The MACRAW frame layout (a 2-byte length that counts itself,
@@ -64,7 +65,7 @@ typedef struct {
     uint8_t     rx_kb[W5500_SOCKETS];
 } w5500_config_t;
 
-typedef struct {
+typedef struct w5500 {
     w5500_config_t cfg;
     uint32_t baud_actual;
     bool     present;                  /* VERSIONR read 0x04 at init          */
@@ -97,6 +98,8 @@ typedef struct {
     uint32_t int_seen;         /* edges counted up to the last service */
     uint32_t int_stamps;       /* datagrams timed by the INTn edge        */
     uint32_t int_read_stamps;  /* datagrams timed by the read (no edge)  */
+    /* TCP: a connect was started on the socket and its end not yet read. */
+    bool     tcp_live[W5500_SOCKETS];
 } w5500_t;
 
 typedef struct {
@@ -182,6 +185,55 @@ int w5500_macraw_send(w5500_t *w, const void *frame, size_t len);
  * rest discarded), 0 when there is none, or a negative error. rx_us is set
  * before the read. */
 int w5500_macraw_recv(w5500_t *w, void *buf, size_t cap);
+
+/* ---- TCP client (one connection per socket; the NTRIP client's) ----------
+ * Register sequence after WIZnet's ioLibrary, Ethernet/socket.c
+ * (external/ioLibrary_Driver, reference only) and datasheet 4.2 (Sn_MR,
+ * Sn_CR, Sn_SR). Nothing blocks longer than a socket command (about 2 ms
+ * at worst). Retransmission follows the common RTR / RCR set at init: the
+ * chip doubles the 100 ms timeout per retry, so with RCR 5 a connection
+ * with no answer to its retransmissions is dropped after about 6.3 s. */
+
+typedef enum {
+    W5500_TCP_CLOSED = 0,  /* not open, or closed after a disconnect       */
+    W5500_TCP_CONNECTING,  /* SYN sent, no answer yet                      */
+    W5500_TCP_ESTABLISHED,
+    W5500_TCP_PEER_CLOSED, /* the peer sent FIN; received bytes still readable */
+} w5500_tcp_state_t;
+
+/* Why a connection ended (w5500_tcp_poll()). */
+typedef enum {
+    W5500_TCP_END_NONE = 0,
+    W5500_TCP_END_TIMEOUT, /* no answer to the SYN or to retransmissions  */
+    W5500_TCP_END_RESET,   /* RST, or the peer closed and the chip closed */
+} w5500_tcp_end_t;
+
+/* Opens socket s as TCP on local_port and starts connecting to ip:port.
+ * Keep-alive every keepalive_5s × 5 s once data has been sent (0 = off).
+ * Returns W5500_OK when the SYN is on its way. */
+int w5500_tcp_connect(w5500_t *w, unsigned s, uint16_t local_port, const uint8_t ip[4], uint16_t port,
+                      uint8_t keepalive_5s);
+
+/* The socket's state; *end (may be NULL) gets why it is CLOSED once it was
+ * connecting or connected. Reads Sn_SR and Sn_IR. */
+w5500_tcp_state_t w5500_tcp_poll(w5500_t *w, unsigned s, w5500_tcp_end_t *end);
+
+/* Queues len bytes and issues SEND. W5500_E_BUSY while the previous send
+ * has not been taken (SEND_OK) or the TX buffer has no room for len;
+ * nothing is sent then. */
+int w5500_tcp_send(w5500_t *w, unsigned s, const void *data, size_t len);
+
+/* Received bytes waiting in the chip. */
+uint16_t w5500_tcp_avail(w5500_t *w, unsigned s);
+
+/* Up to cap received bytes into buf, taken out of the chip (its window
+ * opens by as many). Returns the count, 0 if none, or a negative error. */
+int w5500_tcp_read(w5500_t *w, unsigned s, void *buf, size_t cap);
+
+/* Sends FIN while connected (DISCON), else closes at once. The socket is
+ * closed for good by the next w5500_tcp_connect() / w5500_udp_open() /
+ * w5500_close() on it. */
+void w5500_tcp_disconnect(w5500_t *w, unsigned s);
 
 const char *w5500_strerror(int rc);
 

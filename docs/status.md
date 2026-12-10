@@ -19,7 +19,7 @@ Yellow or grey lines above the cards, whichever card you look at:
 | Warning | Meaning |
 |---|---|
 | Filter restarted after a settings change: aligning again | For 15 s after a filter restart. The attitude and position need some time to settle again. |
-| Backup IMU in use (front unit TM171): roof IMU lost | The TM210 stopped sending, and the filter runs on the front camera unit's IMU. Expect a worse attitude; check the TM210's cable. |
+| Backup IMU in use (front unit TM171): roof IMU lost | The roof IMU (TM210 or ISM330DHCX) stopped sending, and the filter runs on the front camera unit's IMU. Expect a worse attitude; check the roof IMU's cable. |
 | Dual antenna set, but the receiver can't: running single antenna | Dual mode is set, but the receiver is a UM980 or a ZED-F9P (or refused the dual setup). |
 | Reboot to apply: … | Settings saved on the Config tab that take effect only after a reboot. |
 | Settings are the build defaults (nothing saved) | Nothing has been saved on this unit yet. |
@@ -90,10 +90,11 @@ The top line shows the firmware version, the platform in effect, the uptime and 
 | GNSS heading | Dual antenna only: heading, its sigma, pitch, fix, the baseline length and its median, and how many headings were used or gated out (baseline gate on the Config tab). |
 | Filter (INSLIB) | Mode, attitude source, antenna mode, the time per filter update (mean / max µs, of the 1250 µs between IMU samples), stack use, samples dropped from the queues to core 1, filter restarts, IMU age and losses. Attitude with sigmas, standing still, position, velocity (north, east, down), height above the start, the estimated gyro and accelerometer biases, and the count of each measurement fused (`epochs`). |
 | Position (outputs) | What the outputs send: source, position, heights, antenna or ground point. For the ground point also the antenna height, whether it is tilted, the cab-roll values (tractor), the tilt, the attitude sigma against its limit, and the antenna's own position. |
-| IMU (TM210) | State and error, rate, CRC errors, gaps, temperature, the TM210's own quality figure, which IMU is in use (`roof` or the front unit's) and how often it switched, the front unit's IMU stream, the latest raw accelerometer and gyro values, and the noise measured at rest. |
+| IMU | Which roof IMU was found (TM210 or ISM330DHCX), state and error, rate, CRC errors (TM210) or I2C errors (ISM330DHCX), gaps, temperature, the TM210's own quality figure or the ISM330DHCX's FIFO figures, which IMU is in use (`roof` or the front unit's) and how often it switched, the front unit's IMU stream, the latest raw accelerometer and gyro values, and the noise measured at rest. |
 | Magnetometer (AHRS) | `run`, `off` or `withheld` (survey pole: not trusted, or re-learning after a move), sample rate, field strength, time since the last fusion, which north, and the reason when withheld. |
 | Barometer (BMP581) | Switched on, found, rate, I2C errors, restarts, pressure and temperature. |
 | Corrections (RTCM) | The source setting, the one in use and how often it switched; per source the frames, the frames dropped (not the source in use) and the age of the last; frames sent to the receiver's COM1, and refused (receiver not ready). |
+| NTRIP client | Shown with the client on: state, the network in use, caster and mount point, the last error with the caster's reply, frames and bytes received, the age of the last data, and the frames passed to the receiver or dropped. |
 | Ethernet (W5500) | State, MAC, link speed, `$PAOGI` sent and failed, RTCM datagrams and frames received with errors and the last message type, the front unit's datagrams, AgOpenGPS scans answered. |
 | NTP server | The time from the PPS (state, PPS edges, the Pico crystal's rate against GNSS, the error bound, the leap seconds) and the server's requests, replies and drops on Wi-Fi and Ethernet. |
 | Optical flow | Camera trigger, strobe and frame rates, the camera settings, the speed measured, and the counts of frames used or rejected at each step. |

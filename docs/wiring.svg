@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1200" width="1200" height="1200" font-family="Segoe UI, Helvetica, Arial, sans-serif">
-<rect width="1200" height="1200" fill="#ffffff"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 1220" width="1200" height="1220" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="1200" height="1220" fill="#ffffff"/>
 <g transform="translate(50,0)">
 <text x="-20" y="42" font-size="22" text-anchor="start" fill="#1f2937" font-weight="bold" >OpenGINS: wiring to the Pico 2 W</text>
 <text x="-20" y="64" font-size="12" text-anchor="start" fill="#6b7280" font-weight="normal" >Pin map from firmware/app/board_pins.h (suggested assignments). Board viewed from the top, USB at the top. Physical header pin numbers in grey.</text>
@@ -293,7 +293,7 @@
 <text x="708" y="704" font-size="10.5" text-anchor="start" fill="#6b7280" font-weight="bold" stroke="#ffffff" stroke-width="4" paint-order="stroke">23</text>
 <text x="708" y="734" font-size="10.5" text-anchor="start" fill="#6b7280" font-weight="bold" stroke="#ffffff" stroke-width="4" paint-order="stroke">22</text>
 <text x="708" y="764" font-size="10.5" text-anchor="start" fill="#6b7280" font-weight="bold" stroke="#ffffff" stroke-width="4" paint-order="stroke">21</text>
-<rect x="-20" y="980" width="1140" height="196" rx="8" fill="#fffbeb" stroke="#fcd34d"/>
+<rect x="-20" y="980" width="1140" height="216" rx="8" fill="#fffbeb" stroke="#fcd34d"/>
 <text x="-2" y="1004" font-size="13.5" text-anchor="start" fill="#1f2937" font-weight="bold" >Before you power it up</text>
 <text x="-2" y="1028" font-size="11.5" text-anchor="start" fill="#1f2937" font-weight="normal" >• TX goes to RX: Pico GP0 (UART0 TX) → TM210 RXD, GP4 (UART1 TX) → GNSS COM1 RX, and the other way round for the RX pins.</text>
 <text x="-2" y="1047" font-size="11.5" text-anchor="start" fill="#1f2937" font-weight="normal" >• The GNSS module and the TM210 run from 5 V (VBUS). Their UART outputs and PPS must be 3.3 V logic: check the GNSS module's COM1 TX and PPS on the bench first.</text>
@@ -303,4 +303,5 @@
 <text x="-2" y="1123" font-size="11.5" text-anchor="start" fill="#1f2937" font-weight="normal" >• Camera trigger: J3 TRIG+ needs about 10 mA through its optocoupler; drive it with a small transistor from GP10. Strobe J2 is open collector (GP11 pull-up, STROBE- to GND).</text>
 <text x="-2" y="1142" font-size="11.5" text-anchor="start" fill="#1f2937" font-weight="normal" >• Speed input: never wire a 12 V tractor signal straight to GP12/GP13. One Hall pickup or ISO 11786 signal (130 pulses/m) on A; a quadrature encoder on A and B.</text>
 <text x="-2" y="1161" font-size="11.5" text-anchor="start" fill="#1f2937" font-weight="normal" >• microSD: 3V3 and GND from the Pico (pin 36 / any GND), 10 µF + 100 nF at the socket, 10 kΩ pull-ups on DO, DAT1 and DAT2. Use a hinged or latching socket on a tractor.</text>
+<text x="-2" y="1180" font-size="11.5" text-anchor="start" fill="#1f2937" font-weight="normal" >• Or, instead of the TM210, Adafruit's ISM330DHCX breakout on the same pins: SDA → GP0, SCL → GP1, INT1 → GP26 (pin 31), VIN 5 V, GND. Found at boot (plans/imu-ism330dhcx.md).</text>
 </g></svg>

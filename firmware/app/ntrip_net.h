@@ -7,6 +7,12 @@
  * stay in lwIP's pbufs until ntrip_net_consume(): only consumed bytes are
  * acknowledged (tcp_recved()), so a caster that sends faster than the
  * receiver's COM1 takes is slowed by TCP, not dropped.
+ *
+ * On a Pico 2 W the W5500 runs its own sockets (ETH_STACK=sockets), so
+ * Ethernet goes through ntrip_net_w5500.c instead: ntrip_net_lwip.c hands
+ * every call there while the session is on Ethernet. With auto a new
+ * session takes the Wi-Fi station while it is joined, else the W5500; an
+ * open one stays on its network until that goes down.
  */
 #ifndef NTRIP_NET_H
 #define NTRIP_NET_H
@@ -52,8 +58,9 @@ void ntrip_net_consume(size_t n);
 /* Bytes received and not yet consumed. */
 uint32_t ntrip_net_held(void);
 
-/* The DNS server for a static address (the W5500 on a plain Pico 2); the
- * Wi-Fi station takes its own from DHCP. */
+/* The DNS server for the W5500's static address (lwIP on a plain Pico 2,
+ * the chip's own sockets on a Pico 2 W); the Wi-Fi station takes its own
+ * from DHCP. */
 void ntrip_net_set_dns(const uint8_t ip[4]);
 
 #endif /* NTRIP_NET_H */

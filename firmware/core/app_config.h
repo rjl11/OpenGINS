@@ -40,6 +40,17 @@
 #define APP_GYR_BIAS_RW             7.0e-7f   /* rad/s/sqrt(s) */
 #define APP_ACC_BIAS_RW             3.0e-5f   /* m/s^2/sqrt(s) */
 
+/* The same for the ISM330DHCX roof IMU (plans/imu-ism330dhcx.md, "INSLIB
+ * parameters"): estimates, not yet measured. The PSDs are the datasheet's
+ * maximum noise densities (gyro 8 mdps/sqrt(Hz), accel 100 ug/sqrt(Hz));
+ * the bias random walks are the TM210's, whose temperature drift is similar.
+ * With the ISM330DHCX fitted these replace the web page's noise settings,
+ * which were measured on the TM210 (nav_params.c). */
+#define APP_ISM330_ACC_PSD          9.6e-7f   /* (m/s^2)^2/Hz */
+#define APP_ISM330_GYR_PSD          2.0e-8f   /* (rad/s)^2/Hz */
+#define APP_ISM330_GYR_BIAS_RW      APP_GYR_BIAS_RW
+#define APP_ISM330_ACC_BIAS_RW      APP_ACC_BIAS_RW
+
 /* Stillness variance gate of INSLIB's auto-ZUPT/ZARU detector: the largest
  * gyro sample stddev (per-axis RMS over a 0.2 s window) that still counts as
  * standing still. INSLIB's default of 0.1 deg/s is below the TM210's own

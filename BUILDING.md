@@ -148,7 +148,7 @@ python firmware/tools/field_log.py summary /path/to/card/LOG*.BIN
 python firmware/tools/field_log.py decode /path/to/card/LOG*.BIN -o temp/sdlog
 ```
 
-`decode` also writes `raw_imu.bin` (the TM210 stream, for `tm210_to_imu_csv.py`), `raw_gnss.bin` (the receiver's COM1: Unicore binary or UBX, which RTKLIB reads for post-processing), `rtcm_in.rtcm` (the corrections the receiver got: the base for PPK), `config.txt` and `settings_vNN.bin`. Records after the last MARK of a file (a power cut) and reserved files never written are left out and counted. `field_log_1s.py` and `inslib_replay.c` read one file at a time and ignore the new record types.
+`decode` also writes `raw_imu.bin` (the TM210 stream, for `tm210_to_imu_csv.py`; with the ISM330DHCX its FIFO words, for `ism330_to_imu_csv.py DIR`, which writes INSLIB's `imu.csv` for `allan_variance.py` with FREQ_FINE from `config.txt`), `raw_gnss.bin` (the receiver's COM1: Unicore binary or UBX, which RTKLIB reads for post-processing), `rtcm_in.rtcm` (the corrections the receiver got: the base for PPK), `config.txt` and `settings_vNN.bin`. Records after the last MARK of a file (a power cut) and reserved files never written are left out and counted. `field_log_1s.py` and `inslib_replay.c` read one file at a time and ignore the new record types.
 
 For the barometer and height tuning (all in `firmware/tools/`; the Python ones need numpy and matplotlib):
 

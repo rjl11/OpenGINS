@@ -6,10 +6,10 @@ What each calibration on the web page's **Calibration** tab (`/calib.html`) does
 
 Nothing needs a calibration run. The unit learns while it is used: at stops, while it is turned, and while it drives or is carried with a GNSS fix. The collected data is kept in flash and survives reboots and firmware updates.
 
-- **Learning** happens all the time, from the raw TM210 samples (before any correction).
+- **Learning** happens all the time, from the roof IMU's raw samples (TM210 or ISM330DHCX, before any correction).
 - **Applying** happens at the next boot (the magnetometer's re-learning after a move, below, is the exception: it applies at a standstill without a reboot). With the group in **auto** (the default), each boot fits the data and uses the result if it passes the group's range checks; a result that fails them is not used, and the page says why. A group with too little data keeps the set it used before.
 - **Saving** to flash happens only at a standstill, so the flash write never costs samples while moving.
-- The calibration belongs to one TM210: it is stored with the IMU's node ID. A different TM210 starts from no calibration.
+- The calibration belongs to one IMU: it is stored with the TM210's node ID (or a fixed ID for the ISM330DHCX). A different TM210, or an ISM330DHCX in its place, starts from no calibration.
 
 The TM210's own factory calibration stays as it is; the unit never sends calibration commands to the TM210. Everything here is a correction applied on top, inside the firmware.
 
@@ -72,7 +72,7 @@ Over the open access point (`OpenGINS`, 192.168.4.1) the unit takes only Hold an
 
 **Moved to another vehicle:** the unit keeps checking the set in use against the Earth's field (strength, dip and, when it is known, the heading). When the set no longer fits in several directions, for 15 minutes, or against the heading, it starts a new learning period by itself, in **auto**: the magnetometer is held back from the filter (the Status page says "withheld: re-learning the calibration after a move"), the data from earlier boots is left out of the fit, and the new set is applied at the next standstill once it passes the checks, with no reboot. If the old set fits again (the unit came back), the period ends. In **hold** the check only reports. **Accept** during the period ends it with the learned set. Details: [plans/imu-auto-calibration.md](../plans/imu-auto-calibration.md), "Phase 6".
 
-The magnetometer goes into the filter only with **magnetometer** on under Sensors fitted on the Config tab.
+The magnetometer goes into the filter only with **magnetometer** on under Sensors fitted on the Config tab. With an ISM330DHCX as the roof IMU there is no magnetometer: this group is left out of the page and of `/calib.json`.
 
 ## Gyro scale and misalignment
 

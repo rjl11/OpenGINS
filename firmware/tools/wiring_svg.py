@@ -5,7 +5,7 @@ Run from the repo root: python firmware/tools/wiring_svg.py docs/wiring.svg
 """
 import sys
 
-W, H = 1200, 1200
+W, H = 1200, 1220
 OX = 50
 P = 30                      # header pin pitch in the drawing
 Y0 = 190                    # y of pin 1 / pin 40
@@ -307,6 +307,8 @@ notes = [
     "a quadrature encoder on A and B.",
     "microSD: 3V3 and GND from the Pico (pin 36 / any GND), 10 µF + 100 nF at the socket, 10 kΩ pull-ups on DO, DAT1 and DAT2. "
     "Use a hinged or latching socket on a tractor.",
+    "Or, instead of the TM210, Adafruit's ISM330DHCX breakout on the same pins: SDA → GP0, SCL → GP1, INT1 → GP26 (pin 31), VIN 5 V, GND. "
+    "Found at boot (plans/imu-ism330dhcx.md).",
 ]
 for i, n in enumerate(notes):
     text(-2, NY + 48 + i * 19, "• " + n, 11.5)

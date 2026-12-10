@@ -4,7 +4,7 @@
  * poses (Phase 2), learned at standstills, stored in flash, applied at the
  * next boot.
  *
- * - Raw TM210 samples (before any calibration) go into a stillness detector
+ * - Raw roof IMU samples (TM210 or ISM330DHCX) (before any calibration) go into a stillness detector
  *   (the same 0.2 s window test as INSLIB's, APP_STILL_*). A run of still
  *   windows makes chunks of APP_CALIB_CHUNK_MIN_S .. _MAX_S; each gives the
  *   mean gyro at one temperature.
@@ -31,7 +31,7 @@
  *   it passes.
  * - The gyro fit is imu_calib_fit.h. Its statistics are kept in their own flash
  *   record (flash_rec.h, the two sectors below the settings), tied to the
- *   TM210 node ID.
+ *   IMU (the TM210 node ID, or IMU_ID_ISM330 for the ISM330DHCX).
  * - At boot the stored set (after the range check) is the correction for
  *   this run: b0 goes to INSLIB as the fixed gyro bias (nav_params_t), and
  *   imu_calib_correct() subtracts k * (T - T_ref) from each sample. The
@@ -56,10 +56,10 @@
 #include "imu_calib_mag.h"
 #include "imu_calib_magchk.h"
 #include "imu_calib_rot.h"
-#include "tm210.h"
+#include "imu_types.h"
 
 typedef enum {
-    IMU_CALIB_ID_WAIT = 0,   /* TM210 not identified yet                    */
+    IMU_CALIB_ID_WAIT = 0,   /* IMU not identified yet                      */
     IMU_CALIB_ID_OK,         /* node ID matches the record (or adopted)     */
     IMU_CALIB_ID_UNKNOWN,    /* runs without a node ID: no learning         */
 } imu_calib_id_t;
@@ -195,17 +195,17 @@ void imu_calib_gyr_fixed_bias(float out[3]);
 void imu_calib_acc_calibration(float m_colmajor[9], float bias[3]);
 
 /* Subtracts k * (T - T_ref) from gyr when a correction is applied and the
- * TM210 temperature is known. */
-void imu_calib_correct(float gyr[3], const tm210_stats_t *st);
+ * IMU temperature is known. */
+void imu_calib_correct(float gyr[3], const imu_info_t *st);
 
-/* Every raw TM210 sample, before imu_calib_correct(). */
-void imu_calib_push(const tm210_sample_t *s, const tm210_stats_t *st);
+/* Every raw roof IMU sample, before imu_calib_correct(). */
+void imu_calib_push(const imu_sample_t *s, const imu_info_t *st);
 
-/* Once per main loop. Checks the TM210 identity once it runs; returns true
+/* Once per main loop. Checks the IMU identity once it runs; returns true
  * if this boot's correction was dropped (another IMU), or the magnetometer
  * set or imu_calib_mag_withheld() changed, so the caller must hand the
  * filter new parameters. Also saves the record when due. */
-bool imu_calib_poll(uint64_t now_us, const tm210_t *imu);
+bool imu_calib_poll(uint64_t now_us, const imu_info_t *imu);
 
 /* A web page action on group g (IMU_CALIB_GROUPS = all, factory only) and
  * saves the record. Returns 1 when the correction in use changed (the

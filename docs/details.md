@@ -94,17 +94,21 @@ The position sent by the outputs (`$PAOGI`, NMEA to SW Maps): the filter's when 
 | cab roll, chassis roll, chassis pitch | Tractor with a cab roll centre: the ground point follows the chassis tilt from the front unit's IMU. |
 | antenna | The antenna's own position, for comparison. |
 
-## IMU (TM210)
+## IMU
+
+The roof IMU: a TM210, or an ISM330DHCX found at boot when no TM210 answers ([plans/imu-ism330dhcx.md](../plans/imu-ism330dhcx.md)).
 
 | Field | Meaning |
 |---|---|
-| state | `detect`, `check`, `apply`, `readback`, `verify-output`, `commit`, `commit-readback` (setting up the TM210 at boot), `run`, `listen`, `power-cycle`, `error`. |
+| type | `TM210` or `ISM330DHCX`. |
+| state | TM210: `detect`, `check`, `apply`, `readback`, `verify-output`, `commit`, `commit-readback` (setting up the TM210 at boot), `run`, `listen`, `power-cycle`, `error`. ISM330DHCX: `off`, `run`, `retry`. |
 | error | `ok`, or the last error. |
 | rate hz | Samples per second (about 800). |
-| crc errors, gaps | Frames with a bad checksum, and missing samples by their counter. |
-| temp | The TM210's temperature. |
-| qos | The TM210's own quality figure, 0 to 5. |
-| source, source switches | The IMU the filter uses, `roof` (the TM210) or `front` (the front unit's TM171 as backup), and how often it switched. |
+| crc errors, gaps | TM210: frames with a bad checksum. ISM330DHCX: `i2c errors` instead, failed bus transfers. Gaps: missing samples (TM210: by its counter; ISM330DHCX: by the chip's time stamps). |
+| temp | The IMU's temperature. |
+| qos | The TM210's own quality figure, 0 to 5 (empty with the ISM330DHCX). |
+| odr hz, overruns, read us max, unpaired, time steps, reinits | ISM330DHCX only: the chip's true output rate; FIFO overruns (samples lost on the chip); the longest FIFO read; time slots with only a gyro or only an accelerometer word; jumps of the chip's clock (a restart); configurations after the first. |
+| source, source switches | The IMU the filter uses, `roof` (the TM210 or ISM330DHCX) or `front` (the front unit's TM171 as backup), and how often it switched. |
 | front | The front unit's TM171 stream: `batches` and `samples` received, `lost` samples, `unit_gaps` (gaps in the unit's own numbering), `synced` (samples timed by the clock sync), `live`, and the chassis roll and pitch from it. |
 | acc, gyr | The latest raw sample. |
 | noise gyr dps, noise acc | Noise over 0.2 s windows at rest, per axis (gyro in °/s); `noise_still_windows` of `noise_windows` were still. |
@@ -133,12 +137,30 @@ The position sent by the outputs (`$PAOGI`, NMEA to SW Maps): the filter's when 
 
 | Field | Meaning |
 |---|---|
-| mode | The source setting: `auto`, `ethernet`, `bluetooth` or `usb`. |
+| mode | The source setting: `auto`, `ethernet`, `bluetooth`, `usb` or `ntrip`. |
 | active | The source in use now (auto: the first to deliver until it is silent for 5 s). |
 | switches | Changes of source. |
-| ethernet, bluetooth, usb | Per source: complete RTCM `frames` received, `dropped` (not the source in use), and the `age` of the last. |
+| ethernet, bluetooth, usb, ntrip | Per source: complete RTCM `frames` received, `dropped` (not the source in use), and the `age` of the last. |
 | to com1 | Frames sent to the receiver. |
 | com1 refused | Frames not sent because the receiver wasn't running. |
+
+## NTRIP client
+
+The unit's own NTRIP client, shown with it on ([settings.md](settings.md), "NTRIP client"; [plans/ntrip-client.md](../plans/ntrip-client.md)).
+
+| Field | Meaning |
+|---|---|
+| state | `off`, `no network`, `connecting`, `reply` (waiting for the caster's answer), `streaming`, `waiting` (before the next attempt, `retry in s`), `gave up` (refused login or unknown mount point: save the settings again to retry). |
+| net | The network in use, `wifi` or `ethernet`, or why there is none (for example `no wifi on a pico2`). |
+| caster, port, mount | Where it connects; the mount point is empty in plain TCP mode. |
+| version, chunked | NTRIP 2 or 1 for this attempt (0 in plain TCP), and whether the caster sends the stream chunked. |
+| last error, message, first line | The last failure's class (`none`, `unreachable`, `login`, `mount`, `busy`, `lost`, …), a description, and the caster's first reply line. |
+| frames, bytes, data age | RTCM frames and bytes of this stream, and the time since the last data. |
+| gga sent | Positions sent to the caster (GGA interval setting). |
+| connects, streams | Attempts started, and streams the caster accepted. |
+| forwarded, not selected, refused | Frames passed on to the receiver, dropped because another correction source is in use, and refused by the receiver's port. |
+| crc errors, skipped | Frames with a bad checksum, and bytes skipped while looking for a frame. |
+| held max, tx waits | The most received bytes held back at once, and how often the client waited for room in the receiver's send ring (the caster is then slowed down by TCP, nothing is lost). |
 
 ## Ethernet (W5500)
 
@@ -285,7 +307,7 @@ A summary; the full view is the Calibration tab ([calibration.md](calibration.md
 | Field | Meaning |
 |---|---|
 | record | The calibration's flash record number. |
-| imu id | `ok` (the TM210 matches the stored calibration), `waiting for the TM210`, or `unknown (not learning)` when the TM210 gave no ID. |
+| imu id | `ok` (the IMU matches the stored calibration), `waiting for the IMU`, or `unknown (not learning)` when the IMU gave no ID. A different IMU (another TM210, or an ISM330DHCX in its place) drops the stored calibration, and learning starts anew. |
 | still | The unit is still now. |
 | gyro bias, accelerometer, magnetometer, gyro matrix | Each group: `in use` or `none`, and `auto` or `hold`. |
 
@@ -326,6 +348,22 @@ Memory use on the Pico (core 0; core 1's stack is under the filter).
 | on | The field log runs (`log on` on the USB port). |
 | bytes per s | Log data rate. |
 | dropped bytes | Bytes lost because USB couldn't keep up. |
+
+## SD card log
+
+The microSD log ([settings.md](settings.md), "SD card log"; [plans/sd-card-logging.md](../plans/sd-card-logging.md)). Written, not yet run on a card.
+
+| Field | Meaning |
+|---|---|
+| state | `off`, `waiting`, `finding card`, `mounting`, `reading card`, `making a file`, `logging`, `stopping`, or the error that stopped it (`no card`, no FAT32 / exFAT file system, no contiguous space, …). |
+| card, card mib, fs, free mib | A card found, its size, its file system and the free space. |
+| file, file mib, file used kib | The `LOGnnnnn.BIN` being written, its reserved size, and how much of it is used. |
+| files made, files deleted | Files created, and the oldest `LOG*.BIN` deleted to make room (files renamed to anything else are kept). |
+| bytes per s, minutes left | Log data rate, and the time the free space lasts at that rate. |
+| ring used, ring max | The buffer in front of the card: now and its peak. |
+| busy max us, busy hist | The longest card write stall, and how many fell below 1, 4, 16, 64, 256 ms and above. |
+| fs step max us | The longest file-system call (the log pauses during one). |
+| dropped bytes, dropped recs, errors, last error | Data lost because the buffer was full, card errors, and the last one. |
 
 ## UART ring overflows
 

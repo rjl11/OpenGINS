@@ -113,7 +113,7 @@ function part(c,name,html){if(c.html[name]!==html){c.html[name]=html;c[name].inn
 function render(d){
   doc=d;
   const m=document.getElementById("main");
-  document.getElementById("top").textContent="record "+(d.record||"none")+" · TM210 id "+d.imu_id+(d.unsaved?" · "+d.unsaved+" unsaved":"");
+  document.getElementById("top").textContent="record "+(d.record||"none")+" · "+(d.imu||"IMU")+" id "+d.imu_id+(d.unsaved?" · "+d.unsaved+" unsaved":"");
   const st=document.getElementById("still");
   st.hidden=false;
   st.className="still "+(d.still?"yes":"no");

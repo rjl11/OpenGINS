@@ -124,9 +124,9 @@ background:var(--bg);border-top:1px solid var(--line)}
 <label><span>source<small>auto: the first to deliver, until it is silent for 5 s</small></span><select name="rtcm_src" data-name="correction source"><option value="auto">auto</option><option value="ethernet">Ethernet (AgOpenWeb NTRIP)</option><option value="bluetooth" data-show="wifi">Bluetooth (phone)</option><option value="usb">USB (phone)</option><option value="ntrip">NTRIP client (this unit)</option></select></label>
 </section>
 <section data-apply="live"><h2>NTRIP client</h2>
-<p class="note">The unit's own NTRIP client: RTK corrections straight from a caster, or from a base's plain TCP stream, without a phone or AgOpenWeb. Over the Wi-Fi network (not the access point OpenGINS, which has no internet) on a Pico 2 W, over the W5500 on a plain Pico 2. Plain NTRIP only (port 2101), not NTRIPS. Its state is under "NTRIP client" on the status page. Applies live; saving restarts the connection.</p>
+<p class="note">The unit's own NTRIP client: RTK corrections straight from a caster, or from a base's plain TCP stream, without a phone or AgOpenWeb. Over the Wi-Fi network (not the access point OpenGINS, which has no internet) or the W5500 on a Pico 2 W, over the W5500 on a plain Pico 2. Plain NTRIP only (port 2101), not NTRIPS. Its state is under "NTRIP client" on the status page. Applies live; saving restarts the connection.</p>
 <label><span>NTRIP client</span><select name="ntrip_on" data-name="NTRIP client"><option value="off">off</option><option value="on">on</option></select></label>
-<label data-show="ntrip"><span>network<small>auto: the Wi-Fi network on a Pico 2 W, the W5500 on a plain Pico 2</small></span><select name="ntrip_net" data-name="NTRIP network"><option value="auto">auto</option><option value="wifi" data-show="wifi">Wi-Fi network</option><option value="ethernet" data-show="noWifi">Ethernet (W5500)</option></select></label>
+<label data-show="ntrip"><span>network<small>auto: the Wi-Fi network while joined, else the W5500 when fitted; a running connection stays on its network until that goes down</small></span><select name="ntrip_net" data-name="NTRIP network"><option value="auto">auto</option><option value="wifi" data-show="wifi">Wi-Fi network</option><option value="ethernet" data-show="eth">Ethernet (W5500)</option></select></label>
 <label data-show="ntrip"><span>mode<small>NTRIP: a caster with mount points; TCP: a plain stream of RTCM (an RTKBase or str2str TCP server)</small></span><select name="ntrip_mode" data-name="NTRIP mode"><option value="ntrip">NTRIP caster</option><option value="tcp">plain TCP</option></select></label>
 <label data-show="ntrip"><span>caster<small>name or IP address</small></span><input name="ntrip_host" data-name="NTRIP caster" maxlength="63" autocapitalize="off" spellcheck="false"></label>
 <label data-show="ntrip"><span>port<small>2101 for most casters</small></span><input name="ntrip_port" inputmode="numeric" data-name="NTRIP port"></label>
@@ -225,8 +225,9 @@ const SHOW={
   noWifi:()=>!wifiBoard,
   ntrip:()=>val("ntrip_on")==="on",
   ntripCaster:()=>val("ntrip_on")==="on"&&val("ntrip_mode")==="ntrip",
-  /* The DNS server matters only on the W5500's lwIP (a plain Pico 2). */
-  ntripDns:()=>val("ntrip_on")==="on"&&!wifiBoard,
+  /* The W5500's DNS server (its addresses are static; Wi-Fi takes one by
+   * DHCP): a plain Pico 2, or a Pico 2 W with the W5500 fitted. */
+  ntripDns:()=>val("ntrip_on")==="on"&&val("ntrip_net")!=="wifi"&&(!wifiBoard||val("eth_fitted")==="on"),
 };
 /* Write-only fields: sent only when typed in; the unit says whether one is set. */
 const PW={sta_password:["pwnote","set; empty = open network","none (open); empty = open network","sta_password_set"],

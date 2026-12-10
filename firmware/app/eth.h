@@ -26,6 +26,10 @@
  *    (w5500_udp_recv_int()), else by its read; the reply's transmit time is
  *    taken just before it is written to the chip. With lwIP
  *    (ETH_STACK=lwip) it is a UDP PCB, timed by its frame's read.
+ *  - Socket 6 (ETH_STACK=sockets): the NTRIP client's DNS query (UDP), then
+ *    its TCP connection to the caster (app/ntrip_net_w5500.c,
+ *    plans/ntrip-client.md, Phase 3), driven by that module through
+ *    eth_w5500(). With lwIP the client uses an lwIP TCP PCB instead.
  *  - Link up/down from the W5500 PHY; the MAC comes from the RP2350's
  *    unique ID with the locally administered bit set.
  *
@@ -112,6 +116,20 @@ bool eth_poll(uint64_t now);
 
 /* Link up and the $PAOGI socket open. */
 bool eth_up(void);
+
+/* The W5500 socket the NTRIP client may use (ETH_STACK=sockets). */
+#define ETH_NTRIP_SOCK 6u
+
+struct w5500;
+/* The chip, for the NTRIP client's socket ETH_NTRIP_SOCK only, while
+ * eth_up() and driven through its own sockets (ETH_STACK=sockets); else
+ * NULL. Setting the chip up again (new addresses, a reset) closes that
+ * socket. */
+struct w5500 *eth_w5500(void);
+
+/* Bumped each time the chip is set up again (reset, new addresses): a
+ * connection on ETH_NTRIP_SOCK from an earlier one is gone. */
+uint32_t eth_setup_gen(void);
 
 /* One whole $PAOGI line (with CR LF) as one datagram. */
 void eth_send_paogi(const char *line, size_t len);

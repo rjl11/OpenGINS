@@ -724,3 +724,15 @@ const char *tm210_strerror(int err)
     default:               return "unknown error";
     }
 }
+
+void tm210_info(const tm210_t *t, imu_info_t *out)
+{
+    out->type = IMU_TYPE_TM210;
+    out->running = t->state == TM210_ST_RUN;
+    /* Running on the raw stream without a Setting reply (TM210_E_DEAF): the
+     * node ID is not known, so this TM210 can't be told from another. */
+    out->id_known = t->got_setting;
+    out->id = t->node_id;
+    out->temp_valid = t->stats.status_valid;
+    out->temperature_c = t->stats.temperature_c;
+}
