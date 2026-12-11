@@ -88,7 +88,7 @@ RAW_IMU doubles the rate because the TM210 stream (56 kB/s) is already in the IM
 5. **New records:** CONFIG, RAW_IMU, RAW_GNSS, RTCM_IN; `field_log.py decode` writes `raw_imu.bin`, `raw_gnss.bin`, `rtcm_in.rtcm` and `config.json`. Check that `raw_imu.bin` through `tm210_to_imu_csv.py` matches the IMU records sample for sample (before the learned correction), and that `raw_gnss.bin` re-parsed matches the GNSS records.
 6. **Web:** settings, status, start / stop. No download over the web page: logs come off by removing the card. Fill a test card to check the oldest-file deletion.
 7. **Receiver observation logs** (web setting `gnss_raw_obs_hz`: off, 1, 2, 5, 10 Hz; written 2026-12-09, not yet run): on a UM98x `OBSVMCMPB COM1 <period>` and `GPSEPHB` / `GLOEPHB` / `GALEPHB` / `BDSEPHB` / `BD3EPHB` / `QZSSEPHB COM1 ONCHANGED` (manual R1.16, §7.5.67 and the EPH logs; `UNLOG COM1 <log>` to stop), on an F9P `CFG-MSGOUT-UBX_RXM_RAWX_UART1` (`0x209102a5`, every 10 / hz epochs) and `..._SFRBX_UART1` (`0x20910232`) by `CFG-VALSET` to RAM. Sent in the driver's RUN state only and never saved; the UM98x boot check ignores these logs in UNILOGLIST, the F9P's target list doesn't hold the keys, so neither check changes. Still to do: COM1's budget at 10 Hz (receiver CPU and bytes/s on the bench), and a PPK test on the pole: the rover's RAW_GNSS and RTCM_IN through RTKLIB against the receiver's own RTK solution.
-8. **Later, not planned yet:** upload of finished files to a server over the internet (Wi-Fi station or the W5500), with the card as the buffer. Its own plan when it is wanted.
+8. **Upload to a server** (planned 2026-12-11, no code): over the Wi-Fi station or the W5500, with the card as the buffer, in [remote-log-upload.md](remote-log-upload.md). It adds to this logger a 1 Hz summary file (`SUMnnnnn.BIN`) written by the same writer, a CMD18 read path, and the FAT archive bit as the "uploaded" mark, and it changes the full-card rule: uploaded files are deleted first.
 9. **NAV_DEBUG:** built from INSLIB's own fields (record table). Per-update innovations with their predicted spread need a hook in INSLIB's `ins_fuse()`: planned in [inslib-nav-suite.md](inslib-nav-suite.md), "Innovation diagnostics" (host replay first, an SD `INNOV` record only if needed).
 10. Docs: `BUILDING.md` "Log tools" (taking a log off the card), `firmware/MODULES.md`, the `docs/` pages for settings and status, the record table in [wheel-odometry-aiding.md](wheel-odometry-aiding.md); the SD row in [rtos-decision.md](rtos-decision.md).
 
@@ -101,6 +101,6 @@ RAW_IMU doubles the rate because the TM210 stream (56 kB/s) is already in the IM
 
 ## Decisions (2026-12-08)
 - **File system:** exFAT, FAT32 still accepted ("Writing without blocking").
-- **Getting logs off:** take the card out. An upload to a server over the internet may come later (step 8).
+- **Getting logs off:** take the card out. Upload to a server is planned since 2026-12-11 (step 8, [remote-log-upload.md](remote-log-upload.md)).
 - **PPK:** RTKLIB reads the Unicore raw observations directly; no converter.
 - **Run time:** log for as long as the unit is powered, no pause at standstill; a full card deletes the oldest `LOG*.BIN`.

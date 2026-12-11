@@ -54,6 +54,7 @@ All on core 0, from flash; nothing is reachable from core 1 or the ISRs.
 - **`firmware/app/ntrip.c` / `.h`**: the glue. One session; picks the transport; body bytes through `rtcm_frame_push()` into `rtcm_src_accept(…, RTCM_SRC_NTRIP, …)` and `gnss_rx_send_rtcm()`; the GGA from the receiver's fix; status for USB and `/status.json`. `ntrip_poll()` runs in the core 0 main loop beside `bt_poll()` and `eth_poll()`.
 - **Transport** (`ntrip_net.h`: open host and port, write, read what has arrived, mark bytes consumed, close, state), two backends:
   - **`ntrip_net_lwip.c`**: lwIP raw TCP (`dns_gethostbyname()`, `tcp_connect()`, `tcp_recv()`, `tcp_sent()`, `tcp_err()`, `tcp_poll()`), keepalive on. Used for the CYW43 station on a Pico 2 W and for the W5500 netif on a plain Pico 2. Every call is under the lwIP lock macro `web.c` already uses (the CYW43 lock on a Pico 2 W, nothing on a Pico 2).
+  - The log upload ([remote-log-upload.md](remote-log-upload.md), planned 2026-12-11) generalises this transport into a shared `net_tcp` with one session per client; the NTRIP client then changes only its includes.
   - **`ntrip_net_w5500.c`** (Phase 3): the W5500's hardware TCP on a free socket (4 of the 8 are unused with `ETH_STACK=sockets`) and a small DNS A-record query on a UDP socket to `eth_dns`.
 
 ### Backpressure
