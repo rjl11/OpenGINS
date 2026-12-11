@@ -24,17 +24,26 @@
  * rounding a 150-cycle pass to a 16-cycle bin, times 900 000 passes a second,
  * moves the result by a few percent.
  *
- * The bins reach 8192 cycles: with Wi-Fi and Bluetooth up a core 0 idle pass
- * takes about 17 us (4600 cycles), and with all of them in the top bin the
- * typical pass came out 0 and the load 100 % (bench, 2026-12-04).
- *
+ * The bins are 1 << shift cycles wide, the shift chosen per core at init:
+ * 16-cycle bins up to 8192 cycles (30.8 us) for core 1's sub-microsecond
+ * idle pass, 64-cycle bins up to 32768 cycles (123 us) for core 0's. Core 0's
+ * idle pass is mostly XIP cache refills of its polled flash code, so it
+ * grows with each module: 13-19 us on the 2026-12-04/07 benches, about 45 us
+ * with Wi-Fi, Bluetooth, NTRIP, the NTP server and the SD logger built in
+ * (2026-12-10). With 16-cycle bins all of those passes landed in the top
+ * bin, the typical pass came out 0 and the load 100 %. Should the median
+ * still land in the top bin, the typical pass falls back to the mean of all
+ * idle passes whose cycles are known (shorter than CPU_LOAD_CYC_US); that
+ * also charges interrupts inside idle passes as idle, so the load then reads
+ * low rather than stuck at 100 %, and idle_pass_ns shows which case it is.
+
  * Idle passes take a few microseconds, so they are timed with the core's own
  * SysTick at the processor clock: the RP2350's Cortex-M33 has no DWT cycle
  * counter (DWT_CTRL.NOCYCCNT is set). Each core has its own SysTick, so
  * cpu_load_init() and cpu_load_pass() must run on the core being measured.
  * The SysTick wraps every 2^24 cycles (63 ms at 266 MHz); a pass that
- * time_us_64() shows long goes to the histogram's top bin instead, so a wrap
- * can't fake a short one.
+ * time_us_64() shows CPU_LOAD_CYC_US or longer goes to the histogram's top
+ * bin with its cycles unknown, so a wrap can't fake a short one.
  *
  * Header only, so the functions inline into nav_core1.c and stay in SRAM.
  */
@@ -49,8 +58,10 @@
 
 #include "cpu_load_result.h"
 
-#define CPU_LOAD_BIN_SHIFT 4u   /* histogram bins of 16 cycles (60 ns at 266 MHz) */
-#define CPU_LOAD_BINS      512u /* up to 8192 cycles (30.8 us at 266 MHz); longer goes to the top bin */
+#define CPU_LOAD_BINS       512u  /* up to BINS << shift cycles; longer goes to the top bin */
+#define CPU_LOAD_SHIFT_CORE1 4u    /* 16-cycle bins, up to 8192 cycles (30.8 us at 266 MHz) */
+#define CPU_LOAD_SHIFT_CORE0 6u    /* 64-cycle bins, up to 32768 cycles (123 us at 266 MHz) */
+#define CPU_LOAD_CYC_US      1000u /* a pass this long or longer: SysTick cycles not trusted (wraps at 63 ms) */
 
 typedef struct {
     float    cyc_per_us;    /* processor clock / 1e6                   */
@@ -61,6 +72,9 @@ typedef struct {
     uint32_t work;          /* work passes in this window              */
     uint32_t min_cyc;       /* shortest idle pass                      */
     uint32_t max_us;        /* longest pass of either kind             */
+    uint32_t shift;         /* bins of 1 << shift cycles               */
+    uint32_t top_n;         /* idle passes in the top bin with known cycles */
+    uint64_t top_cyc;       /* ... and their cycles                    */
     uint32_t hist[CPU_LOAD_BINS]; /* idle pass durations                */
     uint32_t frac[CPU_LOAD_BINS]; /* sum of the cycles below each bin's start */
 } cpu_load_t;
@@ -71,6 +85,8 @@ static inline void cpu_load_clear(cpu_load_t *c)
     c->work = 0;
     c->min_cyc = UINT32_MAX;
     c->max_us = 0;
+    c->top_n = 0;
+    c->top_cyc = 0;
     for (uint32_t i = 0; i < CPU_LOAD_BINS; i++) {
         c->hist[i] = 0;
         c->frac[i] = 0;
@@ -79,9 +95,10 @@ static inline void cpu_load_clear(cpu_load_t *c)
 
 /* Starts this core's SysTick (free running at the processor clock) and the
  * first window. clk_hz is clock_get_hz(clk_sys), read by the caller because
- * core 1 keeps clock code out of its SRAM path. */
-static inline void cpu_load_init(cpu_load_t *c, uint32_t clk_hz)
+ * core 1 keeps clock code out of its SRAM path. bin_shift: CPU_LOAD_SHIFT_*. */
+static inline void cpu_load_init(cpu_load_t *c, uint32_t clk_hz, uint32_t bin_shift)
 {
+    c->shift = bin_shift;
     systick_hw->csr = 0;
     systick_hw->rvr = 0x00FFFFFFu;
     systick_hw->cvr = 0; /* any write clears it; it reloads on the next tick */
@@ -113,15 +130,19 @@ static inline void cpu_load_pass(cpu_load_t *c, bool worked)
         return;
     }
     c->idle++;
-    uint32_t bin = du < 50u ? dc >> CPU_LOAD_BIN_SHIFT : CPU_LOAD_BINS - 1u;
-    if (bin >= CPU_LOAD_BINS) {
+    const bool known = du < CPU_LOAD_CYC_US;
+    uint32_t bin = known ? dc >> c->shift : CPU_LOAD_BINS - 1u;
+    if (bin >= CPU_LOAD_BINS - 1u) {
         bin = CPU_LOAD_BINS - 1u;
+        if (known) {
+            c->top_n++;
+            c->top_cyc += dc;
+        }
+    } else {
+        c->frac[bin] += dc & ((1u << c->shift) - 1u);
     }
     c->hist[bin]++;
-    if (bin < CPU_LOAD_BINS - 1u) {
-        c->frac[bin] += dc & ((1u << CPU_LOAD_BIN_SHIFT) - 1u);
-    }
-    if (du < 50u && dc < c->min_cyc) {
+    if (known && dc < c->min_cyc) {
         c->min_cyc = dc;
     }
 }
@@ -133,7 +154,8 @@ static inline void cpu_load_take(cpu_load_t *c, uint64_t now_us, cpu_load_result
     uint32_t win_us = (uint32_t)(now_us - c->win_start_us);
     float win_cyc = (float)win_us * c->cyc_per_us;
 
-    /* The median's bin, then the exact mean of the passes up to twice it. */
+    /* The median's bin, then the exact mean of the passes up to twice it.
+     * A median in the top bin: the mean of every pass with known cycles. */
     float typical_cyc = 0.0f;
     if (c->idle > 0) {
         uint32_t half = (c->idle + 1u) / 2u, seen = 0, mb = 0;
@@ -151,7 +173,11 @@ static inline void cpu_load_take(cpu_load_t *c, uint64_t now_us, cpu_load_result
         float n = 0.0f, cyc = 0.0f;
         for (uint32_t i = 0; i <= lim; i++) {
             n += (float)c->hist[i];
-            cyc += (float)c->hist[i] * (float)(i << CPU_LOAD_BIN_SHIFT) + (float)c->frac[i];
+            cyc += (float)c->hist[i] * (float)(i << c->shift) + (float)c->frac[i];
+        }
+        if (mb == CPU_LOAD_BINS - 1u) {
+            n += (float)c->top_n;
+            cyc += (float)c->top_cyc;
         }
         if (n > 0.0f) {
             typical_cyc = cyc / n;

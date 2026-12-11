@@ -113,7 +113,7 @@ static void core1_main(void)
     nav_antenna_t mode = s_mode;
     nav_filter_start(mode, &p, time_us_64(), &k_io);
     uint64_t next_publish = time_us_64() + s_publish_us;
-    cpu_load_init(&s_load, s_clk_hz);
+    cpu_load_init(&s_load, s_clk_hz, CPU_LOAD_SHIFT_CORE1);
     bool worked = false; /* this pass did work (cpu_load.h) */
 
     for (;;) {

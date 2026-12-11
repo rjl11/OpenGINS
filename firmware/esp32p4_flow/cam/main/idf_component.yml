@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.4"
+  espressif/esp_video: "^2.6.0"
+  espressif/ip101: "^1.0.0"

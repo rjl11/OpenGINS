@@ -38,6 +38,15 @@ All figures marked "estimate" are estimates, not yet measured.
 
 Mount the unit rigidly to the chassis: the front weight carrier or the bumper, looking down, clear of a front linkage implement, a loader and the weights.
 
+### Alternative: an ESP32-P4 instead of the SBC
+A Waveshare ESP32-P4-ETH (ESP32-P4NRW32X, two RISC-V cores at 360 MHz on chip rev v1.x, 32 MB PSRAM, 2-lane MIPI CSI, IP101 Ethernet) can take the SBC's place for the flow. The code is [firmware/esp32p4_flow/](../firmware/esp32p4_flow/README.md) (ESP-IDF 6.2), moved in from a separate repository on 2026-12-11. Measured on the bench board (rev v1.3, 360 MHz):
+
+- The same OV9281 module at 640×400 RAW8, 100.1 fps with no dropped frames, through Espressif's `esp_video` driver (ISP bypassed).
+- Flow on a 160×120 centre crop, written for the P4's PIE SIMD unit and split across both cores: block matching (SAD, PX4FLOW style) in 1.1 ms per frame, pyramidal LK with the `pi/flow` settings in 3.9 ms, Shi-Tomasi detection 0.7 ms. On synthetic frames the RMS error is 0.06–0.07 px (SAD) and about 0.01 px (LK). The camera app runs both on every frame in about 4.4 ms.
+- `FLOW_MSG_FLOW` frames to UDP 5800 with the clock sync, as `pi/flow` sends them: 100.1 frames/s at a PC with 0 CRC errors and 0 gaps; clock-sync round trip about 0.3 ms through the PC, the board's turnaround 1–8 µs.
+
+Not done yet: a run into the Pico's W5500, a controlled motion test (a hand-held one showed SAD under-reading above about 2 px per frame), the TM171 de-rotation and the TF-Luna, so `FLOW_MSG_CAM_VEL`, `UNIT_CFG` and `IMU_BATCH` aren't sent. What it would save over a Pi 5 (power, heat, boot time, cost) is an estimate, not yet measured.
+
 ## Link: UDP over the W5500 or Wi-Fi
 - **Socket:** W5500 socket 2, UDP port 5800 (`APP_ETH_FRONT_PORT`). The W5500 plan has sockets 0 and 1 for `$PAOGI` and RTCM, and 3 for AgIO's scan on 8888. On a Pico 2 W the same port is also open on its Wi-Fi (station or AP), so the unit can join the Pico's network over Wi-Fi instead of a cable.
 - **Discovery (2026-11-27):** the unit and the Pico find each other without either knowing the other's address, so the link works on a DHCP network (the Pico's station network, its AP `OpenGINS`) as well as on the static 192.168.5.x subnet.

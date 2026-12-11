@@ -51,6 +51,9 @@ t test_imu_source       $T/test_imu_source.c $C/imu_source.c
 INC="$P"
 t test_port_pps         $T/test_port_pps.c firmware/core/port/port_pps_common.c
 
+INC="-I firmware/tools/host/cpu_load -I $A -I $C"
+t test_cpu_load         $T/test_cpu_load.c
+
 INC="-I $C/drivers/um980"
 t test_um980_bin        $T/test_um980_bin.c firmware/core/drivers/um980/um980_bin.c
 INC="-I $C/drivers/tm210"

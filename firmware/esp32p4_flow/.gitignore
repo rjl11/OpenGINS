@@ -1,0 +1,8 @@
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+.vscode/
+
+# Pins the camera and PHY component versions (the root .gitignore drops lock files)
+!cam/dependencies.lock

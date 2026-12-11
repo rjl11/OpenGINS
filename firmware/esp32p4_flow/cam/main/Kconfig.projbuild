@@ -1,0 +1,41 @@
+menu "P4 flow camera"
+
+    config CAM_FOCAL_PX
+        int "Focal length in pixels of the 640x400 frame"
+        default 467
+        help
+            Converts the flow from pixels to normalised image units (radians near the centre) for
+            the flow_link messages. 467 is the OV9281 module's nominal 2.8 mm lens over 3 um pixels
+            at 640 wide, the same nominal value the Pi flow program uses without a calibration.
+
+    config CAM_FLOW_DEST_IP
+        string "UDP destination of the flow frames"
+        default "255.255.255.255"
+        help
+            Where flow frames go until a clock sync request (FLOW_MSG_TIME_REQ) arrives; from then on
+            they go to the address that request came from, so the Pico's address need not be set.
+            The broadcast address reaches any receiver on the subnet that a firewall lets through.
+
+    config CAM_FLOW_PORT
+        int "UDP port of the flow frames (and of the clock sync)"
+        default 5800
+        help
+            5800 is APP_ETH_FRONT_PORT in gnss_smart: the Pico's socket for the front camera unit.
+
+    config CAM_ETH_STATIC
+        bool "Static IP address instead of DHCP"
+        default n
+
+    if CAM_ETH_STATIC
+        config CAM_ETH_IP
+            string "IP address"
+            default "192.168.5.130"
+        config CAM_ETH_NETMASK
+            string "Netmask"
+            default "255.255.255.0"
+        config CAM_ETH_GW
+            string "Gateway"
+            default "192.168.5.1"
+    endif
+
+endmenu

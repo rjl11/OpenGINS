@@ -41,6 +41,7 @@ Output `firmware/build/app.uf2` / `app.elf`. All `-D` options (`PICO_BOARD`, `PL
 ## Other parts of the repo
 
 - `pi/`: Linux programs for the Pi, one folder each; `pi/flow/` is the optical-flow program (C++17, OpenCV / libcamera from OS packages, never submodules; `pi/flow/README.md`, `BUILDING.md`).
+- `firmware/esp32p4_flow/`: optical flow on an ESP32-P4 (Waveshare ESP32-P4-ETH, OV9281 over MIPI CSI, PIE SIMD, `flow_link` over its Ethernet), a possible replacement for the front unit's SBC. Two ESP-IDF projects outside the Pico build; the Pico rules don't apply there. Read `firmware/esp32p4_flow/CLAUDE.md` first.
 - `common/`: headers shared by firmware and Pi. `common/flow_link.h` is mirrored in `pi/flow/python/flow_link.py` and checked by tests on both sides: change both in one commit.
 - `hardware/`: OpenSCAD parts, one folder each, dimensions in its `dims.scad` (shared sensors in `hardware/parts/sensors.scad`). After a change run the folder's `check.sh` and `export.sh` from Git Bash.
 - `external/`: submodules and vendored references (`external/README.md`). `git submodule update --init --recursive` after checkout.

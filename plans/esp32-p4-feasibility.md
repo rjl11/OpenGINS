@@ -5,6 +5,8 @@
 
 This is the same question as [rp2350-feasibility.md](rp2350-feasibility.md), applied to the ESP32-P4.
 
+A P4 has since been run for something else: optical flow on a Waveshare ESP32-P4-ETH, as the front camera unit's computer ([firmware/esp32p4_flow/](../firmware/esp32p4_flow/README.md), [front-camera-unit.md](front-camera-unit.md)). Its measured clock is 360 MHz (chip rev v1.3), and its PIE notes apply to any port of INSLIB too. The filter itself has still not been run on a P4.
+
 The ESP32-P4's main ("HP") cores are two RISC-V cores at 360 MHz (400 MHz on rev 3 silicon) with a single-precision FPU, but no double-precision hardware. It has 768 KB of on-chip SRAM, often 16–32 MB of in-package PSRAM, and a 40 MHz low-power core. It has no Wi-Fi or Bluetooth on chip; boards add an ESP32-C6 companion for that. It runs ESP-IDF on FreeRTOS.
 
 ## Answer: yes, with more margin than the RP2350 (estimate, not yet measured)

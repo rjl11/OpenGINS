@@ -2986,7 +2986,7 @@ int main(void)
     uint64_t next_status = time_us_64() + STATUS_PERIOD_US;
     uint64_t next_baro_try = time_us_64() + BARO_RETRY_US;
     uint64_t next_lidar_try = 0; /* started from the loop, at once when rodless */
-    cpu_load_init(&s_load0, clock_get_hz(clk_sys));
+    cpu_load_init(&s_load0, clock_get_hz(clk_sys), CPU_LOAD_SHIFT_CORE0);
     die_temp_init();
     s_die_c = die_temp_read();
     bool worked = false; /* this pass did work (cpu_load.h) */

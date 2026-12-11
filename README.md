@@ -45,6 +45,7 @@ The GPIO assignments are all in [`firmware/app/board_pins.h`](firmware/app/board
 | Path | Contents |
 |---|---|
 | `firmware/` | Pico firmware: `core/` (platform-free code shared with the planned Teensy 4.1 port: the filter logic, settings, calibration, outputs, web requests, and in `core/drivers/` the TM210, UM980 / UM982 and ZED-F9P drivers), `port/pico/` (the Pico side of `core/port/`), `app/` (main loop on core 0, core 1's loop around the filter, web server, pins), `drivers/` (Pico SDK drivers: UART DMA, BMP581, TF-Luna, pulse input, flow I/O, W5500, the access point's DHCP/DNS servers, the INSLIB build), `tools/` (host tests, logging and decoding scripts), `link/` (linker override that puts the filter in SRAM) |
+| `firmware/esp32p4_flow/` | Optical flow on an ESP32-P4 (ESP-IDF, Waveshare ESP32-P4-ETH with the OV9281): a benchmark and a 100 fps camera app that sends `flow_link` frames over Ethernet, as a possible replacement for the front unit's SBC. [Its README](firmware/esp32p4_flow/README.md) has the measurements |
 | `pi/flow/` | Optical-flow program for the Raspberry Pi (C++17, C++20 for the libcamera build; OpenCV and libcamera from the OS). `python/` is the first version, kept as a reference |
 | `hardware/` | 3D-printed parts in OpenSCAD: the front camera unit's boxes, with their dimensions, clearance checks and STL export |
 | `geoid/` | Source geoid grid SWEN17_RH2000 (Lantmäteriet, CC0) and its README |

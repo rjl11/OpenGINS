@@ -174,7 +174,7 @@ python3 firmware/tools/ble_bench.py --url http://<unit address> --secs 20
 
 ## Host tests
 
-Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, the NTRIP client protocol, AgOpenGPS PGN, clock sync, GNSS time (UTC from the PPS), NTP server packets, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
+Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, the NTRIP client protocol, AgOpenGPS PGN, clock sync, GNSS time (UTC from the PPS), NTP server packets, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the main-loop load meter (`app/cpu_load.h`, with SysTick stood in by `firmware/tools/host/cpu_load/`), the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
 
 ```bash
 sh firmware/tools/run_host_tests.sh
@@ -200,6 +200,18 @@ pi/flow/build/test_flow
 ```
 
 The Pi needs no submodules, so a plain `git clone` is enough there. See [pi/flow/README.md](pi/flow/README.md) for the camera, the trigger wiring and running it.
+
+## ESP32-P4 optical-flow camera
+
+`firmware/esp32p4_flow/` holds two ESP-IDF projects, built apart from the Pico firmware: the flow benchmark in that folder and the camera app in its `cam/`. They need ESP-IDF 6.2 with the `esp32p4` target (EIM install on Windows), and an extra defaults file for the chip revision (`sdkconfig.defaults.rev1` for v1.x, `.rev3` for v3.x). In PowerShell, after activating ESP-IDF:
+
+```powershell
+cd firmware/esp32p4_flow/cam
+idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;../sdkconfig.defaults.rev1" build
+idf.py -p COMx flash
+```
+
+Delete `sdkconfig` after changing a defaults file or the revision. The first camera build fetches `esp_video`, `esp_cam_sensor` and `ip101` into `cam/managed_components/`. Running, the tools and the boot self-tests: [firmware/esp32p4_flow/README.md](firmware/esp32p4_flow/README.md).
 
 ## u-blox configuration dumps
 

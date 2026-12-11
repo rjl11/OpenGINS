@@ -8,6 +8,7 @@ The Pico firmware's modules and drivers. This loads with the root `CLAUDE.md` (a
 - `firmware/port/pico/`: the Pico's side of that layer (`port_impl.h`, the PPS interrupt `port_pps.c`, the flash records `flash_rec.c`), the CMake library `port`.
 - `firmware/app/`: the Pico-only code: `main.c`, `nav_core1.c`, `roof_imu.c`, `cpu_load.h`, `die_temp.c`, `mem_stats.c`, `fault_guard.c`, `reset_reason.c`, `field_io.c`, `usb_log.c`, `sd_log.c`, `ntrip.c`, `ntrip_net_lwip.c`, `ntrip_net_w5500.c`, `eth.c`, `eth_netif.c`, `radio.c`, `bt/`, `web/web.c`, `web/front_wifi.c`, `web/ntp_wifi.c`, `web/www/` and `lwipopts.h`.
 - `firmware/drivers/`: the Pico SDK drivers (below).
+- `firmware/esp32p4_flow/`: not Pico code. ESP-IDF projects for optical flow on an ESP32-P4, with their own `CLAUDE.md`; nothing in this file applies to them.
 - `firmware/tools/host/`: the host side of the port layer for the host tests (`port_impl.h`, `uart_dma.h`, the RAM-backed `flash_rec_host.c`).
 
 ## Core and port layer
