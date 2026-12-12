@@ -199,6 +199,7 @@ typedef enum {
     W5500_TCP_CONNECTING,  /* SYN sent, no answer yet                      */
     W5500_TCP_ESTABLISHED,
     W5500_TCP_PEER_CLOSED, /* the peer sent FIN; received bytes still readable */
+    W5500_TCP_LISTENING,   /* a server socket waiting for its client   */
 } w5500_tcp_state_t;
 
 /* Why a connection ended (w5500_tcp_poll()). */
@@ -217,6 +218,19 @@ int w5500_tcp_connect(w5500_t *w, unsigned s, uint16_t local_port, const uint8_t
 /* The socket's state; *end (may be NULL) gets why it is CLOSED once it was
  * connecting or connected. Reads Sn_SR and Sn_IR. */
 w5500_tcp_state_t w5500_tcp_poll(w5500_t *w, unsigned s, w5500_tcp_end_t *end);
+
+/* Opens socket s as a TCP server on port (LISTEN). The socket itself
+ * becomes the connection when a client comes (w5500_tcp_poll() then says
+ * ESTABLISHED); after it ends, listen again. Keep-alive as for connect.
+ * Datasheet 4.2, Sn_CR LISTEN. */
+int w5500_tcp_listen(w5500_t *w, unsigned s, uint16_t port, uint8_t keepalive_5s);
+
+/* The connected peer's address and port (Sn_DIPR, Sn_DPORT). */
+void w5500_tcp_peer(w5500_t *w, unsigned s, uint8_t ip[4], uint16_t *port);
+
+/* Bytes w5500_tcp_send() takes now: 0 while the previous send has not been
+ * taken (SEND_OK), else the TX buffer's free size (Sn_TX_FSR). */
+uint16_t w5500_tcp_room(w5500_t *w, unsigned s);
 
 /* Queues len bytes and issues SEND. W5500_E_BUSY while the previous send
  * has not been taken (SEND_OK) or the TX buffer has no room for len;

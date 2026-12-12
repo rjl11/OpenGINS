@@ -231,6 +231,7 @@ static const float_field_t k_onoff[] = {
     FF("nmea_usb", nmea_usb),
     FF("nmea_eth", nmea_eth),
     FF("ntp_server", ntp_server),
+    FF("net_console", net_console),
     FF("sd_log", sd_log),
     FF("sd_raw_imu", sd_raw_imu),
     FF("sd_raw_gnss", sd_raw_gnss),
@@ -387,6 +388,16 @@ static const char *apply_field(settings_t *s, const char *key, const char *val, 
         }
         if (rate) s->nmea_rate_hz = (uint8_t)x;
         else s->nmea_eth_port = (uint16_t)x;
+        return NULL;
+    }
+    if (strcmp(key, "net_console_port") == 0) {
+        char *end = (char *)val;
+        unsigned long x = (*val >= '0' && *val <= '9') ? strtoul(val, &end, 10) : 0;
+        if (x == 0 || *end != '\0' || x > 65535u) {
+            snprintf(err, cap, "Network console port: 1 .. 65535");
+            return err;
+        }
+        s->net_console_port = (uint16_t)x;
         return NULL;
     }
     if (strcmp(key, "antenna") == 0) {
@@ -688,6 +699,8 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_str(w, "nmea_eth", s->nmea_eth ? "on" : "off");
     jw_int(w, "nmea_eth_port", s->nmea_eth_port);
     jw_str(w, "ntp_server", s->ntp_server ? "on" : "off");
+    jw_str(w, "net_console", s->net_console ? "on" : "off");
+    jw_int(w, "net_console_port", s->net_console_port);
     jw_str(w, "sd_log", s->sd_log ? "on" : "off");
     jw_str(w, "sd_raw_imu", s->sd_raw_imu ? "on" : "off");
     jw_str(w, "sd_raw_gnss", s->sd_raw_gnss ? "on" : "off");

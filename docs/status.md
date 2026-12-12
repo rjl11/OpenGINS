@@ -57,9 +57,9 @@ The tiles below the cards; the platform's most important ones come first.
 | Tile | Shows |
 |---|---|
 | IMU | **OK** with its rate (about 800 Hz) and temperature, or its start-up state and error. |
-| GNSS receiver | **OK** with the model (UM980 / UM982 at 20 Hz, ZED-F9P at 10 Hz) and the rate, or its start-up state and error. |
+| GNSS receiver | **OK** with the model (UM980 / UM982 at 20 Hz, ZED-F9P at 10 Hz), the rate and the receiver's temperature, or its start-up state and error. |
 | GNSS heading | Dual antenna only: the heading between the antennas, its fix and its 1-sigma. |
-| Barometer | **OK** with rate and pressure, **missing** (switched on but not found on I2C), **no data** (found but sending nothing) or **off**. |
+| Barometer | **OK** with rate, temperature and pressure, **missing** (switched on but not found on I2C), **no data** (found but sending nothing) or **off**. |
 | Magnetometer | **OK** with the field strength and whether the yaw points at true or magnetic north; **withheld** or **untrusted** with the reason (for example no GNSS position yet for the field model, on the pole a field that doesn't match the model, or re-learning the calibration after a move); **off**. |
 | Wheel speed | Pulse rate on input A, or **no pulses**, or **off**. |
 | Optical flow | Frames per second from the camera, **no link** (the Pi sends nothing), **no frames** (linked but no camera frames) or **off**. |
@@ -86,7 +86,7 @@ The top line shows the firmware version, the platform in effect, the uptime and 
 
 | Card | What it holds |
 |---|---|
-| GNSS | Receiver state and error, the log rate, CRC errors, PPS edges, the receiver's NMEA lines (GSA / GSV for SW Maps). Model, firmware build and antenna mode. The last fix: type, satellites, HDOP, correction age, time source (`pps` when the time comes from the PPS edge, else `arrival`), position, ellipsoid and sea-level heights, the receiver's undulation, and 1-sigma per axis. |
+| GNSS | Receiver state and error, the log rate, CRC errors, PPS edges, the receiver's NMEA lines (GSA / GSV for SW Maps). Model, firmware build and antenna mode. The receiver's temperature (UM98x also its supply voltages, ZED-F9P its CPU load). The last fix: type, satellites, HDOP, correction age, time source (`pps` when the time comes from the PPS edge, else `arrival`), position, ellipsoid and sea-level heights, the receiver's undulation, and 1-sigma per axis. |
 | GNSS heading | Dual antenna only: heading, its sigma, pitch, fix, the baseline length and its median, and how many headings were used or gated out (baseline gate on the Config tab). |
 | Filter (INSLIB) | Mode, attitude source, antenna mode, the time per filter update (mean / max µs, of the 1250 µs between IMU samples), stack use, samples dropped from the queues to core 1, filter restarts, IMU age and losses. Attitude with sigmas, standing still, position, velocity (north, east, down), height above the start, the estimated gyro and accelerometer biases, and the count of each measurement fused (`epochs`). |
 | Position (outputs) | What the outputs send: source, position, heights, antenna or ground point. For the ground point also the antenna height, whether it is tilted, the cab-roll values (tractor), the tilt, the attitude sigma against its limit, and the antenna's own position. |

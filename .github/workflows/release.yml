@@ -1,7 +1,9 @@
 # A version tag (v*) builds the firmware with build.yml (all configurations,
-# the SRAM check and the host tests) and publishes a GitHub release with one
-# .uf2: the tractor build (single antenna, other options at their defaults)
-# for AgOpenGPS / AgOpenWeb, named opengins-<tag>-AOG.uf2. Only the two
+# the SRAM check and the host tests) and publishes a GitHub release with the
+# tractor build (single antenna, other options at their defaults) for
+# AgOpenGPS / AgOpenWeb, named opengins-<tag>-AOG.uf2, and the partition
+# table for the network update, opengins-<tag>-partition-table.uf2, copied
+# to the BOOTSEL drive once before the first install (BUILDING.md). Only the two
 # newest releases are kept; older ones are deleted, but their tags stay.
 name: release
 
@@ -33,10 +35,11 @@ jobs:
           name: firmware-tractor
           path: artifacts
 
-      - name: Name the .uf2 after the tag
+      - name: Name the .uf2 files after the tag
         run: |
           mkdir -p release
           cp artifacts/app.uf2 "release/opengins-${TAG}-AOG.uf2"
+          cp artifacts/partition_table.uf2 "release/opengins-${TAG}-partition-table.uf2"
           ls -l release
 
       - name: Create the release

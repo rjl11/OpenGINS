@@ -45,6 +45,8 @@ Over the open access point (`OpenGINS`, 192.168.4.1) the unit takes only Hold an
 
 **What you do:** nothing special; leave the unit still now and then. The temperature slope needs data over a span of at least 3 °C. A cold start and the warm-up after it give that span quickly.
 
+**TM210: the temperature slope is off for now.** Its temperature reading after power-on is not yet understood (it starts about 14 °C below the room and climbs for half an hour), so the TM210 gets the mean bias of all still periods and no temperature correction. The calibration page says so. The ISM330DHCX keeps its slope.
+
 **Used as:** the bias goes to the filter as its fixed gyro bias, and each sample is corrected for the temperature slope. The filter still estimates the remaining bias itself.
 
 ## Accelerometer

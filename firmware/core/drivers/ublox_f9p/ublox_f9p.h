@@ -85,6 +85,10 @@ typedef struct {
     uint32_t naks;
     uint32_t rtcm_frames;   /* RTCM frames queued for UART1                 */
     uint32_t rtcm_dropped;  /* refused: not in RUN, or the TX ring full     */
+    bool     temp_valid;    /* from MON-SYS, polled in RUN (HPG 1.50+)      */
+    float    temp_c;        /* receiver temperature, ±2 °C                  */
+    uint8_t  cpu_load_pct;  /* MON-SYS cpuLoad                              */
+    uint64_t temp_t_us;     /* arrival of the last MON-SYS                  */
 } f9p_stats_t;
 
 typedef struct {
@@ -125,6 +129,9 @@ typedef struct {
 
     rtcm_msm_t msm;
     uint8_t   tx[600];      /* a CFG-VALSET of 63 items is 516 bytes         */
+
+    uint64_t  sys_next_us;  /* next MON-SYS poll                            */
+    unsigned  sys_unanswered; /* polls without a reply; stops at 3        */
 
     uint64_t  rate_win_end_us;
     uint32_t  rate_count;

@@ -77,6 +77,7 @@ INC="-I $C -I $C/drivers/um980 -I $C/drivers/tm210 $P -I common"
 t test_ins_glue         $T/test_ins_glue.c $C/ins_glue.c
 t test_position         $T/test_position.c $C/position.c $C/ins_glue.c $C/settings.c $C/rtcm_src.c                         $C/ground_point.c $C/lidar_range.c $T/host/flash_rec_host.c
 t test_log_rec          $T/test_log_rec.c $C/log_rec.c
+t test_log_fan          $T/test_log_fan.c $C/log_fan.c $C/log_rec.c
 
 INC="-I $C -I common"
 t test_front_link       $T/test_front_link.c $C/front_link.c $C/clock_sync.c

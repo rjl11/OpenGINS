@@ -121,7 +121,8 @@ bool eth_up(void);
 #define ETH_NTRIP_SOCK 6u
 
 struct w5500;
-/* The chip, for the NTRIP client's socket ETH_NTRIP_SOCK only, while
+/* The chip, for the NTRIP client's socket ETH_NTRIP_SOCK and the network
+ * console's (NET_CONSOLE_W5500_SOCK, net_console.h) only, while
  * eth_up() and driven through its own sockets (ETH_STACK=sockets); else
  * NULL. Setting the chip up again (new addresses, a reset) closes that
  * socket. */

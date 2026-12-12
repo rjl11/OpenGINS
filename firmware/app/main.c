@@ -52,6 +52,9 @@
 #include "position.h"
 #include "fault_guard.h"
 #include "reset_reason.h"
+#if APP_OTA
+#include "ota.h"
+#endif
 #include "settings.h"
 #include "tfluna.h"
 #include "tm210.h"
@@ -64,6 +67,7 @@
 #include "um980.h"
 #include "log_rec.h"
 #include "sd_log.h"
+#include "net_console.h"
 #include "usb_log.h"
 #if APP_BT_BUILT
 #include "bt/bt_nus.h"
@@ -359,6 +363,9 @@ static bool s_settings_from_flash;
 /* Wi-Fi and the web server run this boot: always in WEB_MODE=always, in
  * WEB_MODE=switch only when GPIO22 was pulled to GND at boot. */
 static bool s_web_on;
+/* lwIP runs this boot (the web server started): the network console
+ * listens on it too. */
+static bool s_lwip_up;
 #endif
 
 static void nav_params_from_settings(nav_params_t *p, const settings_t *s)
@@ -551,7 +558,7 @@ static void print_calib(void)
                (double)c.learned.b0[2] * DEG, (double)c.learned.sd_b0 * DEG,
                (double)c.learned.k[0] * DEG, (double)c.learned.k[1] * DEG,
                (double)c.learned.k[2] * DEG, (double)c.learned.sd_k * DEG,
-               c.learned.k_fitted ? "" : " (not fitted: span too small)",
+               c.k_off ? " (slope off for this IMU)" : c.learned.k_fitted ? "" : " (not fitted: span too small)",
                (double)c.stats.t_min_c, (double)c.stats.t_max_c, (double)c.stats.still_s,
                c.learned_bad ? "  REJECTED: " : "", c.learned_bad ? c.learned_bad : "");
     }
@@ -1176,6 +1183,32 @@ static void print_usb(uint64_t now)
     printf("\n");
 }
 
+/* The NET line: the network console (net_console.h), while it is on. */
+static void print_net(uint64_t now)
+{
+    net_console_status_t c;
+    net_console_status(&c, now);
+    if (!c.enabled) return;
+    usb_log_net_status_t u;
+    usb_log_net_status(&u);
+    printf("NET   console TCP %u (%s%s%s)", (unsigned)c.port, c.lwip ? "lwip" : "",
+           c.lwip && c.w5500 ? "+" : "", c.w5500 ? "w5500" : c.lwip ? "" : "not listening");
+    if (c.connected) {
+        printf("  client %u.%u.%u.%u on %s %lu s  %lu B/s", c.peer[0], c.peer[1], c.peer[2], c.peer[3], c.via,
+               (unsigned long)c.connected_s, (unsigned long)c.out_per_s);
+    } else {
+        printf("  no client");
+    }
+    printf("  clients %lu (replaced %lu)  skipped %lu B in %lu  text dropped %lu", (unsigned long)c.clients,
+           (unsigned long)c.replaced, (unsigned long)u.stream_skipped_bytes, (unsigned long)u.stream_skipped_units,
+           (unsigned long)u.text_dropped);
+    if (u.rtcm_frames || u.rtcm_crc_errors) {
+        printf("  rtcm %lu (crc %lu, fwd %lu)", (unsigned long)u.rtcm_frames, (unsigned long)u.rtcm_crc_errors,
+               (unsigned long)u.rtcm_forwarded);
+    }
+    printf("\n");
+}
+
 /* The SD line: the SD card log (sd_log.h), while it is on or has an error. */
 static void print_sd(void)
 {
@@ -1346,6 +1379,7 @@ static void print_status(uint64_t now, uint32_t baro_hz)
     print_eth(now);
     print_bt(now);
     print_usb(now);
+    print_net(now);
     print_sd();
     print_front(now);
     print_rtcm(now);
@@ -1685,6 +1719,9 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_str(&w, "fw_date", app_fw_date);
     jw_str(&w, "board", APP_BOARD_NAME);
     jw_str(&w, "reset", reset_reason());
+#if APP_OTA
+    ota_json(&w);
+#endif
     jw_int(&w, "uptime_s", (long long)(now / 1000000u));
     /* In effect since boot (the phone view orders its cards by it). */
     jw_str(&w, "platform", settings_platform_name(settings_platform(&s_boot_settings)));
@@ -1782,6 +1819,38 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         if (d.minutes_left >= 0) jw_int(&w, "minutes_left", d.minutes_left);
         else jw_null(&w, "minutes_left");
         jw_end(&w, '}');
+        {
+            net_console_status_t c;
+            net_console_status(&c, now);
+            usb_log_net_status_t n;
+            usb_log_net_status(&n);
+            jw_obj(&w, "console");
+            jw_bool(&w, "enabled", c.enabled);
+            jw_int(&w, "port", c.port);
+            jw_bool(&w, "lwip", c.lwip);
+            jw_bool(&w, "w5500", c.w5500);
+            jw_bool(&w, "connected", c.connected);
+            if (c.connected) {
+                char ip[16];
+                snprintf(ip, sizeof ip, "%u.%u.%u.%u", c.peer[0], c.peer[1], c.peer[2], c.peer[3]);
+                jw_str(&w, "peer", ip);
+                jw_int(&w, "peer_port", c.peer_port);
+                jw_str(&w, "via", c.via);
+                jw_int(&w, "connected_s", c.connected_s);
+            }
+            jw_int(&w, "clients", c.clients);
+            jw_int(&w, "replaced", c.replaced);
+            jw_int(&w, "bytes_out", c.bytes_out);
+            jw_int(&w, "bytes_in", c.bytes_in);
+            jw_int(&w, "out_per_s", c.out_per_s);
+            jw_int(&w, "skipped_bytes", n.stream_skipped_bytes);
+            jw_int(&w, "skipped_units", n.stream_skipped_units);
+            jw_int(&w, "text_dropped", n.text_dropped);
+            jw_int(&w, "rtcm_frames", n.rtcm_frames);
+            jw_int(&w, "rtcm_crc_errors", n.rtcm_crc_errors);
+            jw_int(&w, "rtcm_forwarded", n.rtcm_forwarded);
+            jw_end(&w, '}');
+        }
         jw_obj(&w, "usb");
         jw_bool(&w, "nmea_on", u.nmea_on);
         jw_int(&w, "nmea_sent", u.nmea_lines);
@@ -1986,6 +2055,17 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         jw_null(&w, "model");
     }
     jw_bool(&w, "dual_refused", gnss_rx_dual_refused());
+    if (gs->temp_valid) {
+        jw_num(&w, "temp_c", (double)gs->temp_c, 1);
+    } else {
+        jw_null(&w, "temp_c");
+    }
+    if (gs->supply_valid) {
+        jw_vec3(&w, "supply_v", gs->supply_v, 3);
+    }
+    if (gs->cpu_valid) {
+        jw_int(&w, "cpu_load_pct", gs->cpu_load_pct);
+    }
     if (s_have_nav) {
         jw_str(&w, "fix", glue_fix_name(s_last_nav.pos_type));
         jw_int(&w, "sv_used", s_last_nav.n_used);
@@ -2391,6 +2471,7 @@ static void publish_calib_json(void)
     }
     /* The span the slope needs, for calib.html's progress line. */
     jw_num(&w, "k_min_span_c", (double)APP_CALIB_K_MIN_SPAN_C, 1);
+    jw_bool(&w, "k_off", c.k_off);
     jw_num(&w, "still_s", (double)c.stats.still_s, 0);
     jw_int(&w, "skip_att", c.skip_att);
     jw_int(&w, "skip_temp", c.skip_temp);
@@ -2636,6 +2717,7 @@ static void apply_live(const settings_t *s)
     ntp_server_enable(&s_ntp, s->ntp_server != 0);
     sd_apply(s);
     if (s->nmea_usb != s_settings.nmea_usb) usb_nmea_apply(s);
+    net_console_apply(s);
     {
         const float k = 0.017453293f;
         const float rpy[3] = { s->front_imu_rpy_deg[0] * k, s->front_imu_rpy_deg[1] * k, s->front_imu_rpy_deg[2] * k };
@@ -2786,6 +2868,9 @@ int main(void)
     printf("\nOpenGINS demo: TM210 + UM98x or ZED-F9P + BMP581 -> INSLIB nav_suite\n");
     printf("firmware %s (%s) for %s, reset: %s (CHIP_RESET 0x%08lx)\n", app_fw_version, app_fw_date,
            APP_BOARD_NAME, reset_reason(), (unsigned long)reset_reason_raw());
+#if APP_OTA
+    ota_init(); /* the partition, and whether this boot is on trial (ota.h) */
+#endif
 
     /* Settings from flash, or the build defaults. A record that fails the
      * range check (e.g. written by an older build) is not used. */
@@ -2856,6 +2941,7 @@ int main(void)
             .ssid = s_settings.sta_ssid, .password = s_settings.sta_password,
             .ap_ssid = APP_WIFI_AP_SSID, .ap_fallback_s = APP_WIFI_AP_FALLBACK_S,
             .hostname = APP_WEB_HOSTNAME,
+            .console_port = s_settings.net_console ? s_settings.net_console_port : 0,
         };
         uint64_t t_web = time_us_64();
         bool web_ok = web_init(&web_cfg);
@@ -2867,6 +2953,7 @@ int main(void)
 #endif
         config_web_init();
         config_web_publish(&s_settings, &s_boot_settings, s_settings_from_flash, NULL);
+        s_lwip_up = web_ok;
         if (web_ok) {
             /* Its session waits for a network; started by the settings. */
             ntrip_client_init(rtcm_from_ntrip);
@@ -2876,7 +2963,13 @@ int main(void)
         printf("[web] init %s in %lu ms\n", web_ok ? "done" : "failed",
                (unsigned long)((time_us_64() - t_web) / 1000u));
     }
+    net_console_init(s_lwip_up);
+#else
+    net_console_init(false);
 #endif
+    /* The USB port's stream on TCP (plans/network-serial-port.md): on lwIP
+     * when it runs, on the W5500's own socket when Ethernet is up. */
+    net_console_apply(&s_settings);
 
 #if APP_BT_BUILT
     /* Bluetooth to SW Maps on the survey pole, with or without Wi-Fi; also
@@ -3152,6 +3245,7 @@ int main(void)
             }
         }
         log_rec_poll(now);
+        worked |= net_console_poll(now);
         worked |= usb_log_poll(now);
         worked |= sd_log_poll(now);
         worked |= eth_poll(now);
@@ -3198,6 +3292,10 @@ int main(void)
         if (s_ntrip_on) {
             worked |= ntrip_client_poll(now);
         }
+#if APP_OTA
+        /* Also with the web server off at run time: the buy must happen. */
+        worked |= ota_poll(now);
+#endif
         if (s_reboot_at != 0 && now >= s_reboot_at) {
             printf("[config] reboot\n");
             watchdog_reboot(0, 0, 0);

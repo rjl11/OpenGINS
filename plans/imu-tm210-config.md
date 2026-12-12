@@ -114,6 +114,22 @@ The library calls bits 26–31 "unused, must be 0", but bits 26–28 clearly do 
   - The user guide gives more reasons not to send them. A power loss during CalibB's 20 s flash write "may result in unrecoverable damage" ("Boot Mode"), and its success report (Calibration object type 0x14) asks for a power cycle afterwards ("Calibration").
   - The TM210 also sends Calibration objects (CMD 23) back as status reports, but only after a calibration command, so the parser never expects them.
 - **Status object (CMD 22):** answered on request while Status output was off (17.8 °C, internal rate 802 Hz, QoS 5).
+- **The Status temperature reads low after power-on and warms up with τ ≈ 7–8 min** (2026-12-12). Two tests:
+  - Morning: after a night powered off, in a 22 °C room, the TM210 showed about 15 °C on the status page while the BMP581 showed 22 °C.
+  - Afternoon, logged (Pico on flow, unit off for a couple of hours, everything at room temperature; `/status.json` every 2 s for 45 min): the BMP581 and the RP2350 die sensor agreed at power-on (21.3 and 20.6 °C).
+
+    | After power-on | 0 s | 4 s | 60 s | 5 min | 10 min | 20 min | 30 min | 45 min |
+    |---|---|---|---|---|---|---|---|---|
+    | TM210 Status | 7.4 | 10.6 | 12.0 | 14.4 | 16.4 | 18.8 | 19.7 | 20.0 |
+    | BMP581 | 21.3 | 21.3 | 21.4 | 21.6 | 22.1 | 22.9 | 23.7 | 23.7 |
+    | TM210 − BMP581 | −13.9 | −10.7 | −9.4 | −7.2 | −5.7 | −4.1 | −4.0 | −3.7 |
+    | QoS | 0 | 2 | 4 | 4 | 5 | 5 | 5 | 5 |
+
+  - The first sample (QoS 0) and the 3 °C step to the next are start-up values. From 4 s on, the gap to the BMP581 closes as a first-order curve with τ ≈ 7–8 min (fitted from the 5 and 10 min points), and QoS reaches 5 at about 10 min.
+  - **Two readings fit this, and the data can't tell them apart:**
+    - **Offset plus self-heating:** the sensor reads about 14 °C low, and the TM210 (0.4 W in a 46 g aluminium case) warms itself by about 10 °C above the air, with that time constant. Then the reported temperature tracks the real one with a constant offset, and the gyro-bias fit (`imu_calib.c`) is unaffected: it uses only changes.
+    - **A slow-settling value:** the reported figure starts low and creeps toward a few degrees below the real temperature, which barely changes. Then the 10–13 °C rise at every start-up is not physical, and the fit can mistake drift in time for a temperature slope.
+  - **The test that decides:** after 30 min of running, measure the TM210's case with a contact thermometer, or put it in a fridge and log a full cool-down and warm-up. A case near the air temperature means the second reading. About 10 °C above it means the first. Until then, treat the TM210 temperature as an uncalibrated figure with a start-up transient; see [imu-auto-calibration.md](imu-auto-calibration.md), "Fit".
 - **`Ep_Combo` (CMD 43)** is a packed set of integers: gyro in 1e-5 rad/s, acc in 1e-5 g with the library's 1 g = 9.794 m/s², plus QoS, temperature and rate. It is not used. Raw (CMD 41, float32) keeps full resolution and is what [imu-tm210.md](imu-tm210.md) is built on.
 - **Start-up:** Auto boot gives a 3.2 s cold start, and Static boot 10–30 s. The TM210 answers requests even during its silent time.
   - The TM3xx user guide ("Boot Mode", "Opening the Device") gives longer figures. Static boot needs 30 s of stillness with silent time 0, or silent time + 10 s. In Static or Auto mode the module "may ignore" commands for 13.5–30 s after power-on.

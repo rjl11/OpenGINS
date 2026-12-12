@@ -12,6 +12,10 @@
 
 #include "app_config.h"
 
+#if APP_OTA
+#include "ota.h" /* POST /update */
+#endif
+
 #if APP_BOARD_HAS_WIFI
 /* Pico 2 W: lwIP on the CYW43439, run in the background by
  * pico_cyw43_arch_lwip_threadsafe_background, so shared data is taken under
@@ -129,6 +133,17 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
     (void)http_request_len;
     (void)response_uri;
     (void)response_uri_len;
+#if APP_OTA
+    if (strcmp(uri, OTA_URI) == 0) {
+        /* The UF2 is streamed into flash: no copy of the body here, and the
+         * TCP window opens only as ota_poll() writes it. */
+        if (!ota_post_begin(connection, content_len)) {
+            return ERR_VAL; /* 400; the reason is in /status.json */
+        }
+        *post_auto_wnd = 0;
+        return ERR_OK;
+    }
+#endif
     if (s_post_fn == NULL || s_post_conn != NULL || content_len < 0 ||
         content_len > WEB_POST_MAX || strlen(uri) >= sizeof s_post_uri) {
         return ERR_VAL; /* 400 */
@@ -143,6 +158,13 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 
 err_t httpd_post_receive_data(void *connection, struct pbuf *p)
 {
+#if APP_OTA
+    if (connection != s_post_conn) {
+        for (const struct pbuf *q = p; q != NULL; q = q->next) {
+            ota_post_data(connection, q->payload, q->len);
+        }
+    }
+#endif
     if (connection == s_post_conn) {
         if (s_post_len + p->tot_len <= WEB_POST_MAX) {
             pbuf_copy_partial(p, s_post_body + s_post_len, p->tot_len, 0);
@@ -157,6 +179,12 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p)
 
 void httpd_post_finished(void *connection, char *response_uri, u16_t response_uri_len)
 {
+#if APP_OTA
+    if (ota_post_finished(connection, s_post_reply, sizeof s_post_reply, &s_post_reply_len)) {
+        snprintf(response_uri, response_uri_len, "%s", POST_REPLY_URI);
+        return;
+    }
+#endif
     if (connection != s_post_conn) {
         return; /* 404 */
     }
@@ -202,6 +230,23 @@ static void mdns_txt(struct mdns_service *service, void *userdata)
 {
     (void)userdata;
     mdns_resp_add_service_txtitem(service, "path=/", 6);
+}
+
+static void mdns_no_txt(struct mdns_service *service, void *userdata)
+{
+    (void)service;
+    (void)userdata;
+}
+
+/* The web page and the network console (net_console.h) on one netif. The
+ * console's record keeps the port of the boot. */
+static void mdns_services(struct netif *nif)
+{
+    mdns_resp_add_service(nif, s_cfg.hostname, "_http", DNSSD_PROTO_TCP, 80, mdns_txt, NULL);
+    if (s_cfg.console_port != 0) {
+        mdns_resp_add_service(nif, s_cfg.hostname, "_opengins-console", DNSSD_PROTO_TCP, s_cfg.console_port,
+                              mdns_no_txt, NULL);
+    }
 }
 
 #if APP_BOARD_HAS_WIFI
@@ -265,7 +310,7 @@ static void start_ap(uint64_t now, const char *why)
     dhcp_server_init(&s_dhcp, ap_netif(), &ip, &mask);
     dns_server_init(&s_dns, ap_netif(), &ip);
     mdns_resp_add_netif(ap_netif(), s_cfg.hostname);
-    mdns_resp_add_service(ap_netif(), s_cfg.hostname, "_http", DNSSD_PROTO_TCP, 80, mdns_txt, NULL);
+    mdns_services(ap_netif());
     cyw43_arch_lwip_end();
 
     s_info.state = WEB_WIFI_AP;
@@ -300,7 +345,7 @@ bool web_init(const web_config_t *cfg)
     cyw43_arch_lwip_begin();
     netif_set_hostname(sta_netif(), s_cfg.hostname);
     mdns_resp_add_netif(sta_netif(), s_cfg.hostname);
-    mdns_resp_add_service(sta_netif(), s_cfg.hostname, "_http", DNSSD_PROTO_TCP, 80, mdns_txt, NULL);
+    mdns_services(sta_netif());
     cyw43_arch_lwip_end();
 
     s_ap_deadline = now + (uint64_t)s_cfg.ap_fallback_s * 1000000u;
@@ -431,7 +476,7 @@ void web_poll(uint64_t now)
     if (nif != NULL && !s_mdns_eth) {
         /* Announced again by lwIP on link and address changes. */
         mdns_resp_add_netif(nif, s_cfg.hostname);
-        mdns_resp_add_service(nif, s_cfg.hostname, "_http", DNSSD_PROTO_TCP, 80, mdns_txt, NULL);
+        mdns_services(nif);
         s_mdns_eth = true;
         printf("[web] mDNS %s.local on Ethernet\n", s_cfg.hostname);
     }

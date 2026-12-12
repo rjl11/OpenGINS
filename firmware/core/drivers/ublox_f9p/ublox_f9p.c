@@ -18,6 +18,9 @@
 #define CFG_RETRIES         3u
 #define BAUD_SETTLE_US      50000u
 #define RUN_SILENCE_US      5000000u
+#define SYS_FIRST_US        2000000u   /* first MON-SYS poll in RUN         */
+#define SYS_PERIOD_US       10000000u
+#define SYS_MAX_UNANSWERED  3u
 #define MAX_PROVISIONS      2u
 /* NAV-HPPOSLLH follows its NAV-PVT within a few ms; past this the epoch goes
  * out without it. */
@@ -173,6 +176,12 @@ static void handle_frame(f9p_t *g, uint64_t t_rx)
             ubx_valget_compare(p, len, &g->target[first], n, &g->seen, &g->bad)) {
             g->got_reply = true;
         }
+    } else if (cls == UBX_CLS_MON && id == UBX_MON_SYS) {
+        if (ubx_decode_mon_sys(p, len, &g->stats.temp_c, &g->stats.cpu_load_pct)) {
+            g->stats.temp_valid = true;
+            g->stats.temp_t_us = t_rx;
+            g->sys_unanswered = 0;
+        }
     } else if (cls == UBX_CLS_MON && id == UBX_MON_VER && g->state == F9P_ST_DETECT) {
         if (ubx_decode_mon_ver(p, len, g->fwver, sizeof g->fwver, g->mod, sizeof g->mod)) {
             g->identified = true;
@@ -194,6 +203,8 @@ static void enter_run(f9p_t *g, uint64_t now)
     g->ready_valid = false;
     g->last_rx_us = now;
     rtcm_msm_init(&g->msm);
+    g->sys_next_us = now + SYS_FIRST_US;
+    g->sys_unanswered = 0;
     set_state(g, F9P_ST_RUN, now);
 }
 
@@ -413,9 +424,23 @@ static void obs_step(f9p_t *g)
     }
 }
 
+/* MON-SYS for the receiver temperature: a poll every 10 s rather than a
+ * configured output, so the target list (and every provisioned board) stays
+ * as it is. HPG 1.13 has no MON-SYS: polling stops after 3 polls without a
+ * reply until the next detection. */
+static void sys_step(f9p_t *g, uint64_t now)
+{
+    if (g->sys_unanswered >= SYS_MAX_UNANSWERED || now < g->sys_next_us) return;
+    if (send_frame(g, ubx_build(g->tx, sizeof g->tx, UBX_CLS_MON, UBX_MON_SYS, NULL, 0))) {
+        g->sys_unanswered++;
+        g->sys_next_us = now + SYS_PERIOD_US;
+    }
+}
+
 static void step_run(f9p_t *g, uint64_t now)
 {
     obs_step(g);
+    sys_step(g, now);
     if (now - g->last_rx_us > RUN_SILENCE_US) {
         if (g->cfg.verbose) printf("[f9p] silent for 5 s, detecting again\n");
         g->baud_idx = 0;

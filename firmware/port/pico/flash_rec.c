@@ -47,7 +47,9 @@ static uint32_t crc32(const void *data, size_t len)
  * there, else NULL. */
 static const header_t *read_rec_as(const flash_rec_t *r, uint32_t offset, uint16_t version, uint16_t size)
 {
-    const header_t *h = (const header_t *)(XIP_BASE + offset);
+    /* Untranslated: with the partition table (app/ota.h) only the running
+     * partition is mapped at XIP_BASE, and these sectors are outside it. */
+    const header_t *h = (const header_t *)(XIP_NOCACHE_NOALLOC_NOTRANSLATE_BASE + offset);
     if (h->magic != r->magic || h->version != version || h->size != size || size > FLASH_REC_MAX_PAYLOAD) {
         return NULL;
     }

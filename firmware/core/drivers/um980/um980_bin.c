@@ -231,3 +231,17 @@ void um980_bin_decode_stadop(const uint8_t *frame, float *pdop, float *hdop)
     *pdop = rd_f32(p + 8);
     *hdop = rd_f32(p + 20);
 }
+
+bool um980_bin_decode_hwstatus(const uint8_t *frame, float *temp_c, float supply_v[3])
+{
+    const uint8_t *p = frame + UM980_BIN_HEADER_LEN;
+    int32_t milli_c = (int32_t)rd_u32(p + 0);
+    supply_v[0] = rd_f32(p + 4);  /* DC09 */
+    supply_v[1] = rd_f32(p + 8);  /* DC10 */
+    supply_v[2] = rd_f32(p + 12); /* DC18 */
+    if (milli_c < -40000 || milli_c > 125000) {
+        return false;
+    }
+    *temp_c = (float)milli_c / 1000.0f;
+    return true;
+}

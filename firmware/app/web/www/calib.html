@@ -71,7 +71,8 @@ function progress(key,g){
     else o.push(d.chunks+" still periods"+added(d.chunks_boot)+", "+Math.round((d.still_s||0)/3600)+" h still in all.");
     if(has(d.t_min_c)){
       const span=d.t_max_c-d.t_min_c;
-      if(g.learned&&g.learned.k_fitted)o.push("Temperature slope fitted over "+n1(d.t_min_c)+" – "+n1(d.t_max_c)+" °C.");
+      if(d.k_off)o.push("Temperature slope: off for the TM210 until its temperature reading is understood; the bias is the mean of all still periods ("+n1(d.t_min_c)+" – "+n1(d.t_max_c)+" °C).");
+      else if(g.learned&&g.learned.k_fitted)o.push("Temperature slope fitted over "+n1(d.t_min_c)+" – "+n1(d.t_max_c)+" °C.");
       else o.push("Temperature slope: needs a span of "+n1(d.k_min_span_c)+" °C, so far "+n1(span)+" °C ("+n1(d.t_min_c)+" – "+n1(d.t_max_c)+" °C). A cold start or a warm-up spreads it.");
     }
   }else if(key==="acc"){

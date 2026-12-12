@@ -1,4 +1,5 @@
 #include "eth.h"
+#include "net_console.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -410,6 +411,7 @@ static void configure(void)
     }
     w5500_close(&s_w, NTP_SOCK);
     w5500_close(&s_w, ETH_NTRIP_SOCK); /* the NTRIP client sees the new gen and starts over */
+    w5500_close(&s_w, NET_CONSOLE_W5500_SOCK); /* so does the network console */
     int rc = w5500_set_net(&s_w, s_st.mac, s_ip, s_mask, s_gw);
     if (rc == W5500_OK) rc = ch_open_all();
     const char *how = "W5500 sockets";
@@ -451,10 +453,12 @@ static void start(uint64_t now)
          * broadcasts to 9999 would only fill it), the RTCM socket sends
          * nothing. The NMEA socket only sends, one datagram of about 250
          * bytes per epoch. Socket 6, the NTRIP client's TCP, gets 4 KB of
-         * window (plans/ntrip-client.md, Phase 3) and 2 KB for the request;
-         * the RX memory is all 16 KB used. */
-        .tx_kb = { 2, 0, 2, 1, 1, 1, 2, 0 },
-        .rx_kb = { 0, 4, 4, 1, 0, 1, 4, 0 }, /* socket 5: NTP, 6: NTRIP */
+         * window (plans/ntrip-client.md, Phase 3) and 2 KB for the request.
+         * Socket 7, the network console's TCP server, gets 4 KB to send
+         * (the log stream, plans/network-serial-port.md) and 2 KB for
+         * commands and RTCM; with it the RX memory is all 16 KB used. */
+        .tx_kb = { 2, 0, 2, 1, 1, 1, 2, 4 },
+        .rx_kb = { 0, 4, 4, 1, 0, 1, 4, 2 }, /* socket 5: NTP, 6: NTRIP, 7: network console */
 #endif
     };
     s_pins_used = true;

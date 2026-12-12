@@ -92,6 +92,26 @@ int main(void)
     feed_all(&r, (const uint8_t *)line, strlen(line), &last);
     CHECK(last == UM980_BIN_LINE && strcmp((const char *)r.buf, "$GPGSA,A,3,01,02*00") == 0);
 
+    /* HWSTATUS: the manual's example values (66807 -> 66.807 °C). */
+    {
+        uint8_t h[UM980_BIN_HEADER_LEN + 40];
+        memset(h, 0, sizeof h);
+        uint8_t *b = h + UM980_BIN_HEADER_LEN;
+        wr32(b, 66807u);
+        wrf(b + 4, 0.914f);
+        wrf(b + 8, 1.025f);
+        wrf(b + 12, 1.805f);
+        float t = -99.0f, v[3];
+        CHECK(um980_bin_decode_hwstatus(h, &t, v));
+        CHECK(t > 66.806f && t < 66.808f);
+        CHECK(v[0] == 0.914f && v[1] == 1.025f && v[2] == 1.805f);
+        wr32(b, (uint32_t)-12500); /* -12.5 °C */
+        CHECK(um980_bin_decode_hwstatus(h, &t, v) && t == -12.5f);
+        wr32(b, 200000u);          /* out of range: not a temperature */
+        t = 7.0f;
+        CHECK(!um980_bin_decode_hwstatus(h, &t, v) && t == 7.0f);
+    }
+
     if (s_fail == 0) printf("ok: um980_bin\n");
     return s_fail != 0;
 }

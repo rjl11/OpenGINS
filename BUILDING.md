@@ -38,7 +38,7 @@ cmake -S firmware -B firmware/build -G Ninja
 ninja -C firmware/build
 ```
 
-The outputs are `firmware/build/app.uf2` (copy to the BOOTSEL drive), `app.elf` (for SWD) and `app.dis` (disassembly, for the check below).
+The outputs are `firmware/build/app.uf2` (copy to the BOOTSEL drive), `app.elf` (for SWD), `app.dis` (disassembly, for the check below) and, with `OTA=on`, `partition_table.uf2` (below, "Flash").
 
 ### Build options
 
@@ -55,6 +55,7 @@ Pass them on the `cmake -S` line with `-D<option>=<value>`. Change one by runnin
 | `WIFI_MODE` | `auto`, `sta`, `ap` | Join a network and fall back to the open access point `OpenGINS` (192.168.4.1) if it hasn't joined within 30 s; station only; or the access point from boot |
 | `WIFI_STA_SSID` | see `firmware/CMakeLists.txt` | Network to join |
 | `WIFI_STA_PASSWORD` | empty (open network) | Password for that network |
+| `OTA` | `on` (with the web server), `off` | Firmware update over the network (`plans/ota-update.md`): the image is flagged try-before-you-buy and hashed, runs from an A/B partition and takes a new UF2 on `POST /update`; the build also writes `partition_table.uf2`. Such an image starts only from the BOOTSEL drive, `picotool load -x` or the update itself, not after an SWD write: use `OTA=off` for SWD. `WEB_MODE=off` builds `OTA=off` |
 | `APP_CORE0_OPT` | `-O2` (also `-O3`, `-Os`) | Optimisation of core 0's own sources; the core 1 path stays at `-O3`. On the bench core 0 ran at about 15.5 % load at `-O2`, 20 % at `-O3` and 38 % at `-Os` (reasons in `firmware/CMakeLists.txt`) |
 
 Example, a tractor build for a UM982 with two antennas, joining your own network:
@@ -101,7 +102,31 @@ picotool load -x firmware/build/app.uf2
 
 `picotool load -f -x` is meant to reboot a running app into BOOTSEL first. On our bench it sometimes rebooted straight back into the app and the load failed; then use BOOTSEL or SWD.
 
+### Partition table, once per unit
+
+An `OTA=on` build runs from one of two partitions, A and B (`firmware/link/partition_table.json`, `plans/ota-update.md`). Install the table once over USB, then the firmware:
+
+```bash
+picotool load firmware/build/partition_table.uf2
+picotool reboot -u
+picotool load -x firmware/build/app.uf2
+```
+
+Or copy `partition_table.uf2` to the BOOTSEL drive, wait for the drive to come back (hold BOOTSEL and replug if it doesn't), and copy `app.uf2`. The settings, IMU calibration and pole mount stay: they are at the end of the flash, outside the table. Without the table an `OTA=on` image still runs, but `ota.why` in `/status.json` says the update is unavailable.
+
+### Over the network
+
+With the table installed and the unit on the station network (an update over the open access point is refused):
+
+```bash
+python firmware/tools/ota_upload.py opengins.local firmware/build/app.uf2
+```
+
+or the "Firmware update" card at the bottom of the config page. The UF2 goes into the partition not running; the unit reboots into it and keeps it once its main loop has run 4 s. If the new image faults or hangs before that, the previous one boots again. The tool prints the firmware and partition before and after. While the flash is written the filter output stalls for about 50 ms per 4 KB sector (estimate, not yet measured): don't update a unit in use.
+
 ### SWD with a Debug Probe
+
+SWD writes the ELF at the start of the flash, over the partition table, and an `OTA=on` image doesn't start after an SWD write: build with `-DOTA=off` (in its own build folder) for SWD. To go back to the update, install the table again over USB.
 
 With a Raspberry Pi Debug Probe (or another CMSIS-DAP probe) and Raspberry Pi's OpenOCD fork (the `rpi-common` branch; upstream OpenOCD 0.12.0 has no RP2350 target):
 
@@ -139,6 +164,12 @@ A long, unattended recording on a Linux host with the Pico on its USB (stop it w
 sudo nohup python3 firmware/tools/field_log.py record /dev/serial/by-id/usb-Raspberry_Pi_Pico_*-if00 -o log.bin -q --every 60 > log.txt 2>&1 < /dev/null &
 ```
 
+The same stream is on the network console, TCP 9900 over Wi-Fi or the W5500 (web setting "Network console", on by default; `plans/network-serial-port.md`): `nc <address> 9900` or PuTTY (raw) for the text, and `field_log.py` takes a pyserial URL instead of a port. The log is one for USB and the console: `log off` from either (also field_log.py stopping) ends it for both.
+
+```bash
+python firmware/tools/field_log.py record socket://opengins.local:9900 -o log.bin
+```
+
 ### Log tools
 
 **SD card logs** (`plans/sd-card-logging.md`; web setting "SD log"): take the card out and give `field_log.py` the files of one log in order. They are read as one stream, the same records as the USB log plus the raw ones:
@@ -171,6 +202,10 @@ python firmware/tools/inslib_replay_plot.py temp/replay.png temp/replay/log_gnss
 ```bash
 python3 firmware/tools/ble_bench.py --url http://<unit address> --secs 20
 ```
+
+### Wi-Fi throughput
+
+`firmware/tools/wifi_iperf/` is a separate Pico 2 W program, not part of the firmware: it joins the network and runs an iperf2 TCP server, nothing else, so the link is measured on its own. Build, options, the iperf commands and the results are in its `README.md`: on 2026-12-12 about 22 Mbit/s each way with an 8 × MSS window, 15–16 Mbit/s with the firmware's 4 × MSS (RSSI −61 dBm). With the firmware itself, parallel downloads of `config.html` give a rough figure (11 Mbit/s with four at once).
 
 ## Host tests
 

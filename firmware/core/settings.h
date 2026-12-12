@@ -40,9 +40,10 @@
  * up to the NTP server; the SD log fields took its tail padding) and
  * version 17 (260 bytes, up to the SD file size) and version 18 (264 bytes,
  * up to the raw observation rate; the NTRIP switches took its tail padding)
- * are read with the newer fields at their defaults.
+ * and version 19 (480 bytes, up to the NTRIP password) are read with the
+ * newer fields at their defaults.
  * (platform_p1 was added without a bump: see there.) */
-#define SETTINGS_VERSION    19
+#define SETTINGS_VERSION    20
 #define SETTINGS_V1_SIZE    140u
 #define SETTINGS_V2_SIZE    160u
 #define SETTINGS_V3_SIZE    164u
@@ -65,6 +66,7 @@
 #define SETTINGS_V17_SIZE   260u
 #define SETTINGS_V18_SIZE   264u
 #define SETTINGS_V18_FIELDS 261u /* where ntrip_on starts: v18's bytes past it are padding */
+#define SETTINGS_V19_SIZE   480u
 
 /* settings_t.nmea_rate_hz: the rates allowed, each a divisor of core 1's
  * 10 Hz publish or a multiple of it whose period divides 100 ms
@@ -270,6 +272,12 @@ typedef struct {
     char ntrip_mount[SETTINGS_NTRIP_STR_MAX + 1];
     char ntrip_user[SETTINGS_NTRIP_STR_MAX + 1];
     char ntrip_pass[SETTINGS_NTRIP_STR_MAX + 1];
+    /* Version 20. The network console (app/net_console.h,
+     * plans/network-serial-port.md): the USB port's stream on a TCP port,
+     * on (1) or off, and the port. Applied live. Defaults APP_NET_CONSOLE,
+     * APP_NET_CONSOLE_PORT. */
+    uint8_t net_console;
+    uint16_t net_console_port;
 } settings_t;
 
 /* True when rate_hz is one of SETTINGS_NMEA_RATES. */

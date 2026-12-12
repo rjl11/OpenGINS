@@ -79,6 +79,15 @@
  * k = 0. On the bench (2026-11-15) the y bias drifted 0.01 deg/s over 3 min
  * at a constant 19.1-19.2 degC, which a fit over that span read as a slope. */
 #define APP_CALIB_K_MIN_SPAN_C      3.0f
+/* The temperature slope k for the SYD IMUs (TM210 on the roof; the front
+ * unit's TM171 is never corrected here). 0 = off: k stays 0 in the fit,
+ * a stored k is not applied, and b0 is the mean bias of all stops. Off
+ * since 2026-12-12: at a room-temperature start the TM210's Status
+ * temperature reads about 14 degC low and rises 10-13 degC over 20-30 min,
+ * and it is not yet known whether that is real self-heating
+ * (plans/imu-tm210-config.md, "The Status temperature reads low"). The
+ * ISM330DHCX keeps its slope. */
+#define APP_CALIB_TM210_TEMP_SLOPE  0
 /* Added to each chunk's white-noise variance: bias instability and what the
  * line doesn't model. Chunk-to-chunk scatter on the bench was up to about
  * 0.005 deg/s (3 chunks, 2026-11-15); a first figure, not a measurement. */
@@ -462,6 +471,11 @@
  * (settings_t.ntp_server, plans/ntp-server.md): 1 = on. It answers
  * "unsynchronised" until the PPS and an epoch give it the time. */
 #define APP_NTP_SERVER              1
+
+/* The network console (settings_t.net_console, plans/network-serial-port.md):
+ * the USB port's stream on TCP 9900, on Wi-Fi and the W5500. */
+#define APP_NET_CONSOLE             1
+#define APP_NET_CONSOLE_PORT        9900u
 
 /* The SD card log (settings_t.sd_log .., plans/sd-card-logging.md): off
  * until the bench steps pass; when on, with the raw TM210 and receiver

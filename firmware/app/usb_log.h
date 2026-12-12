@@ -38,6 +38,16 @@
  * Both need the host to raise DTR: the SDK's stdio USB reads and writes only
  * then.
  *
+ * The network console (net_console.h, plans/network-serial-port.md) is a
+ * second end of the same stream: the same text (and, for a new client, what
+ * the ring still holds of it, up to 16 KB: the ring is idle in text mode), the same log records and NMEA, the same commands and
+ * RTCM in (its own framer, the same correction source "usb"). The mode is
+ * one for both ends: "log on" from either turns the log on for both. Each
+ * end has its own cursor on the ring (log_fan.h): a slow client skips whole
+ * records (and gets a DROPPED record) instead of making USB drop. A client
+ * that joins a running log, or sends "log on" again, gets a START record of
+ * its own. The log goes off after 2 s with no host on either end.
+ *
  * Core 0 only.
  */
 #ifndef USB_LOG_H
@@ -67,6 +77,14 @@ typedef struct {
     int32_t  rtcm_age_ms;   /* since the last good frame, -1 = none    */
 } usb_log_status_t;
 
+/* The network console's end of the stream. */
+typedef struct {
+    uint32_t stream_skipped_bytes; /* log records / NMEA lines skipped: the client was slow */
+    uint32_t stream_skipped_units;
+    uint32_t text_dropped;         /* printf bytes from interrupts lost (their 256 B buffer) */
+    uint32_t rtcm_frames, rtcm_crc_errors, rtcm_forwarded, rtcm_dropped, rtcm_refused;
+} usb_log_net_status_t;
+
 void usb_log_init(void);
 
 /* Where RTCM frames read from the port go (NULL: dropped). */
@@ -87,6 +105,7 @@ bool usb_log_poll(uint64_t now);
 
 bool usb_log_on(void);
 void usb_log_status(usb_log_status_t *out, uint64_t now);
+void usb_log_net_status(usb_log_net_status_t *out);
 
 /* printf into TEXT records while some log sink takes them, on USB
  * otherwise (unless this log or NMEA mode is on). Call after a sink's types

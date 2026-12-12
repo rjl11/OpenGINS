@@ -147,6 +147,11 @@ background:var(--bg);border-top:1px solid var(--line)}
 <p class="note">Time from the receiver's PPS for computers with no internet (the front camera unit, a tablet, a UAV companion): UDP 123 on Wi-Fi and Ethernet, stratum 1 while the PPS and a fix give the time, "unsynchronised" otherwise. On the access point OpenGINS, DHCP gives clients 192.168.4.1 as their NTP server. Applies live.</p>
 <label><span>NTP server<small>off: requests are dropped</small></span><select name="ntp_server" data-name="NTP server"><option value="on">on</option><option value="off">off</option></select></label>
 </section>
+<section data-apply="live"><h2>Network console</h2>
+<p class="note">The USB port's stream on a TCP port, over Wi-Fi and Ethernet, for a laptop or phone instead of a cable: the status text (with the last 2 KB for a new client), the field log ('log on', <code>field_log.py record socket://&lt;address&gt;:9900</code>), NMEA mode, the commands and RTCM in. One client at a time; a new one replaces the old. No password, like this page. Applies live.</p>
+<label><span>network console<small>raw TCP, e.g. <code>nc &lt;address&gt; 9900</code> or PuTTY (raw)</small></span><select name="net_console" data-name="Network console"><option value="on">on</option><option value="off">off</option></select></label>
+<label data-show="netConsole"><span>TCP port</span><input name="net_console_port" inputmode="numeric" data-name="Network console port"></label>
+</section>
 <section data-apply="live"><h2>SD card log</h2>
 <p class="note">Every sensor sample, the INS output and the status text to a microSD card on SPI1 (GP14 / GP15 / GP28, CS GP9), with no computer attached: from boot for as long as the unit is powered, in files LOG00001.BIN, LOG00002.BIN, ... When the card is full the oldest LOG file is deleted; rename a file to keep it. Format the card exFAT. Take the card out to read the logs (firmware/tools/field_log.py decode). Applies live.</p>
 <label><span>SD log<small>off closes the file cleanly</small></span><select name="sd_log" data-name="SD log"><option value="off">off</option><option value="on">on</option></select></label>
@@ -182,6 +187,14 @@ background:var(--bg);border-top:1px solid var(--line)}
 <button type="button" data-a="calib_reset">IMU calibration to factory</button>
 </div>
 </section>
+<section class="maint" id="otasec" hidden><h2>Firmware update</h2>
+<p class="note" id="otanote">Writes a UF2 (built with OTA=on) into the other flash partition and reboots into it. A new image that doesn't start falls back to this one. The output stops for about half a minute.</p>
+<div class="bar">
+<input type="file" id="otafile" accept=".uf2">
+<button type="button" id="otago" disabled>Update</button>
+</div>
+<div id="otamsg"></div>
+</section>
 <script src="/common.js"></script>
 <script>
 "use strict";
@@ -216,6 +229,7 @@ const SHOW={
   /* The front unit talks over Ethernet, or over USB with the flow on. */
   front:()=>val("eth_fitted")==="on"||(val("sensor_flow")==="on"&&!platIs(/^pole$/)),
   eth:()=>val("eth_fitted")==="on",
+  netConsole:()=>val("net_console")==="on",
   nmeaEth:()=>val("eth_fitted")==="on"&&val("nmea_eth")==="on",
   baro:()=>val("sensor_baro")==="on",
   baroH:()=>!gnssHeight(),
@@ -350,8 +364,42 @@ async function readStatus(){
     n.textContent=onAp?"Over the open access point the unit only accepts Save. Join the station network for these.":MAINT_NOTE;
     n.className=onAp?"note warn":"note";
   }
+  otaStatus(st);
   update();
 }
+/* Firmware update (POST /update, plans/ota-update.md). */
+const otaSec=document.getElementById("otasec"),otaFile=document.getElementById("otafile"),
+  otaGo=document.getElementById("otago"),otaMsg=document.getElementById("otamsg");
+let otaReady=false,otaBusy=false;
+function otaSay(t,c){otaMsg.textContent=t;otaMsg.className=c||"";}
+function otaStatus(st){
+  const o=st.ota;
+  otaSec.hidden=!o;
+  if(!o||otaBusy)return;
+  otaReady=!!o.ready&&!onAp;
+  otaGo.disabled=!otaReady||!otaFile.files.length;
+  const why=onAp?"refused over the open access point: use the station network":(o.why||(o.trial?"this image is on trial for a few seconds":""));
+  otaSay("running from partition "+o.partition+(why?" · "+why:"")+(o.last?" · last update: "+o.last:"")+(o.error?" · "+o.error:""),why?"warn":"");
+}
+otaFile.addEventListener("change",()=>{otaGo.disabled=!otaReady||!otaFile.files.length;});
+otaGo.addEventListener("click",()=>{
+  const file=otaFile.files[0];
+  if(!file||!confirm("Write "+file.name+" ("+Math.round(file.size/1024)+" KB) and reboot into it?"))return;
+  otaBusy=true;otaGo.disabled=true;
+  const x=new XMLHttpRequest();
+  x.open("POST","/update");
+  x.setRequestHeader("Content-Type","application/octet-stream");
+  x.upload.onprogress=e=>{if(e.lengthComputable)otaSay("sending "+Math.round(e.loaded/1024)+" / "+Math.round(e.total/1024)+" KB…","warn");};
+  x.onload=()=>{
+    let j=null;try{j=JSON.parse(x.responseText);}catch(e){}
+    if(x.status===200&&j&&j.ok){otaSay("written to partition "+j.partition+"; rebooting…","ok");leaving=true;waitBack();return;}
+    otaBusy=false;otaGo.disabled=false;
+    otaSay("update failed: "+(j&&j.error?j.error:"HTTP "+x.status+" (the reason is in the status below)"),"bad");
+    readStatus().catch(()=>{});
+  };
+  x.onerror=()=>{otaBusy=false;otaGo.disabled=false;otaSay("upload interrupted","bad");};
+  x.send(file);
+});
 /* After a reboot: wait until the unit answers again, then reload. */
 async function waitBack(){
   const t0=Date.now();

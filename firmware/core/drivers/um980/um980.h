@@ -50,6 +50,8 @@ extern "C" {
 #define UM980_MIN_BUILD          7923u  /* UM980, MODE ROVER (manual §3.4)    */
 #define UM982_MIN_BUILD          7650u  /* UM982, MODE ROVER                  */
 #define UM982_SG36_MIN_BUILD     10979u /* UM982 20 Hz on SIGNALGROUP 3 6     */
+#define UM980_E6HAS_MIN_BUILD    11833u /* CONFIG PPP ENABLE E6-HAS (§4.30)   */
+#define UM982_E6HAS_MIN_BUILD    11826u
 
 typedef enum {
     UM980_ST_DETECT = 0,   /* scanning baud rates with VERSIONB             */
@@ -85,6 +87,10 @@ typedef struct {
     float    hdop;          /* from STADOP                                  */
     float    pdop;
     bool     dop_valid;
+    bool     temp_valid;    /* from HWSTATUS (1 Hz, diagnostics only)       */
+    float    temp_c;
+    float    supply_v[3];   /* HWSTATUS DC09, DC10, DC18                    */
+    uint64_t temp_t_us;     /* arrival of the last valid HWSTATUS           */
     uint32_t rtcm_frames;   /* RTCM frames queued for COM1                  */
     uint32_t rtcm_dropped;  /* refused: not in RUN, or the TX ring full     */
 } um980_stats_t;
@@ -130,9 +136,9 @@ typedef struct {
     bool      reply_seen_ok;
     uint32_t  cfg_seen;      /* target items found in the CONFIG reply       */
     bool      cfg_bad;       /* an item is present with another value        */
-    bool      psrvel_listed;
-    bool      mmpl_listed;
+    uint32_t  cfg_listed;    /* target items in the reply, any value        */
     bool      nmea_listed;   /* GPGSA and GPGSV COM1 1 both in UNILOGLIST    */
+    bool      hwstatus_listed; /* HWSTATUSB COM1 1 in UNILOGLIST           */
     bool      mode_ok;
     int       log_count;     /* count line of UNILOGLIST, -1 = not seen      */
     int       log_lines;

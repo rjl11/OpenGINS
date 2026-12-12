@@ -32,6 +32,7 @@ typedef struct {
     const char *ap_ssid;  /* open access point, 192.168.4.1 */
     uint32_t ap_fallback_s;
     const char *hostname; /* DHCP and mDNS name */
+    uint16_t console_port; /* mDNS: the network console's _opengins-console._tcp (0 = none) */
 } web_config_t;
 
 typedef enum {

@@ -99,6 +99,14 @@ static bool handle_frame(um980_t *g, um980_nav_t *out)
         }
         break;
 
+    case UM980_MSG_HWSTATUS:
+        if (len >= UM980_HWSTATUS_MIN_LEN &&
+            um980_bin_decode_hwstatus(g->rx.buf, &g->stats.temp_c, g->stats.supply_v)) {
+            g->stats.temp_valid = true;
+            g->stats.temp_t_us = uart_dma_rx_time(g->port);
+        }
+        break;
+
     case UM980_MSG_UNIHEADING:
         if (len >= UM980_UNIHEADING_MIN_LEN) {
             g->stats.hdg_epochs++;

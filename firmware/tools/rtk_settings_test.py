@@ -3,7 +3,7 @@
 
 Bench test for "Bench procedure: rejecting bad RTK fixes" in
 plans/gnss-um98x-config.md. Runs on the host with the receiver's USB-C (COM3,
-a CH340 at 115200, no pyserial: termios). It forwards RTCM3 from a raw TCP
+a CH340 at 115200 or --baud, no pyserial: termios). It forwards RTCM3 from a raw TCP
 stream (CRC-checked frames only, as the firmware does), sets one candidate
 configuration per block, resets the RTK solution, and logs BESTNAVA at 5 Hz
 and RTKSTATUSA at 1 Hz. The order of the configurations is shuffled in each
@@ -31,7 +31,13 @@ CONFIGS = {
     "cn0":    ("3 1", 1, 0, 5),    # stringent C/N0 requirement
     "mask15": ("3 1", 0, 0, 15),   # elevation mask 15 deg
     "strict": ("4 3", 1, 1, 15),   # all of them
+    # outdoor multipath procedure (2026-12-12)
+    "rel44":     ("4 4", 0, 0, 5),  # ADR threshold strict as well
+    "mmpl_cn0":  ("3 1", 1, 1, 5),  # MMPL and CN0THD together
+    "mmpl_rel4": ("4 1", 0, 1, 5),  # MMPL and RELIABILITY 4 1 together
 }
+BAUDS = {115200: termios.B115200, 230400: termios.B230400, 460800: termios.B460800,
+         921600: termios.B921600}
 
 def cfg_commands(name):
     rel, cn0, mmpl, mask = CONFIGS[name]
@@ -115,8 +121,8 @@ class Rtcm:
 
 
 class Receiver:
-    def __init__(self, dev):
-        self.dev = dev; self.fd = None; self.buf = b""; self.open()
+    def __init__(self, dev, baud=115200):
+        self.dev = dev; self.baud = BAUDS[baud]; self.fd = None; self.buf = b""; self.open()
 
     def open(self):
         if self.fd is not None:
@@ -126,7 +132,7 @@ class Receiver:
         at = termios.tcgetattr(self.fd)
         at[0] = at[1] = at[3] = 0
         at[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
-        at[4] = at[5] = termios.B115200
+        at[4] = at[5] = self.baud
         termios.tcsetattr(self.fd, termios.TCSANOW, at)
         termios.tcflush(self.fd, termios.TCIOFLUSH)
         self.buf = b""
@@ -159,7 +165,7 @@ class Receiver:
 class Runner:
     def __init__(self, a, run_dir):
         self.a = a; self.dir = run_dir; self.f = None; self.t_flush = 0.0
-        self.rx = Receiver(a.dev)
+        self.rx = Receiver(a.dev, a.baud)
         self.rtcm = Rtcm(a.rtcm_host, a.rtcm_port, self.note)
         self.last_nav = time.time(); self.pending = None; self.reply = None
         self.counts = {}
@@ -265,6 +271,8 @@ def schedule(seed, cycles):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--dev", default="/dev/ttyUSB0")
+    ap.add_argument("--baud", type=int, default=115200, choices=sorted(BAUDS),
+                    help="COM3 rate (460800 once the Pico has provisioned the receiver)")
     ap.add_argument("--rtcm-host", default="198.51.100.98")
     ap.add_argument("--rtcm-port", type=int, default=5016)
     ap.add_argument("--block-min", type=float, default=45.0)

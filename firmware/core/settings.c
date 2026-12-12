@@ -35,7 +35,8 @@ _Static_assert(offsetof(settings_t, sd_log) == SETTINGS_V16_FIELDS, "version 16'
 _Static_assert(offsetof(settings_t, gnss_raw_obs_hz) == SETTINGS_V17_SIZE, "version 17 must be a prefix");
 _Static_assert(offsetof(settings_t, ntrip_on) == SETTINGS_V18_FIELDS, "version 18's fields must be a prefix");
 _Static_assert(offsetof(settings_t, ntrip_port) == SETTINGS_V18_SIZE, "version 18 must be a prefix");
-_Static_assert(sizeof(settings_t) == 480,"settings_t size changed: bump SETTINGS_VERSION");
+_Static_assert(offsetof(settings_t, net_console) >= SETTINGS_V19_SIZE - 3u, "version 19 must be a prefix");
+_Static_assert(sizeof(settings_t) == 484,"settings_t size changed: bump SETTINGS_VERSION");
 
 static flash_rec_t s_rec;
 static unsigned s_loaded_version; /* of the record settings_load() read, 0 = none */
@@ -105,6 +106,8 @@ void settings_defaults(settings_t *s)
     s->nmea_eth = APP_NMEA_ETH;
     s->nmea_eth_port = (uint16_t)APP_NMEA_ETH_PORT;
     s->ntp_server = APP_NTP_SERVER;
+    s->net_console = APP_NET_CONSOLE;
+    s->net_console_port = (uint16_t)APP_NET_CONSOLE_PORT;
     s->sd_log = APP_SD_LOG;
     s->sd_raw_imu = APP_SD_RAW_IMU;
     s->sd_raw_gnss = APP_SD_RAW_GNSS;
@@ -184,6 +187,7 @@ bool settings_load(settings_t *s)
         /* size: the record as stored; fields: the bytes that hold values
          * (versions 12 and 13 end in padding). */
         static const struct { uint16_t version, size, fields; } k_old[] = {
+            { 19, SETTINGS_V19_SIZE, (uint16_t)offsetof(settings_t, net_console) },
             { 18, SETTINGS_V18_SIZE, SETTINGS_V18_FIELDS },
             { 17, SETTINGS_V17_SIZE, 0 },
             { 16, SETTINGS_V16_SIZE, SETTINGS_V16_FIELDS },
@@ -368,6 +372,12 @@ const char *settings_validate(const settings_t *s)
     }
     if (s->ntp_server > 1) {
         return "NTP server: on or off";
+    }
+    if (s->net_console > 1) {
+        return "Network console: on or off";
+    }
+    if (s->net_console_port == 0) {
+        return "Network console port: 1 .. 65535";
     }
     if (s->sd_log > 1 || s->sd_raw_imu > 1 || s->sd_raw_gnss > 1 || s->sd_rtcm > 1) {
         return "SD log: on or off";

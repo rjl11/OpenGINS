@@ -95,16 +95,18 @@ function posCard(p){
     '<div class="pos num">'+f(p.lat_deg,8)+'<br>'+f(p.lon_deg,8)+'</div><div class="row num">'+
     rows.map(([k,v])=>'<i>'+E(k)+' <b>'+E(v)+'</b></i>').join("")+'</div></div>';
 }
+/* A sensor's temperature after its rate, in the chip's small detail line. */
+const T=x=>has(x)?" · "+f(x,0,"°C"):"";
 function sensors(d){
   const o=[],add=(k,x)=>o.push([k,x]),i=d.imu,g=d.gnss,b=d.baro,m=d.mag,s=d.speed,fl=d.flow,w=d.wifi,e=d.eth,bt=d.bt,fr=d.front,pl=d.pole,h=d.heading,c=d.calib,ld=d.lidar;
-  if(i)add("imu",i.state==="run"&&i.error==="ok"?chip("ok","IMU","OK",i.rate_hz+" Hz"+(has(i.temp_c)?" · "+f(i.temp_c,0,"°C"):"")):
+  if(i)add("imu",i.state==="run"&&i.error==="ok"?chip("ok","IMU","OK",i.rate_hz+" Hz"+T(i.temp_c)):
     chip(i.state==="error"||(i.error&&i.error!=="ok")?"bad":"warn","IMU",i.state,i.error!=="ok"?i.error:"starting"));
   else add("imu",chip("bad","IMU","—"));
-  if(g)add("gnssrx",g.state==="run"?chip(g.dual_refused?"warn":"ok","GNSS receiver","OK",(g.model||"")+" · "+g.rate_hz+" Hz"+(g.dual_refused?" · dual refused":"")):
+  if(g)add("gnssrx",g.state==="run"?chip(g.dual_refused?"warn":"ok","GNSS receiver","OK",(g.model||"")+" · "+g.rate_hz+" Hz"+T(g.temp_c)+(g.dual_refused?" · dual refused":"")):
     chip(g.error&&g.error!=="ok"?"bad":"warn","GNSS receiver",g.state,g.error!=="ok"?g.error:"starting"));
   if(h)add("heading",chip(h.fix==="rtk-fixed"?"ok":"warn","GNSS heading",f(h.heading_deg,1,"°"),h.fix+" · ±"+f(h.sd_deg,1,"°")));
   if(b)add("baro",!b.enabled?chip("off","Barometer","off","not fitted"):!b.found?chip("bad","Barometer","missing","not found on I2C"):
-    chip(b.rate_hz>0?"ok":"bad","Barometer",b.rate_hz>0?"OK":"no data",b.rate_hz+" Hz · "+f(b.pressure_pa/100,1," hPa")));
+    chip(b.rate_hz>0?"ok":"bad","Barometer",b.rate_hz>0?"OK":"no data",b.rate_hz+" Hz"+T(b.temp_c)+" · "+f(b.pressure_pa/100,1," hPa")));
   if(m){
     if(m.reason)add("mag",chip("warn","Magnetometer",m.state==="withheld"?"withheld":"untrusted",m.reason));
     else if(m.state==="run")add("mag",chip("ok","Magnetometer","OK",f(m.field_ut,0," µT")+" · "+(m.north==="true"?"true N":"mag N")));

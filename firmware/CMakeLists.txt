@@ -95,6 +95,8 @@ add_executable(app
     core/pole_mount.c
     core/pole_mount_fit.c
     app/usb_log.c
+    app/net_console.c
+    core/log_fan.c
     app/sd_log.c
     core/log_rec.c
     core/paogi.c
@@ -313,6 +315,44 @@ elseif(BLUETOOTH STREQUAL "off")
 else()
     message(FATAL_ERROR "BLUETOOTH must be on or off, not '${BLUETOOTH}'")
 endif()
+# Firmware update over the network (plans/ota-update.md, app/ota.h): the
+# flash gets a partition table with two application partitions, A and B
+# (link/partition_table.json, installed once over USB as
+# partition_table.uf2), and POST /update writes a new UF2 into the one not
+# running. The image is flagged try-before-you-buy (TBYB) and hashed, so the
+# bootrom refuses a damaged copy and a new image that doesn't reach the main
+# loop falls back to the previous one. Such an image only starts through a
+# FLASH_UPDATE boot (the BOOTSEL drive, picotool load -x, or the update
+# itself), not after an SWD write: build OTA=off for SWD.
+if(WEB_MODE STREQUAL "off")
+    set(OTA_DEFAULT off)
+else()
+    set(OTA_DEFAULT on)
+endif()
+set(OTA ${OTA_DEFAULT} CACHE STRING "Firmware update over the network: on or off")
+set_property(CACHE OTA PROPERTY STRINGS on off)
+if(OTA STREQUAL "on")
+    if(WEB_MODE STREQUAL "off")
+        message(FATAL_ERROR "OTA=on needs the web server: with WEB_MODE=off use OTA=off")
+    endif()
+    target_sources(app PRIVATE app/ota.c)
+    target_compile_definitions(app PRIVATE APP_OTA=1 PICO_CRT0_IMAGE_TYPE_TBYB=1)
+    target_link_libraries(app PRIVATE boot_uf2_headers boot_picobin_headers boot_picoboot_headers)
+    pico_hash_binary(app)
+    pico_init_picotool()
+    set(APP_PT_JSON ${CMAKE_CURRENT_LIST_DIR}/link/partition_table.json)
+    set(APP_PT_UF2 ${CMAKE_CURRENT_BINARY_DIR}/partition_table.uf2)
+    add_custom_command(OUTPUT ${APP_PT_UF2}
+        COMMAND picotool partition create --quiet ${APP_PT_JSON} ${APP_PT_UF2}
+        DEPENDS ${APP_PT_JSON}
+        COMMENT "Partition table for the network update (partition_table.uf2)")
+    add_custom_target(partition_table ALL DEPENDS ${APP_PT_UF2})
+elseif(OTA STREQUAL "off")
+    target_compile_definitions(app PRIVATE APP_OTA=0)
+else()
+    message(FATAL_ERROR "OTA must be on or off, not '${OTA}'")
+endif()
+
 # The one CYW43439 start shared by Wi-Fi and Bluetooth (app/radio.h).
 if(APP_BOARD_HAS_WIFI AND (BLUETOOTH STREQUAL "on" OR NOT WEB_MODE STREQUAL "off"))
     target_sources(app PRIVATE app/radio.c)

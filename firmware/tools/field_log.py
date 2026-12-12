@@ -3,7 +3,9 @@
 
   record PORT [-o FILE]   turn the log on, save the raw stream, show the
                           status text and a summary every few seconds;
-                          Ctrl-C turns the log off again
+                          Ctrl-C turns the log off again; PORT may be
+                          socket://HOST:9900, the network console (the log
+                          is one for USB and the console: off is off for both)
   summary FILE...         record counts, rates, time span, CRC errors
   decode FILE... [-o DIR] one CSV per record type, and segments.csv; the
                           SD card's raw records as raw_imu.bin (the TM210's
@@ -490,7 +492,9 @@ def cmd_record(args):
     path = args.o or time.strftime("field_%Y%m%d_%H%M%S.bin")
 
     def open_port():
-        ser = serial.Serial(args.port, 115200, timeout=0.05, write_timeout=1.0)
+        # A serial port, or a URL such as socket://opengins.local:9900 for the
+        # network console (plans/network-serial-port.md).
+        ser = serial.serial_for_url(args.port, 115200, timeout=0.05, write_timeout=1.0)
         ser.dtr = True
         ser.write(b"\nlog on\n")
         return ser
@@ -570,7 +574,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("record")
-    r.add_argument("port")
+    r.add_argument("port", help="serial port, or socket://HOST:9900 for the network console")
     r.add_argument("-o", help="output file (default field_YYYYmmdd_HHMMSS.bin)")
     r.add_argument("--every", type=float, default=5.0, help="summary interval [s]")
     r.add_argument("--silence", type=float, default=3.0, help="reopen the port after this long without data [s]")

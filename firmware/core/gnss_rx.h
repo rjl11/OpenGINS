@@ -52,6 +52,12 @@ typedef struct {
     uint32_t rtcm_frames, rtcm_dropped;
     bool     dop_valid;
     float    hdop;        /* the F9P: PDOP                                 */
+    bool     temp_valid;  /* receiver temperature, under 30 s old          */
+    float    temp_c;      /* UM98x HWSTATUS (unconfirmed field), F9P MON-SYS */
+    bool     supply_valid; /* UM98x: HWSTATUS DC09, DC10, DC18 [V]         */
+    float    supply_v[3];
+    bool     cpu_valid;   /* F9P: MON-SYS cpuLoad [%]                      */
+    uint8_t  cpu_load_pct;
 } gnss_rx_stats_t;
 
 void gnss_rx_init(uart_dma_t *port, const gnss_rx_config_t *cfg);

@@ -109,7 +109,7 @@ This project uses 20 Hz on both, so the lower maximum rate of the UM982 costs no
     - `MODE HEADING2 TRACTOR` (§3.5, sent by the V4.1 firmware below) is the Heading2 mode between two receivers, not this command.
   - `LENGTH <cm> <tol cm>` sets a fixed baseline; it isn't used here. `RELIABILITY 1..4` sets the heading reliability threshold; the default is 3.
   - **`CONFIG HEADING OFFSET <heading> <pitch>`** (§4.19) adds an offset to the HEADING, GPTHS and HEADING2 outputs. The default is 0.
-  - **`CONFIG SMOOTH HEADING <epochs>`** (§4.49) works on dual-antenna products only. It is not used, because the filter does its own smoothing and smoothing adds lag.
+  - **`CONFIG SMOOTH HEADING <level> [<pitch>]`** (§4.49, epochs 0–100, 0 = off) works on dual-antenna products only. The target sends `CONFIG SMOOTH HEADING 0 0` on the UM982 so heading and pitch smoothing stay off whatever a firmware default does: the filter does its own smoothing, and smoothing adds lag.
   - **`RESET`** (§8.2) has `RTK2` (slave antenna RTK) and `HEADING` options to restart the heading solution.
   - **`UNIHEADINGB`** (message ID 972, §7.5.101) contains the solution status and position type, the baseline length [m], heading 0–360° and pitch ±90°, heading σ and pitch σ [deg], the base station ID and satellite counts. The note under the table: if the receiver's own INS is enabled, `pos type` can be `INS`, and then the heading comes from the INS, not from the antennas.
   - **`HEADINGSTATUSB`** (ID 521, §7.5.43) echoes the `CONFIG HEADING LENGTH` setting. It isn't needed in "Run".
@@ -162,24 +162,71 @@ Not part of the target: the raw observation logs for the SD log (`OBSVMCMPB` and
 | Doppler prediction | `CONFIG PSRVELDRPOS DISABLE` | same | same | No fake fixes into INSLIB, which does its own prediction. On the UM980, `CONFIG` lists it once it is set (either value) and not before (bench results 2026-11-12, UM980 CONFIG listing) |
 | PVT engine | `CONFIG PVTALG MULTI` | same | same | Dual-frequency standalone solution (§4.35, Table 4-45). The default is AUTO (single-frequency with ionospheric estimation) on the UM980 and SINGLE on the UM982, so it is set on both. `CONFIG` lists `PVTALG MULTI` once it is set; with the default, no line appears (seen on the UM980, 2026-11-12) |
 | RTK multipath threshold | `CONFIG RTK MMPL 1` | same | same | The stringent multipath mitigation threshold (§4.44, Table 4-55; default 0). In the indoor rotation test it halved the p95 error and the jumps against the bench unit's default without a clear cost in fix rate or satellites used (bench results 2026-11-18/20). It doesn't make indoor fixes trustworthy, and its cost outdoors with a partial sky view is not yet measured. The UM980 lists it in `CONFIG` once set; on the UM982 that is unknown, so a missing line is set in RAM on entering Run, as for PSRVELDRPOS, and only a wrong value counts as a mismatch. A receiver provisioned before this item (the bench unit) therefore gets it in RAM at every boot, not saved, until it is provisioned again |
+| RTK correction age | `CONFIG RTK TIMEOUT 30` | same | same | The receiver drops its RTK solution once the corrections are older than 30 s (§4.44, Table 4-53; the UM980 shipped with 60 s, the UM982 build 18975 has 600 s as its factory default (read straight after `FRESET`, 2026-12-12), AgOpenGPS sends 600). INSLIB bridges outages itself, so a stale RTK fix should not be held long. Both receivers list `RTK TIMEOUT` in `CONFIG` even at the default (UM982 bench check 2026-12-12), so it is a required item: a receiver at another value gets provisioned |
+| SBAS | `CONFIG SBAS DISABLE` | same | same | SBAS (EGNOS here) gives metre-level corrections only: RTK and PPP don't need them, and they would shift the single-point fixes the filter falls back to (§4.47, Table 4-58; disabled is the default, so this makes it explicit). The UM980 lists `SBAS DISABLE` in `CONFIG` even at the default (as-received config 2026-11-12); the UM982 lists no SBAS line until it is set, then `SBAS DISABLE` (bench check 2026-12-12). A required check item since 2026-12-12: a receiver without the line gets provisioned once and saves it. `SBAS TIMEOUT` lines are ignored |
+| Position smoothing | `CONFIG SMOOTH RTKHEIGHT 0` | same | same | No receiver-side position smoothing, horizontal or vertical: INSLIB fuses the raw fixes and smoothing only adds lag and correlated error. `RTKHEIGHT` (RTK height smoothing, 0–100 epochs, 0 = off) is the only position smoothing the manual documents (§4.49, Table 4-62); there is no horizontal one, and all SMOOTH functions are off by default, so this makes the default explicit. `SMOOTH PSRVEL` (Doppler velocity in SPPNAV) stays at its default, off; `SMOOTH HEADING` is not sent (see above). The UM982 accepts it and lists `SMOOTH RTKHEIGHT 0` once set, not before (bench check 2026-12-12; the UM980 not yet checked). A required check item since 2026-12-12 |
+| PPP service | `CONFIG PPP ENABLE E6-HAS` (build ≥ 11833) | same (build ≥ 11826) | same | Galileo HAS, so the position stays at decimetre level after RTCM stops: see "Galileo E6 HAS with RTK-assisted PPP". Required step and check item on those builds (UM980 not yet tried: if it refuses, provisioning fails twice and it is used as it is) |
+| PPP frame | `CONFIG PPP DATUM PPPORIGINAL` (with E6-HAS) | same | same | The default: PPP positions in the service's own frame (Galileo HAS ≈ ITRF), sent so it's explicit. The frame offset against RTK is an open question in "Galileo E6 HAS with RTK-assisted PPP". Required step and check item with E6-HAS |
+| PPP convergence threshold | `CONFIG PPP CONVERGE 10 20` (with E6-HAS) | same | same | PPP counts as converged below 10 cm horizontal / 20 cm vertical sd. A first value, to be tested ("PPP convergence threshold (to test)" below). The manual's syntax line says `CONVERGENCE`, but the UM982 refuses that (`PARSING FAILED GRAMMAR ERROR`) and takes `CONVERGE`, its example's spelling. No `CONVERGE` line is listed before it's set, so the default is unknown. Required step and check item with E6-HAS |
+| Heading smoothing | — | `CONFIG SMOOTH HEADING 0 0` | same | Heading and pitch smoothing off (§4.49, dual-antenna products only, so UM982 only): the filter smooths. The UM982 accepts it in single mode too and lists `SMOOTH HEADING 0 0` once set (2026-12-12); required check item on the UM982 |
 | PPS | `CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0` | same | same | 1 Hz, rising edge, 100 ms wide. `ENABLE` outputs PPS only once time has converged, so there are no edges before time is valid. It keeps pulsing for about 30 s after positioning is lost (§4.32) |
 | Port locks | none: `CONFIG RXTYPE` is never sent | same | same | Risk of bricking. All ports stay at the default AUTO |
 | Baud | `CONFIG COM2 460800`, `CONFIG COM3 460800`, `CONFIG COM1 460800` | same | same | COM1 is the Pico's port, so it goes last. A PC on the USB-C (COM3) or on the COM2 pins finds the receiver at a known rate |
-| Logs | `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, then `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1` (`HWSTATUSB COM1 1` planned, not provisioned yet) | same | the same, plus `UNIHEADINGB COM1 0.05` | See below |
+| Logs | `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, then `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1`, `HWSTATUSB COM1 1` | same | the same, plus `UNIHEADINGB COM1 0.05` | See below |
 
 Logs:
 - **BESTNAVB at 20 Hz** (§7.5.21) is the INSLIB input: position, velocity, per-axis σ, differential age, satellite counts and solution type.
 - **STADOPB at 1 Hz** (§7.5.98) gives the HDOP for GGA.
 - **UNIHEADINGB at 20 Hz** (§7.5.101), dual mode only: the heading for `m.yaw` (see "Dual-antenna heading" below).
-- **HWSTATUSB at 1 Hz** (§7.5.44), planned and not yet provisioned or parsed by the firmware, is for diagnostics only; nothing from it goes to INSLIB. It gives the receiver temperature (unconfirmed field), the three core supply voltages, the clock-drift flag and PLL_LOCK.
-  - **Parser rule:** read field 2 as a signed integer in thousandths of a °C. Accept −40 000 to 125 000 (−40 to 125 °C); outside that, report "not reported". Until the bench check below confirms the field, the diagnostics page labels it "temperature (unconfirmed)".
-  - Flag DC09, DC10 or DC18 outside the manual's normal range on the diagnostics page.
+- **HWSTATUSB at 1 Hz** (§7.5.44) is for diagnostics only; nothing from it goes to INSLIB. It gives the receiver temperature (unconfirmed field), the three core supply voltages, the clock-drift flag and PLL_LOCK. Provisioned since 2026-12-12 and optional in the boot check, like GSA / GSV: a receiver provisioned before it gets it in RAM on entering Run (`LOG_BIT_HWSTATUS`, `um980_cfg.c`).
+  - **Parser rule** (`um980_bin_decode_hwstatus()`): field 2 as a signed integer in thousandths of a °C, accepted from −40 000 to 125 000 (−40 to 125 °C); outside that, no temperature. `/status.json` `gnss.temp_c` (null when none arrived in 30 s) and `gnss.supply_v` [DC09, DC10, DC18]; the status page shows the temperature on the GNSS receiver chip. Not yet labelled unconfirmed there: the cold-start check below is the open step.
+  - Not done: flagging DC09, DC10 or DC18 outside the manual's normal range.
   - No thermal warning threshold yet. Set one from field data.
   - **Why a saved 1 Hz log and not a poll:** the AiO v4.5 firmware sends a one-shot `HWSTATUSA` every 10 s instead (see the reference section below). A saved log uses the binary parser that already exists, comes back after `RESET`, and puts no command-queue traffic between RTCM frames.
 - **GPGSA and GPGSV at 1 Hz** (§7.2.7, §7.2.9; NMEA text, `$GNGSA` per system and `$GPGSV` / `$GLGSV` / ... per signal) are not used by the firmware: the `um980` parser checks their checksum and passes them through to SW Maps (Bluetooth or USB, [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md)) for its skyplot. They are optional in the boot check: a receiver provisioned before them gets them in RAM on entering Run, as for MMPL, until it is provisioned again.
 - **UTC for NMEA** comes from the leap-second field in the binary header (§7.5.1).
 - **Bandwidth:** BESTNAVB is about 24 + 128 + 4 B, so at 20 Hz about 3.1 kB/s, under 7 % of 460800. HWSTATUSB adds about 24 + 44 + 4 B per second. In dual mode UNIHEADINGB adds about 24 + 44 + 4 B at 20 Hz, about 1.4 kB/s, so COM1 TX carries about 4.5 kB/s in total, about 10 % of 460800.
 - **Height:** BESTNAV reports height above MSL plus the undulation. INSLIB wants ellipsoidal height = hgt + undulation; convert in the parser.
+
+## Galileo E6 HAS with RTK-assisted PPP (planned)
+
+`CONFIG PPP ENABLE E6-HAS` is in the target configuration since 2026-12-12 (below); `CONFIG RTKASITPPP` is not sent, as ENABLE is its default. The idea: run Galileo's free High Accuracy Service (HAS, corrections broadcast on E6) as the receiver's PPP service, and let an RTK fix speed up PPP convergence with `CONFIG RTKASITPPP`. The unit then keeps a decimetre-level position when RTCM stops (no Wi-Fi, NTRIP down, out of radio range), well past the 30 s `RTK TIMEOUT`, instead of falling back to a metre-level single-point fix. That matters most on the pole and the UAV, which often work away from a network, and helps INSLIB bridge long outages on the tractor.
+
+From the manual (R1.16):
+
+- **`CONFIG PPP ENABLE E6-HAS`** (§4.30, Tables 4-34/4-35) turns on HAS; `CONFIG PPP ENABLE E6-HAS ONLY` uses HAS alone, while `AUTO` lets the receiver pick among B2b-PPP, HAS and MADOCA (L6MDCPPP). `CONFIG PPP DISABLE` is the default. E6-HAS needs UM980 build ≥ 11833 or UM982 build ≥ 11826; both bench units are newer (25621 and 18975).
+- **E6 must be tracked:** on the UM982 only SG `3 6` carries E6 (manual change log: "MADOCA-PPP and E6-HAS are supported in SG 3 6 mode"); on `7 0` the command is refused (bench results 2026-11-12, `7 0`). UM980 SG 2 lists Galileo E6. Both target groups therefore fit.
+- **`CONFIG RTKASITPPP ENABLE|DISABLE`** (§4.45, Table 4-56): RTK results assist PPP convergence and positioning. **ENABLE is the default.** The applicable products are UM982, UMD982, UB9A0, UM981 and UM981S, **not the UM980**. The UM982 R4.10Build18975 release notes describe the effect: once RTK is fixed, PPP reaches cm level within 20 s under light obstruction and keeps cm level for more than a minute after RTK is lost ([docs/firmware/unicore/README.md](../docs/firmware/unicore/README.md)).
+- **`CONFIG PPP TIMEOUT <s>`** (90–180 s, default 120; the bench UM980 arrived with 120) is the maximum age of the PPP corrections. **`CONFIG PPP CONVERGE <hor cm> <ver cm>`** sets the standard deviations at which PPP counts as converged (the syntax line says `CONVERGENCE`, which the UM982 refuses). **`CONFIG PPP DATUM WGS84|PPPORIGINAL`** picks the output frame (default PPPORIGINAL, the service's own frame).
+- Output: BESTNAV then reports the PPP position types (`PPP_CONVERGING` = 68 up to `PPP_RTK`), which `um980_bin.c` already decodes and `ins_glue.c` labels "ppp".
+- **`PPPNAV`** (msg ID 1026, §7.5.78, Table 7-148): the PPP solution on its own, whether or not BESTNAV shows it: solution status, position type (`PPP_CONVERGING`, `PPP`, …), lat / lon / height, undulation, datum, lat / lon / height sd, station ID, differential age, solution age, satellites tracked and used, and the signal masks. `PPPNAVA COM3 1` on the UM982 gives one line a second; indoors, just after `PPP ENABLE E6-HAS`, it read `INSUFFICIENT_OBS,NONE` (2026-12-12).
+
+Target (E6-HAS sent since 2026-12-12; its effect still to be measured outdoors):
+
+| Item | UM980 single | UM982 single / dual | Why |
+|---|---|---|---|
+| PPP service | `CONFIG PPP ENABLE E6-HAS` on build ≥ 11833 | same, build ≥ 11826 | HAS is free and global; B2b-PPP covers only the Asia-Pacific, MADOCA mainly Asia-Oceania. Sent and checked as a required item (since 2026-12-12; a UM980 that refuses it would fail provisioning twice and be used as it is): PPP DISABLE, another service or no line is a mismatch; `PPP TIMEOUT`, `CONVERGE` and `DATUM` lines are ignored. Whether `ONLY` or `AUTO` is better is open
+| RTK-assisted PPP | not available (not an applicable product); check whether build 25621 accepts it anyway | `CONFIG RTKASITPPP ENABLE` | Default already, sent so the target is explicit and survives a different firmware default |
+
+Open questions (bench, outdoors with RTCM, then RTCM cut):
+
+1. **UM982 (build 18975): accepted** (bench check 2026-12-12, below). Does the UM980 (build 25621) accept `CONFIG RTKASITPPP`, and does its PPP converge faster after an RTK fix anyway? If it refuses, the command is UM982 only in the provisioning script (like the heading step) or an optional command.
+2. **UM982: `CONFIG` lists `PPP ENABLE E6-HAS` (or `AUTO`, or `DISABLE`) and `RTKASITPPP ENABLE|DISABLE` once set; `RTKASITPPP` is not listed before it is set, and `PPP` shows only `PPP TIMEOUT 120` while never enabled** (2026-12-12). UM980 not yet checked. That decides required or optional check items, as for `RTK MMPL`.
+3. HAS convergence time from cold without RTK, and accuracy after RTK loss over 1, 5 and 15 min, against the RTK reference and the single-point fix.
+4. **Datum.** RTK positions are in the frame of the base station's coordinates (ETRS89 or ITRF, depending on how the base was surveyed); HAS is in the Galileo frame (close to ITRF), about 0.9 m from ETRS89 in Europe today (estimate from the ~2.5 cm/yr plate drift since 1989, not measured). Check whether the jump RTK → PPP shows such an offset, whether RTK assistance hides it, and whether `PPP DATUM WGS84` changes it. INSLIB would see an offset as a step in the position, so the position sigma for PPP types must cover it, or the firmware must estimate the offset while both are available.
+5. The sigmas BESTNAV reports for PPP types: are they honest enough to feed to INSLIB (the 3σ share, as in "Bench procedure: rejecting bad RTK fixes")?
+6. CPU and output-rate cost: does PPP on lower the 20 Hz BESTNAVB rate on `3 6` (UM982) or SG 2 (UM980)?
+
+### PPP convergence threshold (to test)
+
+`CONFIG PPP CONVERGE 10 20` is a first value, sent since 2026-12-12. It decides when the receiver calls PPP converged (`PPP` instead of `PPP_CONVERGING`), and so when BESTNAV hands it out as a converged solution. Too tight and PPP converges late or not at all; too loose and INSLIB gets "converged" fixes that are decimetres off.
+
+**Test** (outdoors, open sky, then partial sky; RTCM off so RTK doesn't hide PPP, then RTCM on and cut to see RTKASITPPP's effect):
+1. Log `PPPNAVA COM3 1` and `BESTNAVA COM3 1` on COM3 alongside the Pico's COM1 logs, from a cold start (`RESET`) with E6-HAS on.
+2. Per threshold (`10 20` first, then for example `5 10`, `20 40`, `30 60`): time from start to `PPP_CONVERGING` and to `PPP`, the PPPNAV sd at the switch, and the error against a surveyed point (or the RTK median at that point) once converged, after 10, 30 and 60 min.
+3. With RTCM: time to `PPP` after the RTK fix (the release notes claim cm within 20 s), and PPP's error at 1, 5 and 15 min after RTCM is cut, against the RTK median before the cut (this also shows the frame offset, open question 4 above).
+4. Whether the PPPNAV sd is honest (error under 3 sd) and whether BESTNAV's type and sd match PPPNAV's.
+5. Pick the threshold whose "converged" error fits INSLIB's use of the sd, and change `CFG_PPP_CONVERGE` in `um980_cfg.c` and the target table.
 
 ## Boot state machine (core 0, `firmware/core/drivers/um980/um980_cfg.c`)
 1. **Detect:**
@@ -200,9 +247,9 @@ Logs:
    1. `UNLOG` (quiets the current port), then `FRESET`. Switch UART1 to 115200.
    2. Wait **15 s**. Then send `VERSIONB` every 1 s until the receiver answers (error after 60 s).
    3. `CONFIG SIGNALGROUP` with the mode's value, and wait for the OK. Wait **15 s**, then probe until the receiver answers; this works whether or not it rebooted. Send `CONFIG` and check that it shows the new signal group.
-   4. `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, `MODE ROVER SURVEY`, `CONFIG PSRVELDRPOS DISABLE`, `CONFIG PVTALG MULTI`, `CONFIG RTK MMPL 1`, `CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0`, and in UM982 dual `CONFIG HEADING VARIABLELENGTH`. Wait for each OK.
+   4. `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, `MODE ROVER SURVEY`, `CONFIG PSRVELDRPOS DISABLE`, `CONFIG PVTALG MULTI`, `CONFIG RTK MMPL 1`, `CONFIG RTK TIMEOUT 30`, `CONFIG SMOOTH RTKHEIGHT 0`, `CONFIG SBAS DISABLE`, `CONFIG PPP ENABLE E6-HAS`, `CONFIG PPP DATUM PPPORIGINAL` and `CONFIG PPP CONVERGE 10 20` (builds that support E6-HAS), on the UM982 `CONFIG SMOOTH HEADING 0 0`, `CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0`, and in UM982 dual `CONFIG HEADING VARIABLELENGTH`. Wait for each OK.
    5. `CONFIG COM2 460800`, `CONFIG COM3 460800`, and `CONFIG COM1 460800` last. The COM1 reply is expected at the old baud (verify on the bench). After it, switch UART1 to 460800, wait 100 ms and probe with `VERSIONB`.
-   6. `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1`, and in UM982 dual `UNIHEADINGB COM1 0.05` (`HWSTATUSB COM1 1` once it is parsed).
+   6. `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1`, `HWSTATUSB COM1 1`, and in UM982 dual `UNIHEADINGB COM1 0.05`.
    7. `SAVECONFIG` and wait for the OK.
    8. **Prove that it was saved:**
       - Send `RESET` and wait 15 s.
@@ -285,7 +332,6 @@ Done in the first demo (`firmware/`, built and run on a UM980 on the bench, see 
 - `GPGSA` / `GPGSV` at 1 Hz, passed through to SW Maps; optional in the check.
 
 Not done yet:
-- `HWSTATUSB COM1 1`: the firmware provisions and checks two logs (three in dual) plus the optional GSA / GSV, without HWSTATUSB.
 - `$GNHDT` output (Bluetooth NMEA exists, [rtcm-over-bluetooth.md](rtcm-over-bluetooth.md); `$GNHDT` is not in it yet) and the dual-antenna diagnostics.
 
 ## Verification (bench, when implemented)
@@ -327,7 +373,7 @@ Not done yet:
    - Whether the UM982 accepts `CONFIG PVTALG MULTI` and then lists it in `CONFIG`, as the UM980 does. The fast-path check requires the line, so a UM982 that doesn't list it would be re-provisioned on every boot (up to the two-attempt limit).
    - Whether the UM982 accepts `CONFIG PSRVELDRPOS DISABLE` and whether it then shows in `CONFIG` (it doesn't appear as shipped). The UM980 accepts it and lists it once set, with either value (bench results 2026-11-12, UM980 CONFIG listing). On the UM980 it is still listed after `SAVECONFIG`, `RESET` and a power cycle (bench results 2026-11-12, UM980 SAVECONFIG persistence). Until the UM982 is known, the firmware keeps treating a missing line as unknown and resends the command on entering Run.
    - Whether epochs with 0 satellites and an HDOP of 9999 appear in BESTNAVB / STADOPB, as the AiO v4.5 firmware sees in a UM982's GGA ("Comparison: the AgOpenGPS UM982 settings"), and that the parser rejects them. None in 10 min on the UM980 indoors (15 to 19 satellites in the solution throughout, bench results 2026-11-12, UM980 gap capture); still to watch for on the UM982 and in the field.
-   - Whether HWSTATUS field 2 really is the temperature in thousandths of a °C. Read it right after a cold power-on and again after 30 min of running; it should rise. Compare it with a thermometer on the module shield. Check the UM980 as well as the UM982. On the UM982 a read-only first check can be done now with the module on the PC: send `HWSTATUSA COM3` once and look for a plausible value. On the UM980 (already warm) it read about 60 000 and rose from 59.9 to 61.1 over 10 min (bench results 2026-11-12, UM980 gap capture), which fits °C × 1000. A one-shot `HWSTATUSA COM3` on 2026-11-13, with only its five 1 Hz NMEA logs running, read 56 204 (about 56.2 °C; supplies 0.908, 1.014, 1.805 V). The cold-start reading and the thermometer check are still open.
+   - Whether HWSTATUS field 2 really is the temperature in thousandths of a °C. Read it right after a cold power-on and again after 30 min of running; it should rise. Compare it with a thermometer on the module shield. Check the UM980 as well as the UM982. On the UM982 a read-only first check can be done now with the module on the PC: send `HWSTATUSA COM3` once and look for a plausible value. On the UM980 (already warm) it read about 60 000 and rose from 59.9 to 61.1 over 10 min (bench results 2026-11-12, UM980 gap capture), which fits °C × 1000. A one-shot `HWSTATUSA COM3` on 2026-11-13, with only its five 1 Hz NMEA logs running, read 56 204 (about 56.2 °C; supplies 0.908, 1.014, 1.805 V). Cold start on 2026-12-12 (UM982 Build18975, single antenna, on flow's bench after a couple of hours off, room 21.3 °C by the BMP581; HWSTATUSB parsed by the firmware, `/status.json` every 2 s): 42.6 °C at the first HWSTATUS, about 8 s after power-on, then 45.7 °C at 30 s, 49.0 at 1 min, 62.5 at 5 min, 69.8 at 10 min, 73–75 from 30 to 45 min. Supplies steady at 0.908–0.914, 1.025–1.031 and 1.816–1.828 V. It rises like a die temperature, so the field is a temperature, but whether it is true °C (a 21 °C jump in the first 8 s is possible for a die sensor, or the field has an offset) needs the thermometer on the module shield, still open. The boot check passed without HWSTATUSB in the saved logs (no FRESET), and it was set in RAM as designed.
    - The UNIHEADING position-type values that mean a fixed heading, and the heading latency against BESTNAV in the same epoch.
    - FIXLENGTH, VARIABLELENGTH and TRACTOR against each other on the rigid bar (heading σ, time to fixed heading, behaviour when ANT2 is shadowed), and what `CONFIG` shows after TRACTOR then VARIABLELENGTH are sent (the AgOpenGPS file sends both).
    - Whether each receiver outputs `PPSSTATUSB`, and what PPSSTATUS reports before the fix, at RTK fixed and in the 30 s after the antenna is disconnected. The UM980 outputs PPSSTATUSB and reads status 3 with a single fix (bench results 2026-11-13, UM980 PPSSTATUS); before the fix, the holdover, RTK fixed and the UM982 are still open. The UM980 also outputs SPOOFINFOB; indoors with ANTISPOOF off or on the spoofing flag and every mask stayed 0, with position type SINGLE (bench results 2026-11-13, UM980 SPOOFINFO). Anti-spoofing is out of scope for now, so the UM982 SPOOFINFOB check is not planned.
@@ -374,6 +420,52 @@ Written 2026-11-16, not yet run.
 - **Dry run (2026-11-18, two 2 min blocks):** the UM980 (R4.10Build25621) accepts every command with OK, `CONFIG` then lists `RTK RELIABILITY`, `RTK MMPL`, `RTK CN0THD` and `MASK 15.0`, and also `CONFIG RTK RESET` as a line of its own (not saved, so gone after `RESET`). RTCM: 0 bad frames, longest gap 1.0 s. After `RTK RESET` with `strict`, about 40 s of PSRDIFF came before float; with `base` it was float from the first epoch, at a reported sd of 3–5 m.
 - **Long run:** started 2026-11-18 20:22 on miniPi (`~/rtktest/runs/20261118_2021`), ended 2026-11-20 07:30 after 47 blocks (4.5–5.25 h per setting) with `RESET` OK. Results in "Bench results (2026-11-18/20, UM980 RTK settings rotation)" below: only `CONFIG RTK MMPL 1` is kept.
 
+## Bench procedure: RTK settings against multipath outdoors (UM980 and UM982)
+Written 2026-12-12, not yet run.
+
+**Why:** the indoor rotation of 2026-11-18/20 (results below) couldn't separate the settings. Indoors nearly every fix was wrong, so no setting could show that it removes wrong fixes while keeping right ones. `CONFIG RTK MMPL 1` went into the target configuration as the least bad, but it hasn't been shown to help, and its cost with a partial sky view is unknown. `CONFIG RTK CN0THD 1` and a stricter `CONFIG RTK RELIABILITY` haven't been tested where a correct fix exists, and none of the three has been tested on the UM982. This test checks all three **outdoors, in multipath, on both receivers**, where a correct fix exists and the fix rate matters.
+
+**Settings** (manual facts in "More from the manual (R1.16)"; one rotation with all of them, elevation mask 5° throughout, since `mask15` only cost fixes indoors):
+
+| Name | `RTK RELIABILITY` | `RTK CN0THD` | `RTK MMPL` | Question |
+|---|---|---|---|---|
+| `base` | `3 1` | 0 | 0 | reference: the receiver as before `MMPL 1` was added |
+| `mmpl` | `3 1` | 0 | 1 | today's target: does MMPL help against multipath, and at what cost in fix rate? |
+| `cn0` | `3 1` | 1 | 0 | do weak (reflected) signals left out mean fewer wrong fixes? |
+| `rel4` | `4 1` | 0 | 0 | stricter ambiguity validation |
+| `rel44` | `4 4` | 0 | 0 | the ADR threshold strict as well (`3 3` was no better than `3 1` indoors) |
+| `mmpl_cn0` | `3 1` | 1 | 1 | do MMPL and CN0THD add up? |
+| `mmpl_rel4` | `4 1` | 0 | 1 | do MMPL and RELIABILITY 4 add up? |
+
+`rel44`, `mmpl_cn0` and `mmpl_rel4` are new entries for `CONFIGS` in `firmware/tools/rtk_settings_test.py`; choose the set for each run with `--configs`. The analysis is `firmware/tools/rtk_settings_analyze.py`, as before.
+
+**Sites**, one run each, the antenna fixed on a tripod or a pole in a holder that doesn't move between blocks:
+
+1. **Open sky** (control): every setting should fix close to 100 % and be right. A setting that loses fixes here is out, whatever it does elsewhere.
+2. **Partial sky:** about 2 m from a building wall or a large metal surface (a car, a shed), with part of the sky blocked. Strong reflections, the case MMPL is for.
+3. **Trees:** under or beside deciduous or conifer trees, weak and attenuated signals, the case CN0THD is for.
+
+For the tractor case, add a run with the antenna on the cab roof next to the beacon and the mirrors, once the unit is on the tractor.
+
+**Reference position:** the median of the fixed epochs can't serve as the reference at a multipath site, since wrong fixes pull it. Survey the antenna point first instead: 30 min of open-sky RTK on the same point (move the tripod only for that), or a nail measured with the survey pole. For the partial-sky and tree sites where no open-sky point is near, use a point a few metres away in the open and a tape offset, as indoors. The `--ref` and the `--wrong-h` / `--wrong-v` thresholds follow from that (0.05 / 0.10 m with a surveyed point, looser with a tape offset).
+
+**Receivers:** the same rotation on the UM980 (build 25621) and the UM982 (build 18975, single antenna on `3 6`, slave antenna disconnected or both antennas connected, noted per run). Both on the same antenna through a splitter if one is at hand, so they see the same sky at the same time; otherwise one after the other at the same site and time of day. The UM982 is run on a host whose USB doesn't corrupt its traffic (not miniPi's hub: a Pi 5 such as flow, or the PC).
+
+**Each run:**
+1. Check the receiver first: `CONFIG` shows the signal group, `RTK TIMEOUT 30` and nothing unexpected. The script sets all three RTK values and the mask explicitly in each block, so the saved state doesn't matter, and it saves nothing.
+2. Blocks of 20 min (outdoors the fix comes in seconds to a minute, so shorter blocks than indoors are enough), shuffled per cycle, at least 3 h per site so each setting gets about 5 blocks.
+3. A clean restart per block: `CONFIG RTK RESET` left most indoor blocks already fixed. Try `CONFIG RTK TIMEOUT 0` (which disables RTK, §4.44) then `CONFIG RTK TIMEOUT 30` at each block start in a short dry run; if the receiver then starts from float, the script does that, else note that time-to-fix figures mean nothing.
+4. RTCM from rock (`--rtcm-host`), with the base's distance noted; no gap over 30 s (that would end RTK with the new timeout).
+
+**What to count per setting and site** (as in the indoor procedure): fixed share and time to fix after the restart; wrong fixes (episodes off by more than the threshold) and their length; jumps over 0.3 m per hour and at which change of `pos_type`; fixed and float error p95; the share of fixed epochs whose error is under 3 × the reported sd; median satellites used.
+
+**Decision**, per receiver:
+- A setting stays in (or goes into) the target when, at the multipath sites, it removes most wrong fixes and big jumps, or clearly lowers the fixed p95 error, without cutting the fixed share by more than a quarter of `base`'s, and it costs nothing at the open-sky site.
+- `MMPL 1` is taken out again if it doesn't beat `base` at any site, or costs fixes at the open-sky site.
+- A setting that helps on one receiver only becomes a per-model item in `um980_cfg.c` (like the heading step).
+- Settings that are kept get a row in the target table, a provisioning step and a check item (`CONFIG` lists all three once set on the UM980; check that on the UM982 in step 1).
+- Record each run as a "Bench results" section below.
+
 ## Bench results (2026-11-06, UM982 module on a PC over USB-C)
 The module was connected to a PC through its USB-C port (CH340 USB-serial bridge, Windows COM10). Only read-only queries and one-shot logs were sent, and nothing was saved. The antennas weren't connected or had no sky view: BESTNAV and UNIHEADING reported `INSUFFICIENT_OBS`, so heading, rate and fix tests are still open.
 
@@ -393,7 +485,7 @@ The module was connected to a PC through its USB-C port (CH340 USB-serial bridge
 | PPS | `PPS DISABLE` | `PPS ENABLE GPS POSITIVE 100000 1000 0 0` |
 | Ports | COM1, COM2, COM3 at 460800 | already matches |
 | Logs | `KSXT COM3 0.1` | `UNLOG`, then BESTNAVB, STADOPB, HWSTATUSB, UNIHEADINGB on the Pico's port |
-| Other | `ANTENNA POWERON`, `SBAS DISABLE`, `PPP ENABLE E6-HAS`, `RTK TIMEOUT 60`, `ANTIJAM AUTO` | not touched by this plan |
+| Other | `ANTENNA POWERON`, `SBAS DISABLE`, `PPP ENABLE E6-HAS`, `RTK TIMEOUT 60`, `ANTIJAM AUTO` | not touched by this plan, except `RTK TIMEOUT` (now 30) and `SBAS DISABLE` (now in the target) |
 
 - **Consequences:**
   - A new module fails the fast-path check (mode, PPS, logs) and gets provisioned on first boot, as intended. In single mode the signal group differs too.
@@ -678,6 +770,29 @@ The setup above (UM982 on UART1 with PPS, Pico on flow, antenna outside the west
 - **INSLIB** (mode 3 throughout): roll and pitch sd 0.04 / 0.05°, yaw unobservable at rest (sd 30°). It didn't take the 7 m jump at once: height came down within about 15 s, but horizontally it crept at about 5 cm/s and reached the receiver about 150 s later (east in 50 s, north by 480 s). Settled, it held 0.2 cm sd horizontally within 0.5 cm of the receiver, but its ellipsoidal height sat about 30 cm below the receiver's (about 25 cm before the jump too) after a 6 min drift from +36 cm. The antenna lever arm is 0, so that isn't the cause.
 - **The height bias is the height source:** the Pico had the web setting `height_src` saved as `baro` (the INS on the barometric height, the GNSS height correcting an offset once a second; the pole's default is GNSS). `inslib_replay` of this log with simulated ideal RTK at the median fixed position, per 150 s: `--height gnss` within −0.2 to +0.5 cm of the truth (sd about 1 cm); `--height baro` 30–37 cm low (sd about 4 cm) from 150 s on. The barometric-to-GNSS offset rose about 1.5 m in the 25 min (pressure drift indoors). The offset filter's random walk was the default (`offset_rw_mps` 0, INSLIB's 0.3 m/√s); lower values gave −23 cm (0.001), −11 cm (0.003) and −7 cm (0.01, sd 5 cm), so it isn't simply the offset lagging the drift, and the mechanism is still open. `height_src` set to `gnss` on the Pico the same day. The replay also showed the magnetometer on the desk 47 % off the WMM field, which explains the yaw. The slow horizontal catch-up isn't tested by the replay (its GNSS is simulated, not the logged fixes).
 
+## Bench results (2026-12-12, UM982 on flow: new config items, E6-HAS, MMPL combinations)
+UM982 R4.10Build18975, single antenna on `3 6` (slave not connected), antenna indoors, provisioned earlier by the Pico on UART1 (Pico firmware before these items). Commands over COM3 (USB-C, CH340, 460800) from flow, in RAM only; the rotation's closing `RESET` reloaded the saved configuration, so the receiver is left as the Pico provisioned it.
+
+**Starting state:** `CONFIG` listed `RTK TIMEOUT 600` (not the UM980's 60), `RTK MMPL 1`, `RTK RELIABILITY 3 1`, `PPP TIMEOUT 120`, and no SBAS, SMOOTH or RTKASITPPP line.
+
+**New target items:** `CONFIG RTK TIMEOUT 30`, `CONFIG SMOOTH RTKHEIGHT 0` and `CONFIG SBAS DISABLE` each gave `response: OK`, and `CONFIG` then listed `RTK TIMEOUT 30`, `SMOOTH RTKHEIGHT 0` and `SBAS DISABLE`. That fits the driver: RTK TIMEOUT required (always listed), SMOOTH and SBAS optional (listed only once set).
+
+**E6-HAS and RTK-assisted PPP:** `CONFIG RTKASITPPP ENABLE` and `DISABLE`, `CONFIG PPP ENABLE E6-HAS`, `CONFIG PPP ENABLE E6-HAS ONLY` and `CONFIG PPP ENABLE AUTO` all gave OK on `3 6`. `CONFIG` lists `PPP ENABLE E6-HAS` (or `AUTO`, `DISABLE`) and `RTKASITPPP ENABLE|DISABLE` once set. Whether HAS corrections are actually received and used wasn't checked (antenna indoors). Left at `PPP DISABLE`, `RTKASITPPP ENABLE` before the rotation.
+
+**10 min rotation, `mmpl_cn0` and `mmpl_rel4`:** `rtk_settings_test.py --baud 460800 --block-min 2.5 --blocks 4 --configs mmpl_cn0,mmpl_rel4` (`~/rtktest/runs/20261212_0903` on flow), RTCM from rock, 0 bad frames, longest gap 1.2 s. No surveyed point for this antenna, so the reference is the median of the run's fixed epochs (`rtk_settings_analyze.py --wrong-h 0.5 --wrong-v 0.5`, no `--ref`).
+
+| Setting | Blocks | Fixed % per block | Fixed % | Wrong fixes | Jumps > 0.3 m per h | Fixed error < 3 sd | Fixed p95 | Float p95 | Median sats used |
+|---|---|---|---|---|---|---|---|---|---|
+| `mmpl_cn0` (`3 1`, CN0THD 1, MMPL 1) | 2 | 71.5, 24.8 | 48.1 | 1 (0.6 min, up to 10.8 m) | 24 | 72 % | 2.4 m | 2.5 m | 19 |
+| `mmpl_rel4` (`4 1`, MMPL 1) | 2 | 93.2, 0.0 | 46.6 | 1 (1.3 min, up to 10.9 m) | 12 | 46 % | 2.4 m | 2.4 m | 19 |
+
+- **Too short to separate the two:** 5 min each, and the fixed share swings from 0 to 93 % between blocks of the same setting, as indoors on the UM980. Two of four blocks started already fixed (`CONFIG RTK RESET` again didn't clear the fix). Both had a wrong fix about 11 m off within 5 min.
+- Indoors the fixed positions spread over metres here too (p95 2.4 m), so this only shows that both combinations run on the UM982 with all commands accepted; the comparison belongs in the outdoor procedure above.
+
+**Provisioned by the Pico with the new target** (firmware `23d5898`, flashed over SWD from flow): the boot check found `RTK TIMEOUT 600` and provisioned. After `FRESET` the receiver listed `RTK TIMEOUT 600`, `PPS ENABLE GPS POSITIVE 500000 1000 0 0` and all ports at 115200, so 600 s is the UM982's factory default. Every command got `response: OK` (`RTK TIMEOUT 30`, `SMOOTH RTKHEIGHT 0` and `SBAS DISABLE` included). After `SAVECONFIG` and `RESET` the check matched with `RTK TIMEOUT 30`, `SMOOTH RTKHEIGHT 0` and `SBAS DISABLE` listed, the rate proof passed ("provisioned and saved, BESTNAVB at 20 Hz") and the driver went to Run at 20 Hz with 0 CRC errors.
+
+**Provisioned again with the required SMOOTH / SBAS / PPP items** (firmware `dc13d8a`, flashed over SWD from flow; receiver restarted with `RESET` first so it reloaded its saved configuration): the check reported `CONFIG differs (items seen 0xf7f, want 0xfe5f)`, the four items missing from the saved state being `PPP ENABLE E6-HAS`, `PPP DATUM PPPORIGINAL`, `PPP CONVERGE 10 20` and `SMOOTH HEADING 0 0`. Provisioning ran from `FRESET`; every command got `response: OK`, the new ones included; `SAVECONFIG`, the check after the restart and the 20 Hz rate proof passed ("provisioned and saved, BESTNAVB at 20 Hz"), Run at 20 Hz with 0 CRC errors. After another `RESET` the receiver still listed `RTK TIMEOUT 30`, `SMOOTH RTKHEIGHT 0`, `SMOOTH HEADING 0 0`, `SBAS DISABLE`, `PPP ENABLE E6-HAS`, `PPP CONVERGE 10 20` and `PPP DATUM PPPORIGINAL`, so the save holds.
+
 ## Reference: UM98x replies and timings
 From the AgOpenWeb-HAT daemon (https://github.com/chriskinal/AgOpenWeb-HAT, `core/src/um98x.cpp` and `core/include/aow/um98x.h`, commit `e4bd9ef`, read 2026-11-10; ported from the AiO New Dawn firmware, GPL v3). It reads and writes UM981/UM982 settings on real receivers. These are facts from its code, to confirm on our module; no code is taken.
 - **Reply formats** the fast-path text match has to handle:
@@ -705,7 +820,7 @@ The same firmware's web page loads a default command set for a UM981, a single-a
 | Signals | `CONFIG SIGNALGROUP 1` | `CONFIG SIGNALGROUP 2` |
 | Doppler prediction | not set | `CONFIG PSRVELDRPOS DISABLE` |
 | Log | `INSPVAXA COM3 0.1` (the receiver's INS solution, 10 Hz) | `BESTNAVB COM1 0.05`, `STADOPB COM1 1` |
-| RTK | `CONFIG RTK TIMEOUT 120`, `CONFIG RTK RELIABILITY 3 1`, `CONFIG DGPS TIMEOUT 300` | not touched |
+| RTK | `CONFIG RTK TIMEOUT 120`, `CONFIG RTK RELIABILITY 3 1`, `CONFIG DGPS TIMEOUT 300` | `CONFIG RTK TIMEOUT 30` only |
 | Other | `CONFIG BESTPARA 16.00 10.00`, `CONFIG RTCMB1CB2A ENABLE`, `CONFIG ANTIJAM AUTO`, `CONFIG AGNSS DISABLE`, `CONFIG NMEAVERSION V410`, `CONFIG ANTENNA POWERON`, `CONFIG ANTENNADELTAHEN 0.0000 0.0000 0.0000` | not touched |
 
 Its `CONFIG INS …`, `CONFIG IMUTOANT …`, `CONFIG INSSOL …` and `CONFIG INSDIRECTION AUTO` lines are for the UM981's own INS and don't apply to a UM980 or UM982. The rate and the rover mode agree with ours, which is a second field source for 460800 on all three ports.
@@ -719,18 +834,18 @@ The AiO v4.5 autosteer firmware at https://github.com/renatorgr/Boards (read 202
 | Heading mode | `CONFIG HEADING TRACTOR`, then `CONFIG HEADING VARIABLELENGTH` | `VARIABLELENGTH` only |
 | Heading reliability | `CONFIG HEADING RELIABILITY 3` | default (3), not sent |
 | Heading offset | `CONFIG HEADING OFFSET 90.0 0.0` | not sent; the firmware applies `baseline_yaw_b` |
-| Heading smoothing | `CONFIG SMOOTH HEADING 0` | not sent |
+| Heading smoothing | `CONFIG SMOOTH HEADING 0` | `CONFIG SMOOTH HEADING 0 0` (UM982, both modes) |
 | Mode | `MODE ROVER SURVEY` | same |
 | PPS | `CONFIG PPS ENABLE GPS POSITIVE 500000 1000 0 0` | same, with a 100 ms pulse |
 | Ports | COM1, COM2, COM3 at 460800 | same |
-| RTK | `CONFIG RTK TIMEOUT 600`, `CONFIG RTK RELIABILITY 3 1`, `CONFIG DGPS TIMEOUT 600` | not touched (module default `RTK TIMEOUT 60`) |
-| Other | `CONFIG MMP ENABLE`, `CONFIG SBAS DISABLE`, `CONFIG ANTIJAM AUTO`, `CONFIG AGNSS DISABLE`, `CONFIG RTCMB1CB2A ENABLE`, `CONFIG SMOOTH RTKHEIGHT 0` | not touched |
+| RTK | `CONFIG RTK TIMEOUT 600`, `CONFIG RTK RELIABILITY 3 1`, `CONFIG DGPS TIMEOUT 600` | `CONFIG RTK TIMEOUT 30` only (module default 60) |
+| Other | `CONFIG MMP ENABLE`, `CONFIG SBAS DISABLE`, `CONFIG ANTIJAM AUTO`, `CONFIG AGNSS DISABLE`, `CONFIG RTCMB1CB2A ENABLE`, `CONFIG SMOOTH RTKHEIGHT 0` | `CONFIG SBAS DISABLE` and `CONFIG SMOOTH RTKHEIGHT 0` the same; the rest not touched |
 | Output | NMEA `GPGGA`, `GPHPR` (and others) at 10 Hz | binary BESTNAVB, STADOPB, UNIHEADINGB at 20 Hz |
 
 Points to take from it:
 - **`TRACTOR` and `VARIABLELENGTH` are both sent**, `TRACTOR` first. The manual lists them as modes of one command, so the second probably replaces the first, but that is not confirmed. Check with `CONFIG` after sending both when comparing the two modes on the bench.
 - **A second data point for `TRACTOR`:** Balázs Gunics' V4.1 firmware (https://github.com/gunicsba/AgOpenGPS_Boards, `TeensyModules/V4.1/Firmware/Autosteer_gps_teensy_v4_1/zWebPage.h`, `HPR_SETUP`, commit `f57c395`, read 2026-11-10) sets a UM982 up with `CONFIG HEADING TRACTOR` alone, plus `CONFIG HEADING OFFSET 90.0 0.0`, `CONFIG HEADING RELIABILITY 3` and `MODE HEADING2 TRACTOR`. It uses the heading only when the `HPR` quality is 4 (fixed baseline) and drops it after 1 s without `HPR`, the same rule as our `m.yaw.is_valid`.
-- **`CONFIG RTK TIMEOUT`** decides how long the receiver keeps an RTK solution after corrections stop. AgOpenGPS raises it to 600 s; the module ships with 60 s. INSLIB bridges outages itself, so the short default suits us, but it should be a deliberate entry in the target table once tested.
+- **`CONFIG RTK TIMEOUT`** decides how long the receiver keeps an RTK solution after corrections stop. AgOpenGPS raises it to 600 s; the module ships with 60 s. INSLIB bridges outages itself, so the target table sets 30 s.
 - **`CONFIG MMP ENABLE`** (multipath mitigation) is worth a bench comparison near the cab roof.
 - **A quirk seen in the field:** a UM982 GGA can arrive with `00` satellites and HDOP `9999.0`, and that firmware holds the last good values for up to 2 s. Watch for the same epochs in BESTNAVB and STADOPB; our gating on solution status should already reject them.
 

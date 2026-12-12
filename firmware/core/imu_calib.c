@@ -99,6 +99,7 @@ _Static_assert(sizeof(payload_t) <= FLASH_REC_MAX_PAYLOAD, "calibration must fit
 static flash_rec_t s_rec;
 static payload_t s_p;               /* statistics being learned            */
 static gcal_prior_t s_prior;
+static gcal_prior_t s_prior_no_k; /* the same, with k never fitted        */
 static gcal_limits_t s_lim;
 static acal_prior_t s_aprior;
 static acal_limits_t s_alim;
@@ -404,9 +405,27 @@ static void solve_gyr_learned(void)
     memcpy(s_st.gyr_m, s_gm_use, sizeof s_gm_use);
 }
 
+/* The temperature slope k: off for the TM210 unless
+ * APP_CALIB_TM210_TEMP_SLOPE (app_config.h). k_on() is for the record (its
+ * IMU), k_on_for() for the IMU a sample comes from. */
+static bool k_on_for(imu_type_t t)
+{
+    return t == IMU_TYPE_ISM330 || APP_CALIB_TM210_TEMP_SLOPE;
+}
+
+static bool k_on(void)
+{
+    return (s_p.id_valid && s_p.node_id == IMU_ID_ISM330) || APP_CALIB_TM210_TEMP_SLOPE;
+}
+
+static const gcal_prior_t *prior(void)
+{
+    return k_on() ? &s_prior : &s_prior_no_k;
+}
+
 static void solve_learned(void)
 {
-    gcal_solve(&s_p.stats, &s_prior, &s_st.learned);
+    gcal_solve(&s_p.stats, prior(), &s_st.learned);
     s_st.learned_bad = gcal_validate(&s_st.learned, &s_lim);
     s_st.stats = s_p.stats;
     int n;
@@ -436,9 +455,14 @@ static void use_gyr(const gcal_result_t *r)
 {
     s_st.applied = true;
     s_st.use = *r;
+    if (!k_on()) {
+        /* A set stored while the slope was on: its b0 is used, its k not. */
+        s_st.use.k_fitted = false;
+        memset(s_st.use.k, 0, sizeof s_st.use.k);
+    }
     for (int i = 0; i < 3; i++) {
         s_b0_use[i] = r->b0[i];
-        s_k_use[i] = r->k[i];
+        s_k_use[i] = s_st.use.k[i];
     }
     s_p.keep_gyr = *r;
     s_p.keep_valid[IMU_CALIB_GYR] = 1;
@@ -500,6 +524,8 @@ void imu_calib_init(float gyr_psd, float acc_psd, unsigned platform)
     s_prior.sd_b0_rps = (float)(APP_CALIB_B0_PRIOR_DPS * DEG2RAD);
     s_prior.sd_k_rps_c = (float)(APP_CALIB_K_PRIOR_DPS_C * DEG2RAD);
     s_prior.k_min_span_c = APP_CALIB_K_MIN_SPAN_C;
+    s_prior_no_k = s_prior;
+    s_prior_no_k.k_min_span_c = INFINITY;
     s_lim.max_b0_rps = (float)(APP_CALIB_MAX_B0_DPS * DEG2RAD);
     s_lim.max_k_rps_c = (float)(APP_CALIB_MAX_K_DPS_C * DEG2RAD);
     s_aprior.sd_scale = APP_CALIB_ACC_SD_SCALE;
@@ -568,7 +594,7 @@ void imu_calib_init(float gyr_psd, float acc_psd, unsigned platform)
         } else if (s_p.stats.n_chunks == 0) {
             fit = "no chunks"; /* the record holds other data only */
         } else {
-            gcal_solve(&s_p.stats, &s_prior, &r);
+            gcal_solve(&s_p.stats, prior(), &r);
             if (gcal_validate(&r, &s_lim) != NULL) {
                 fit = "record out of range, starting anew";
                 gcal_stats_clear(&s_p.stats);
@@ -770,7 +796,7 @@ void imu_calib_acc_calibration(float m_colmajor[9], float bias[3])
 
 void imu_calib_correct(float gyr[3], const imu_info_t *st)
 {
-    if (!s_st.applied || !st->temp_valid) {
+    if (!s_st.applied || !st->temp_valid || !k_on_for(st->type)) {
         return;
     }
     const float d = st->temperature_c - APP_CALIB_T_REF_C;
@@ -1189,7 +1215,8 @@ static void gyr_push(const imu_sample_t *s, const imu_info_t *st)
         return;
     }
     float u[3];
-    const float d = (s_st.applied && st->temp_valid) ? st->temperature_c - APP_CALIB_T_REF_C : 0.0f;
+    const float d = (s_st.applied && st->temp_valid && k_on_for(st->type)) ? st->temperature_c - APP_CALIB_T_REF_C
+                                                                         : 0.0f;
     for (int i = 0; i < 3; i++) {
         u[i] = s->gyr[i] - s_b0_use[i] - s_k_use[i] * d;
     }
@@ -1919,6 +1946,7 @@ void imu_calib_status(imu_calib_status_t *out)
         s_st.next_boot[g] = next_boot(g);
     }
     s_st.mag_relearn = s_p.mag_relearn != 0;
+    s_st.k_off = !k_on();
     s_st.mag_withheld = s_withheld;
     s_st.mag_periods = s_p.mag_periods;
     s_st.mag_check = s_chk_note;

@@ -150,6 +150,7 @@ The bench board on miniPi's USB, the same window antenna as "Bench results", RTC
 - **HPG 1.51 needs no `MsmFix`:** run G got corrections in 3.4 s and fixed in 34 s with the base's NavIC MSMs passed through unchanged; HPG 1.13 never used an epoch without it ("Bench results"). The driver keeps the fix for 1.13 boards; on 1.51 it only drops messages the receiver doesn't use.
 - **`lastCorrectionAge` is filled on 1.51** (code 1, under 1 s, in every run with diffSoln); on 1.13 it stayed 0.
 - Both receiver figures (`MON-SYS` CPU load, latency) are new on 1.50 / 1.51; `MON-SYS` came about once a second at 10 Hz.
+- **Receiver temperature (2026-12-12):** in Run the driver polls `MON-SYS` every 10 s (an empty-payload poll, not a configured output, so the 68-key target list and the provisioned boards are unchanged) and reads `tempValue` (offset 18, I1, °C, ±2 °C per the 1.51 interface description §3.14.13) and `cpuLoad`. HPG 1.13 has no `MON-SYS`: polling stops after 3 polls without a reply until the next detection. `/status.json` `gnss.temp_c` and `gnss.cpu_load_pct`; the status page shows the temperature on the GNSS receiver chip. Not yet tried on the board.
 
 ## Driver status (2026-12-04)
 Since 2026-12-09: the raw observations for the SD log (`UBX-RXM-RAWX` and `UBX-RXM-SFRBX` on UART1, web setting "raw observations") go to the RAM layer only, in RUN, outside the 68-key target ([sd-card-logging.md](sd-card-logging.md), step 7).

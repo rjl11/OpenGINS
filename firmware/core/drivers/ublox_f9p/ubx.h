@@ -37,6 +37,8 @@ extern "C" {
 #define UBX_CFG_VALSET      0x8Au
 #define UBX_CFG_VALGET      0x8Bu
 #define UBX_MON_VER         0x04u
+#define UBX_MON_SYS         0x39u
+#define UBX_MON_SYS_LEN     24u
 
 #define UBX_NAV_PVT_LEN     92u
 #define UBX_NAV_HPPOSLLH_LEN 36u
@@ -157,6 +159,11 @@ float ubx_corr_age_s(uint8_t code);
  * missing). */
 bool ubx_decode_mon_ver(const uint8_t *p, size_t len, char *fwver, size_t fwver_size,
                         char *mod, size_t mod_size);
+
+/* MON-SYS (HPG 1.50 and later, interface description 1.51 §3.14.13):
+ * tempValue (offset 18, °C, ±2 °C) and cpuLoad (offset 2, %). False if the
+ * payload is too short or msgVer isn't 1. */
+bool ubx_decode_mon_sys(const uint8_t *p, size_t len, float *temp_c, uint8_t *cpu_load_pct);
 
 /* ---- Transmit ---------------------------------------------------------- */
 

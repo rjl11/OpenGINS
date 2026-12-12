@@ -163,6 +163,22 @@ int main(void)
     CHECK(strcmp(fw, "HPG 1.13") == 0 && strcmp(mod, "ZED-F9P") == 0);
     CHECK(ubx_decode_mon_ver(mv, 40, fw, sizeof fw, mod, sizeof mod) && fw[0] == 0 && mod[0] == 0);
 
+    /* MON-SYS: tempValue I1 at 18, cpuLoad at 2, msgVer 1. */
+    {
+        uint8_t ms[UBX_MON_SYS_LEN] = { 0 };
+        ms[0] = 1;
+        ms[2] = 78;
+        ms[18] = (uint8_t)(int8_t)-5;
+        float t = 0.0f;
+        uint8_t cpu = 0;
+        CHECK(ubx_decode_mon_sys(ms, sizeof ms, &t, &cpu) && t == -5.0f && cpu == 78);
+        ms[18] = 47;
+        CHECK(ubx_decode_mon_sys(ms, sizeof ms, &t, &cpu) && t == 47.0f);
+        CHECK(!ubx_decode_mon_sys(ms, sizeof ms - 1, &t, &cpu));
+        ms[0] = 2;
+        CHECK(!ubx_decode_mon_sys(ms, sizeof ms, &t, &cpu));
+    }
+
     /* Key sizes. */
     CHECK(ubx_key_size(0x10730001) == 1 && ubx_key_size(0x20110021) == 1 &&
           ubx_key_size(0x30210001) == 2 && ubx_key_size(0x40520001) == 4 &&

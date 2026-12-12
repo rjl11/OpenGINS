@@ -1,7 +1,7 @@
 /*
  * Unicore UM980 / UM982 binary protocol: framing of binary frames (AA 44 B5,
  * CRC-32) and ASCII lines on one byte stream, and the decoders of BESTNAVB,
- * UNIHEADINGB and STADOPB (manual R1.16). Plain C, no platform calls; the
+ * UNIHEADINGB, STADOPB and HWSTATUSB (manual R1.16). Plain C, no platform calls; the
  * um980 driver feeds it from the UART and adds the time tags.
  */
 #ifndef UM980_BIN_H
@@ -17,6 +17,7 @@ extern "C" {
 
 /* Binary message IDs. */
 #define UM980_MSG_VERSION        37
+#define UM980_MSG_HWSTATUS       218
 #define UM980_MSG_STADOP         954
 #define UM980_MSG_UNIHEADING     972
 #define UM980_MSG_BESTNAV        2118
@@ -131,6 +132,12 @@ uint16_t um980_bin_msg_len(const uint8_t *frame);
 void um980_bin_decode_bestnav(const uint8_t *frame, um980_nav_t *n);
 void um980_bin_decode_uniheading(const uint8_t *frame, um980_heading_t *h);
 void um980_bin_decode_stadop(const uint8_t *frame, float *pdop, float *hdop);
+/* HWSTATUS (§7.5.44, 1 Hz only): the supplies DC09, DC10, DC18 [V] into
+ * supply_v, and the "reserved" first field read as the chip temperature in
+ * thousandths of a °C (plans/gnss-um98x-config.md). Returns false, leaving
+ * *temp_c alone, when that field is outside -40 to 125 °C. */
+#define UM980_HWSTATUS_MIN_LEN    16u
+bool um980_bin_decode_hwstatus(const uint8_t *frame, float *temp_c, float supply_v[3]);
 
 #ifdef __cplusplus
 }

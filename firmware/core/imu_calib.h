@@ -87,6 +87,7 @@ typedef struct {
     gcal_result_t use;          /* the correction in use (zero if not applied) */
     gcal_result_t learned;      /* posterior of the statistics so far        */
     const char   *learned_bad;  /* NULL, or why learned fails the range check */
+    bool          k_off;        /* temperature slope switched off for this IMU */
     gcal_stats_t  stats;
     uint32_t      rec_seq;      /* flash record in use, 0 = none             */
     const char   *boot_note;    /* what happened to the record at boot       */

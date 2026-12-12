@@ -58,13 +58,14 @@
 
 /* ---- mDNS ---------------------------------------------------------------- */
 #define LWIP_MDNS_RESPONDER         1
-#define MDNS_MAX_SERVICES           1
+#define MDNS_MAX_SERVICES           2 /* _http, _opengins-console */
 
 /* ---- HTTP server --------------------------------------------------------- */
 #define HTTPD_FSDATA_FILE           "pico_fsdata.inc"
 #define LWIP_HTTPD_CUSTOM_FILES     1  /* /status.json, see app/web/web.c */
 #define LWIP_HTTPD_DYNAMIC_HEADERS  1  /* headers for the custom files */
 #define LWIP_HTTPD_SUPPORT_POST     1  /* POST /config, see core/web/config_web.c */
+#define LWIP_HTTPD_POST_MANUAL_WND  1  /* POST /update paced by the flash writes, app/ota.c */
 /* Always copy into the TCP send buffer. A custom file's buffer is reused once
  * httpd closes the file, which can be before the data is acknowledged. */
 #define HTTP_IS_DATA_VOLATILE(hs)   TCP_WRITE_FLAG_COPY

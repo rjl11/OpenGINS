@@ -44,6 +44,13 @@ enum {
     CFG_PVTALG,
     CFG_HEADING,
     CFG_RTK_MMPL,
+    CFG_RTK_TIMEOUT,
+    CFG_SMOOTH_RTKHEIGHT,
+    CFG_SBAS,
+    CFG_PPP,
+    CFG_PPP_DATUM,
+    CFG_PPP_CONVERGE,
+    CFG_SMOOTH_HEADING,
     CFG_COUNT
 };
 static const char *const k_cfg_fixed[CFG_COUNT] = {
@@ -55,6 +62,13 @@ static const char *const k_cfg_fixed[CFG_COUNT] = {
     [CFG_PVTALG] = "PVTALG MULTI",
     [CFG_HEADING] = "HEADING VARIABLELENGTH",
     [CFG_RTK_MMPL] = "RTK MMPL 1",
+    [CFG_RTK_TIMEOUT] = "RTK TIMEOUT 30",
+    [CFG_SMOOTH_RTKHEIGHT] = "SMOOTH RTKHEIGHT 0",
+    [CFG_SBAS] = "SBAS DISABLE",
+    [CFG_PPP] = "PPP ENABLE E6-HAS",
+    [CFG_PPP_DATUM] = "PPP DATUM PPPORIGINAL",
+    [CFG_PPP_CONVERGE] = "PPP CONVERGE 10 20",
+    [CFG_SMOOTH_HEADING] = "SMOOTH HEADING 0 0",
 };
 #define CFG_BIT(i)              (1u << (i))
 /* PSRVELDRPOS may not be listed by CONFIG (seen on a UM982), so its absence
@@ -66,9 +80,44 @@ static const char *const k_cfg_fixed[CFG_COUNT] = {
  * the UM982, so it is treated like PSRVELDRPOS: a wrong value is a mismatch,
  * a missing line is set in RAM on entering RUN. It lowered the indoor errors
  * (plans/gnss-um98x-config.md, "Bench results (2026-11-18/20, UM980 RTK
- * settings rotation)"). */
+ * settings rotation)").
+ * SMOOTH RTKHEIGHT 0 turns the receiver's RTK height smoothing off (manual
+ * §4.49): the filter smooths, and receiver smoothing only adds lag. It is
+ * the only position smoothing the manual documents (there is no horizontal
+ * one) and it is off after FRESET, so it is sent to make that explicit.
+ * RTK TIMEOUT 30: the receiver drops RTK once corrections are older than
+ * 30 s (default 60 on the UM980, 600 on the UM982); the filter bridges
+ * outages itself. Both receivers list it even at the default, so it is
+ * required.
+ * SBAS DISABLE (manual §4.47, the default): SBAS adds metre-level corrections
+ * that RTK doesn't need and that would bias single-point fixes against the
+ * filter's model. SBAS TIMEOUT lines are not compared.
+ * PPP ENABLE E6-HAS: Galileo HAS as the PPP service, so the receiver keeps a
+ * decimetre position once RTCM stops (manual §4.30; plans/gnss-um98x-config.md,
+ * "Galileo E6 HAS with RTK-assisted PPP"). Only on builds the manual lists
+ * (UM980 >= 11833, UM982 >= 11826). PPP DISABLE or another service is a
+ * mismatch; PPP TIMEOUT is not compared.
+ * PPP DATUM PPPORIGINAL (the default: output in the service's own frame) and
+ * PPP CONVERGE 10 20 (converged once the horizontal / vertical sd are under
+ * 10 / 20 cm, a first value to be tested, plans/gnss-um98x-config.md) go
+ * with E6-HAS. The manual's syntax line says CONVERGENCE, but the UM982
+ * refuses that with a grammar error and takes CONVERGE, the spelling of its
+ * example.
+ * SMOOTH HEADING 0 0: heading and pitch smoothing off (manual §4.49), UM982
+ * only (dual-antenna products).
+ * SMOOTH RTKHEIGHT, SBAS, the three PPP items and SMOOTH HEADING are
+ * required (user, 2026-12-12), so a receiver provisioned before them gets
+ * provisioned once and saves them. The UM982 lists each once set
+ * (2026-12-12); the UM980 lists SBAS even at the default, the others are not
+ * yet checked there: if a UM980 refuses one or doesn't list it, provisioning
+ * fails twice and the receiver is used as it is (degraded). */
 #define CFG_REQUIRED_COMMON     (CFG_BIT(CFG_COM1) | CFG_BIT(CFG_COM2) | CFG_BIT(CFG_COM3) | \
-                                 CFG_BIT(CFG_PPS) | CFG_BIT(CFG_SIGNALGROUP) | CFG_BIT(CFG_PVTALG))
+                                 CFG_BIT(CFG_PPS) | CFG_BIT(CFG_SIGNALGROUP) | CFG_BIT(CFG_PVTALG) | \
+                                 CFG_BIT(CFG_RTK_TIMEOUT) | CFG_BIT(CFG_SMOOTH_RTKHEIGHT) | \
+                                 CFG_BIT(CFG_SBAS) | CFG_BIT(CFG_PPP) | CFG_BIT(CFG_PPP_DATUM) | \
+                                 CFG_BIT(CFG_PPP_CONVERGE) | CFG_BIT(CFG_SMOOTH_HEADING))
+/* Items whose absence is not a mismatch: sent again in RAM on entering RUN. */
+#define CFG_OPTIONAL            (CFG_BIT(CFG_PSRVELDRPOS) | CFG_BIT(CFG_RTK_MMPL))
 
 /* The heading modes of CONFIG HEADING (manual §4.18). Other HEADING lines
  * (RELIABILITY, LENGTH, OFFSET) are not compared. */
@@ -84,6 +133,18 @@ static const char *const k_heading_modes[] = {
  * them: enter_run() sets them in RAM when UNILOGLIST lacks them. */
 #define LOG_BIT_GPGSA           (1u << 3)
 #define LOG_BIT_GPGSV           (1u << 4)
+/* The receiver temperature and supplies, for the status only; optional in
+ * the check for the same reason. */
+#define LOG_BIT_HWSTATUS        (1u << 5)
+#define LOG_BITS_OPTIONAL       (LOG_BIT_GPGSA | LOG_BIT_GPGSV | LOG_BIT_HWSTATUS)
+
+/* Which receivers a script step applies to. */
+enum {
+    WHEN_ALL = 0,
+    WHEN_DUAL,      /* UM982 in dual-antenna mode                              */
+    WHEN_UM982,     /* UM982 in either mode                                    */
+    WHEN_E6HAS,     /* a build that supports CONFIG PPP ENABLE E6-HAS          */
+};
 
 /* Provisioning script. */
 typedef enum {
@@ -101,50 +162,75 @@ typedef struct {
     op_t        op;
     const char *text;
     uint32_t    ms;
-    bool        dual_only; /* skipped unless the effective mode is dual      */
+    uint8_t     when;      /* WHEN_*: receivers and modes the step is for   */
 } script_step_t;
 
 static const script_step_t k_script[] = {
     /* 1. Back to factory state. FRESET puts every port at 115200. */
-    { OP_CMD_OPT,  "UNLOG",                                            1000, false },
-    { OP_CMD_OPT,  "FRESET",                                           1000, false },
-    { OP_BAUD,     NULL,                                             115200, false },
-    { OP_WAIT,     NULL,                                              15000, false },
-    { OP_PROBE,    NULL,                                              60000, false },
+    { OP_CMD_OPT,  "UNLOG",                                            1000, WHEN_ALL  },
+    { OP_CMD_OPT,  "FRESET",                                           1000, WHEN_ALL  },
+    { OP_BAUD,     NULL,                                             115200, WHEN_ALL  },
+    { OP_WAIT,     NULL,                                              15000, WHEN_ALL  },
+    { OP_PROBE,    NULL,                                              60000, WHEN_ALL  },
     /* 2. Signal group first: it reboots the receiver if the value changes. */
-    { OP_CMD_OPT,  NULL,                                               5000, false },
-    { OP_WAIT,     NULL,                                              15000, false },
-    { OP_PROBE,    NULL,                                              60000, false },
-    { OP_CHECK_SG, NULL,                                                  0, false },
+    { OP_CMD_OPT,  NULL,                                               5000, WHEN_ALL  },
+    { OP_WAIT,     NULL,                                              15000, WHEN_ALL  },
+    { OP_PROBE,    NULL,                                              60000, WHEN_ALL  },
+    { OP_CHECK_SG, NULL,                                                  0, WHEN_ALL  },
     /* 3. Settings. */
-    { OP_CMD,      "UNLOG COM1",                                       5000, false },
-    { OP_CMD,      "UNLOG COM2",                                       5000, false },
-    { OP_CMD,      "UNLOG COM3",                                       5000, false },
-    { OP_CMD,      "MODE ROVER SURVEY",                                5000, false },
-    { OP_CMD,      "CONFIG PSRVELDRPOS DISABLE",                       5000, false },
-    { OP_CMD,      "CONFIG PVTALG MULTI",                              5000, false },
-    { OP_CMD,      "CONFIG RTK MMPL 1",                                5000, false },
-    { OP_CMD,      "CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0",   5000, false },
-    { OP_CMD,      "CONFIG HEADING VARIABLELENGTH",                    5000, true  },
+    { OP_CMD,      "UNLOG COM1",                                       5000, WHEN_ALL  },
+    { OP_CMD,      "UNLOG COM2",                                       5000, WHEN_ALL  },
+    { OP_CMD,      "UNLOG COM3",                                       5000, WHEN_ALL  },
+    { OP_CMD,      "MODE ROVER SURVEY",                                5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG PSRVELDRPOS DISABLE",                       5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG PVTALG MULTI",                              5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG RTK MMPL 1",                                5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG RTK TIMEOUT 30",                            5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG SMOOTH RTKHEIGHT 0",                        5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG SBAS DISABLE",                              5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG PPP ENABLE E6-HAS",                         5000, WHEN_E6HAS },
+    { OP_CMD,      "CONFIG PPP DATUM PPPORIGINAL",                     5000, WHEN_E6HAS },
+    { OP_CMD,      "CONFIG PPP CONVERGE 10 20",                        5000, WHEN_E6HAS },
+    { OP_CMD,      "CONFIG SMOOTH HEADING 0 0",                        5000, WHEN_UM982 },
+    { OP_CMD,      "CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0",   5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG HEADING VARIABLELENGTH",                    5000, WHEN_DUAL },
     /* 4. Baud rates, our own port last. Its reply may come at either rate. */
-    { OP_CMD,      "CONFIG COM2 460800",                               5000, false },
-    { OP_CMD,      "CONFIG COM3 460800",                               5000, false },
-    { OP_CMD_OPT,  "CONFIG COM1 460800",                               1000, false },
-    { OP_BAUD,     NULL,                                             460800, false },
-    { OP_WAIT,     NULL,                                                100, false },
-    { OP_PROBE,    NULL,                                              10000, false },
+    { OP_CMD,      "CONFIG COM2 460800",                               5000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG COM3 460800",                               5000, WHEN_ALL  },
+    { OP_CMD_OPT,  "CONFIG COM1 460800",                               1000, WHEN_ALL  },
+    { OP_BAUD,     NULL,                                             460800, WHEN_ALL  },
+    { OP_WAIT,     NULL,                                                100, WHEN_ALL  },
+    { OP_PROBE,    NULL,                                              10000, WHEN_ALL  },
     /* 5. Logs, then save. */
-    { OP_CMD,      "BESTNAVB COM1 0.05",                               5000, false },
-    { OP_CMD,      "STADOPB COM1 1",                                   5000, false },
-    { OP_CMD,      "UNIHEADINGB COM1 0.05",                            5000, true  },
-    { OP_CMD,      "GPGSA COM1 1",                                     5000, false },
-    { OP_CMD,      "GPGSV COM1 1",                                     5000, false },
-    { OP_CMD,      "SAVECONFIG",                                      10000, false },
+    { OP_CMD,      "BESTNAVB COM1 0.05",                               5000, WHEN_ALL  },
+    { OP_CMD,      "STADOPB COM1 1",                                   5000, WHEN_ALL  },
+    { OP_CMD,      "UNIHEADINGB COM1 0.05",                            5000, WHEN_DUAL },
+    { OP_CMD,      "GPGSA COM1 1",                                     5000, WHEN_ALL  },
+    { OP_CMD,      "GPGSV COM1 1",                                     5000, WHEN_ALL  },
+    { OP_CMD,      "HWSTATUSB COM1 1",                                 5000, WHEN_ALL  },
+    { OP_CMD,      "SAVECONFIG",                                      10000, WHEN_ALL  },
     /* 6. Prove that it was saved: restart, then detect and check again. */
-    { OP_CMD_OPT,  "RESET",                                            1000, false },
-    { OP_WAIT,     NULL,                                              15000, false },
-    { OP_END,      NULL,                                                  0, false },
+    { OP_CMD_OPT,  "RESET",                                            1000, WHEN_ALL  },
+    { OP_WAIT,     NULL,                                              15000, WHEN_ALL  },
+    { OP_END,      NULL,                                                  0, WHEN_ALL  },
 };
+
+/* CONFIG PPP ENABLE E6-HAS needs these builds (manual §4.30, Table 4-37). */
+static bool has_e6has(const um980_t *g)
+{
+    return (g->model == UM980_PRODUCT_UM980 && g->build >= UM980_E6HAS_MIN_BUILD) ||
+           (g->model == UM980_PRODUCT_UM982 && g->build >= UM982_E6HAS_MIN_BUILD);
+}
+
+static bool step_applies(const um980_t *g, uint8_t when)
+{
+    switch (when) {
+    case WHEN_DUAL:  return g->dual;
+    case WHEN_UM982: return g->model == UM980_PRODUCT_UM982;
+    case WHEN_E6HAS: return has_e6has(g);
+    default:         return true;
+    }
+}
 
 /* The CONFIG reply text this mode needs for item i, or NULL if the item is
  * not compared in this mode. */
@@ -156,12 +242,28 @@ static const char *cfg_target(const um980_t *g, unsigned i)
     if (i == CFG_HEADING && !g->dual) {
         return NULL;
     }
+    if ((i == CFG_PPP || i == CFG_PPP_DATUM || i == CFG_PPP_CONVERGE) && !has_e6has(g)) {
+        return NULL;
+    }
+    if (i == CFG_SMOOTH_HEADING && g->model != UM980_PRODUCT_UM982) {
+        return NULL;
+    }
     return k_cfg_fixed[i];
 }
 
 static uint32_t cfg_required(const um980_t *g)
 {
-    return CFG_REQUIRED_COMMON | (g->dual ? CFG_BIT(CFG_HEADING) : 0u);
+    /* Items this receiver has no target for (cfg_target() NULL: PPP on an
+     * older build, SMOOTH HEADING on a UM980, HEADING in single mode) are
+     * left out. */
+    uint32_t need = 0;
+    for (unsigned i = 0; i < CFG_COUNT; i++) {
+        if (((CFG_REQUIRED_COMMON | CFG_BIT(CFG_HEADING)) & CFG_BIT(i)) != 0u &&
+            cfg_target(g, i) != NULL) {
+            need |= CFG_BIT(i);
+        }
+    }
+    return need;
 }
 
 /* Combines the antenna-mode setting with the receiver found
@@ -225,15 +327,23 @@ static void on_config_line(um980_t *g, const char *line)
             return; /* RELIABILITY, LENGTH, OFFSET: not part of the target */
         }
     }
+    if (starts_with(p, "SBAS TIMEOUT") || starts_with(p, "PPP TIMEOUT")) {
+        return; /* not part of the target */
+    }
     for (unsigned i = 0; i < CFG_COUNT; i++) {
         const char *target = cfg_target(g, i);
         if (target == NULL) {
             continue;
         }
         size_t key_len = (size_t)(strchr(target, ' ') - target) + 1u; /* "COM1 " */
-        if (i == CFG_RTK_MMPL) {
-            /* "RTK " alone would also match RTK TIMEOUT and RTK RELIABILITY. */
-            key_len = sizeof "RTK MMPL " - 1u;
+        if (i == CFG_PPP && !starts_with(p, "PPP ENABLE") && !starts_with(p, "PPP DISABLE")) {
+            continue; /* the service item is the ENABLE / DISABLE line only */
+        }
+        if (i == CFG_RTK_MMPL || i == CFG_RTK_TIMEOUT || i == CFG_SMOOTH_RTKHEIGHT ||
+            i == CFG_SMOOTH_HEADING || i == CFG_PPP_DATUM || i == CFG_PPP_CONVERGE) {
+            /* Two-word keys: "RTK " alone would match every RTK line,
+             * "SMOOTH " every SMOOTH line. */
+            key_len = (size_t)(strchr(target + key_len, ' ') - target) + 1u;
         }
         if (strncmp(p, target, key_len) != 0) {
             continue;
@@ -248,12 +358,7 @@ static void on_config_line(um980_t *g, const char *line)
             g->cfg_bad = true;
             LOG(g, "config differs: \"%s\", want \"%s\"", p, target);
         }
-        if (i == CFG_PSRVELDRPOS) {
-            g->psrvel_listed = true;
-        }
-        if (i == CFG_RTK_MMPL) {
-            g->mmpl_listed = true;
-        }
+        g->cfg_listed |= CFG_BIT(i);
     }
 }
 
@@ -323,6 +428,8 @@ static void on_loglist_line(um980_t *g, const char *line)
         /* With NMEAVERSION V410 the receiver lists "GPGSV COM1 1" as GNGSV
          * (UM982 Build18975, 2026-12-06), so either name counts. */
         g->log_seen |= LOG_BIT_GPGSV;
+    } else if (strcmp(tok[0], "HWSTATUSB") == 0 && strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
+        g->log_seen |= LOG_BIT_HWSTATUS;
     } else {
         g->log_bad = true;
         LOG(g, "unexpected log: \"%s\"", line);
@@ -424,17 +531,24 @@ static void enter_run(um980_t *g, uint64_t now)
     g->deadline_us = now + RUN_SILENCE_US;
     if (!g->degraded) {
         g->last_error = UM980_OK;
-        if (!g->psrvel_listed) {
-            /* Not shown by CONFIG, so its state is unknown: set it (RAM only). */
-            um980_send_line(g, "CONFIG PSRVELDRPOS DISABLE");
-        }
-        if (!g->mmpl_listed) {
-            um980_send_line(g, "CONFIG RTK MMPL 1");
+        /* Optional items not shown by CONFIG: their state is unknown, so
+         * set them (RAM only). */
+        for (unsigned i = 0; i < CFG_COUNT; i++) {
+            const char *target = cfg_target(g, i);
+            if ((CFG_OPTIONAL & CFG_BIT(i)) != 0u && target != NULL &&
+                (g->cfg_listed & CFG_BIT(i)) == 0u) {
+                char line[64];
+                snprintf(line, sizeof line, "CONFIG %s", target);
+                um980_send_line(g, line);
+            }
         }
         if (!g->nmea_listed) {
             /* Provisioned before they joined the target (RAM only). */
             um980_send_line(g, "GPGSA COM1 1");
             um980_send_line(g, "GPGSV COM1 1");
+        }
+        if (!g->hwstatus_listed) {
+            um980_send_line(g, "HWSTATUSB COM1 1");
         }
     }
 }
@@ -537,9 +651,9 @@ static void reset_check(um980_t *g)
 {
     g->cfg_seen = 0;
     g->cfg_bad = false;
-    g->psrvel_listed = false;
-    g->mmpl_listed = false;
+    g->cfg_listed = 0;
     g->nmea_listed = false;
+    g->hwstatus_listed = false;
     g->mode_ok = false;
     g->log_count = -1;
     g->log_lines = 0;
@@ -552,10 +666,12 @@ static bool check_passed(um980_t *g)
 {
     uint32_t need = cfg_required(g);
     uint32_t want_logs = LOG_BIT_BESTNAV | LOG_BIT_STADOP | (g->dual ? LOG_BIT_UNIHEADING : 0u);
-    /* GPGSA / GPGSV may be there or not (LOG_BIT_GPGSA). */
-    uint32_t optional = g->log_seen & (LOG_BIT_GPGSA | LOG_BIT_GPGSV);
-    int n_logs = (g->dual ? 3 : 2) + ((optional & LOG_BIT_GPGSA) ? 1 : 0) + ((optional & LOG_BIT_GPGSV) ? 1 : 0);
-    g->nmea_listed = optional == (LOG_BIT_GPGSA | LOG_BIT_GPGSV);
+    /* GPGSA / GPGSV / HWSTATUSB may be there or not (LOG_BIT_GPGSA). */
+    uint32_t optional = g->log_seen & LOG_BITS_OPTIONAL;
+    int n_logs = (g->dual ? 3 : 2) + ((optional & LOG_BIT_GPGSA) ? 1 : 0) + ((optional & LOG_BIT_GPGSV) ? 1 : 0) +
+                 ((optional & LOG_BIT_HWSTATUS) ? 1 : 0);
+    g->nmea_listed = (optional & (LOG_BIT_GPGSA | LOG_BIT_GPGSV)) == (LOG_BIT_GPGSA | LOG_BIT_GPGSV);
+    g->hwstatus_listed = (optional & LOG_BIT_HWSTATUS) != 0u;
     want_logs |= optional;
     bool cfg_ok = (g->cfg_seen & need) == need && !g->cfg_bad;
     bool logs_ok = g->log_count - g->log_extra == n_logs && g->log_lines - g->log_extra == n_logs && !g->log_bad &&
@@ -585,7 +701,7 @@ static void provision_step(um980_t *g, uint64_t now)
     const script_step_t *s = &k_script[g->script_pc];
     int r;
 
-    if (s->dual_only && !g->dual) {
+    if (!step_applies(g, s->when)) {
         next_script_step(g);
         return;
     }

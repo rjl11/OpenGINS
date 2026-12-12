@@ -437,3 +437,13 @@ void ubx_target_init(ubx_cfg_item_t out[UBX_TARGET_COUNT], uint8_t dyn_model)
         if (out[i].key == UBX_KEY_NAVSPG_DYNMODEL) out[i].value = dyn_model;
     }
 }
+
+bool ubx_decode_mon_sys(const uint8_t *p, size_t len, float *temp_c, uint8_t *cpu_load_pct)
+{
+    if (len < UBX_MON_SYS_LEN || p[0] != 0x01u) {
+        return false;
+    }
+    *cpu_load_pct = p[2];
+    *temp_c = (float)(int8_t)p[18];
+    return true;
+}

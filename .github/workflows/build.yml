@@ -87,6 +87,7 @@ jobs:
           path: |
             firmware/build/app.uf2
             firmware/build/app.elf
+            firmware/build/partition_table.uf2
           if-no-files-found: error
 
   host-tests:

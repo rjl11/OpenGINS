@@ -10,6 +10,10 @@
 #include "port.h"
 #include "port_pps.h"
 
+/* A receiver temperature older than this is not reported (HWSTATUS 1 Hz,
+ * MON-SYS polled every 10 s). */
+#define TEMP_MAX_AGE_US 30000000u
+
 static um980_t s_um;
 static f9p_t s_f9p;
 static gnss_rx_kind_t s_kind;
@@ -240,6 +244,10 @@ void gnss_rx_stats(gnss_rx_stats_t *s)
         s->rtcm_dropped = f->rtcm_dropped;
         s->dop_valid = s_f9p.last_pdop > 0.0f;
         s->hdop = s_f9p.last_pdop;
+        s->temp_valid = f->temp_valid && port_time_us() - f->temp_t_us < TEMP_MAX_AGE_US;
+        s->temp_c = f->temp_c;
+        s->cpu_valid = s->temp_valid;
+        s->cpu_load_pct = f->cpu_load_pct;
         return;
     }
     const um980_stats_t *u = um980_stats(&s_um);
@@ -252,6 +260,10 @@ void gnss_rx_stats(gnss_rx_stats_t *s)
     s->rtcm_dropped = u->rtcm_dropped;
     s->dop_valid = u->dop_valid;
     s->hdop = u->hdop;
+    s->temp_valid = u->temp_valid && port_time_us() - u->temp_t_us < TEMP_MAX_AGE_US;
+    s->temp_c = u->temp_c;
+    s->supply_valid = s->temp_valid;
+    memcpy(s->supply_v, u->supply_v, sizeof s->supply_v);
 }
 
 const um980_t *gnss_rx_um(void) { return &s_um; }

@@ -53,6 +53,7 @@
 #define MR_MACRAW           0x04u /* P[3:0] = 0100, socket 0 only (4.2, Sn_MR) */
 #define MR_MIP6B            0x10u /* MACRAW: block IPv6                       */
 #define CR_OPEN             0x01u
+#define CR_LISTEN           0x02u
 #define CR_CONNECT          0x04u
 #define CR_DISCON           0x08u
 #define CR_CLOSE            0x10u
@@ -65,7 +66,9 @@
 #define IR_CON              0x01u
 #define SR_CLOSED           0x00u
 #define SR_INIT             0x13u
+#define SR_LISTEN           0x14u
 #define SR_SYNSENT          0x15u
+#define SR_SYNRECV          0x16u
 #define SR_ESTABLISHED      0x17u
 #define SR_CLOSE_WAIT       0x1Cu
 #define SR_UDP              0x22u
@@ -591,6 +594,10 @@ w5500_tcp_state_t w5500_tcp_poll(w5500_t *w, unsigned s, w5500_tcp_end_t *end)
         return W5500_TCP_ESTABLISHED;
     case SR_CLOSE_WAIT:
         return W5500_TCP_PEER_CLOSED;
+    case SR_LISTEN:
+    case SR_SYNRECV:
+        /* A server socket (w5500_tcp_listen()) waiting for its client. */
+        return W5500_TCP_LISTENING;
     case SR_CLOSED:
         if (w->tcp_live[s]) {
             /* Reported once: ioLibrary's connect() tells the two apart the
@@ -607,6 +614,61 @@ w5500_tcp_state_t w5500_tcp_poll(w5500_t *w, unsigned s, w5500_tcp_end_t *end)
          * LAST_ACK after our DISCON: no longer usable. */
         return W5500_TCP_CLOSED;
     }
+}
+
+/* ---- TCP server ----------------------------------------------------------- */
+
+int w5500_tcp_listen(w5500_t *w, unsigned s, uint16_t port, uint8_t keepalive_5s)
+{
+    if (!w->present || s >= W5500_SOCKETS) {
+        return W5500_E_SOCKET;
+    }
+    w5500_close(w, s);
+    wr8(w, BSB_SREG(s), SN_MR, MR_TCP | MR_ND);
+    wr16(w, BSB_SREG(s), SN_PORT, port);
+    int rc = sock_cmd(w, s, CR_OPEN);
+    if (rc != W5500_OK) {
+        return rc;
+    }
+    if (rd8(w, BSB_SREG(s), SN_SR) != SR_INIT) {
+        w5500_close(w, s);
+        return W5500_E_SOCKET;
+    }
+    wr8(w, BSB_SREG(s), SN_KPALVTR, keepalive_5s);
+    w->open[s] = true;
+    w->tcp_live[s] = true;
+    rc = sock_cmd(w, s, CR_LISTEN);
+    if (rc == W5500_OK && rd8(w, BSB_SREG(s), SN_SR) != SR_LISTEN) {
+        w5500_close(w, s);
+        return W5500_E_SOCKET;
+    }
+    return rc;
+}
+
+void w5500_tcp_peer(w5500_t *w, unsigned s, uint8_t ip[4], uint16_t *port)
+{
+    memset(ip, 0, 4);
+    *port = 0;
+    if (!w->present || s >= W5500_SOCKETS || !w->open[s]) {
+        return;
+    }
+    rd(w, BSB_SREG(s), SN_DIPR, ip, 4);
+    *port = rd16(w, BSB_SREG(s), SN_DPORT);
+}
+
+uint16_t w5500_tcp_room(w5500_t *w, unsigned s)
+{
+    if (!w->present || s >= W5500_SOCKETS || !w->open[s]) {
+        return 0;
+    }
+    if (w->send_pending[s]) {
+        if (!(rd8(w, BSB_SREG(s), SN_IR) & IR_SEND_OK)) {
+            return 0;
+        }
+        wr8(w, BSB_SREG(s), SN_IR, IR_SEND_OK);
+        w->send_pending[s] = false;
+    }
+    return rd16_stable(w, BSB_SREG(s), SN_TX_FSR);
 }
 
 int w5500_tcp_send(w5500_t *w, unsigned s, const void *data, size_t len)

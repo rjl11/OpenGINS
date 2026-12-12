@@ -31,6 +31,9 @@ The receiver on UART1: a UM980 / UM982 (on its COM1) or a ZED-F9P ([gnss.md](gns
 | nmea lines, nmea bad | The receiver's GSA / GSV lines (passed on to SW Maps), and lines with a bad checksum. |
 | model, build, antenna | UM980, UM982 or ZED-F9P, its firmware (build, or HPG version on the F9P), and single or dual antenna as running. |
 | dual refused | Dual was set but the receiver can't do it (a UM980 or ZED-F9P): it runs single. |
+| temp | The receiver's temperature in °C, empty when it isn't reported. UM980 / UM982: from its hardware status log once a second (a field the manual marks reserved, read as the chip temperature; it runs well above room temperature). ZED-F9P: asked every 10 s, HPG 1.50 or later only (±2 °C). |
+| supply v | UM980 / UM982: the three core supplies (normal 0.85–1.0, 0.95–1.1 and 1.7–1.9 V). |
+| cpu load pct | ZED-F9P (HPG 1.50 or later): the receiver's own CPU load. |
 | fix | `rtk-fixed`, `rtk-float`, `ppp`, `dgps`, `sbas`, `single`, `none` or `other` (a position type the firmware does not name). |
 | sv used, sv tracked | Satellites in the solution / tracked. |
 | hdop | Horizontal dilution of precision: satellite geometry, lower is better. |
@@ -105,7 +108,7 @@ The roof IMU: a TM210, or an ISM330DHCX found at boot when no TM210 answers ([pl
 | error | `ok`, or the last error. |
 | rate hz | Samples per second (about 800). |
 | crc errors, gaps | TM210: frames with a bad checksum. ISM330DHCX: `i2c errors` instead, failed bus transfers. Gaps: missing samples (TM210: by its counter; ISM330DHCX: by the chip's time stamps). |
-| temp | The IMU's temperature. |
+| temp | The IMU's temperature. The TM210's figure is its own internal reading, not calibrated: after power-on it reads well below the room (about 14 °C below the barometer at a room-temperature start) and climbs for 20–30 minutes, ending a few degrees below. |
 | qos | The TM210's own quality figure, 0 to 5 (empty with the ISM330DHCX). |
 | odr hz, overruns, read us max, unpaired, time steps, reinits | ISM330DHCX only: the chip's true output rate; FIFO overruns (samples lost on the chip); the longest FIFO read; time slots with only a gyro or only an accelerometer word; jumps of the chip's clock (a restart); configurations after the first. |
 | source, source switches | The IMU the filter uses, `roof` (the TM210 or ISM330DHCX) or `front` (the front unit's TM171 as backup), and how often it switched. |
