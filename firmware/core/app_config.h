@@ -15,6 +15,14 @@
 #ifndef APP_BOARD_NAME
 #define APP_BOARD_NAME              "pico2_w"
 #endif
+/* cmake -DAPP_ROLE=main (plans/coprocessor-split.md): a plain Pico 2 whose
+ * network side (Wi-Fi, the pages, later Bluetooth and the W5500) is a
+ * coprocessor on the link. The unit then has Wi-Fi although the board
+ * hasn't: APP_UNIT_HAS_WIFI is what the settings go by. */
+#ifndef APP_NET_COPROC
+#define APP_NET_COPROC              0
+#endif
+#define APP_UNIT_HAS_WIFI           (APP_BOARD_HAS_WIFI || APP_NET_COPROC)
 
 /* TM210 accelerometer sign (plans/imu-tm210.md, "Decide on the bench").
  * 1: the TM210 reports the gravity vector, FRD = (-ax, ay, az) * g.
@@ -541,7 +549,7 @@
  * $PAOGI goes to the subnet broadcast on APP_ETH_PAOGI_PORT (AgOpenWeb's
  * module port); RTCM from AgOpenWeb's NTRIP client is received on
  * APP_ETH_RTCM_PORT, unicast and broadcast. */
-#if APP_BOARD_HAS_WIFI
+#if APP_UNIT_HAS_WIFI
 #define APP_ETH_FITTED              0
 #else
 /* A plain Pico 2: the W5500 is required and always on (settings.c holds the

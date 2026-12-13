@@ -5,6 +5,7 @@ Planning documents for OpenGINS: system architecture, hardware selection (MCU, s
 | Plan | Topic |
 |---|---|
 | [pico-variants-and-options.md](pico-variants-and-options.md) | Pico 2 or Pico 2 W as a build option; basic unit = TM210 + GNSS, barometer, W5500 (required on a Pico 2), front unit and wheel speed optional; the web page over the W5500 with lwIP on MACRAW, borrowing WIZnet's W5500-EVB-Pico2 lwIP glue |
+| [coprocessor-split.md](coprocessor-split.md) | Plain Pico 2 as the main unit (sensors, filter, SD, USB, settings) and a Pico 2 W as network coprocessor running the web page, Wi-Fi, the W5500 (on its SPI1), Bluetooth, NTRIP, NTP and OTA: a 4 MBaud UART link with RTS/CTS (PIO on the main unit; SPI weighed and kept in reserve), reliable and datagram streams with credits for RTCM backpressure, a sync line stamped by the coprocessor's edge interrupt for the front unit's clock sync, the receiver's PPS on both boards. Planned 2026-12-13; Phase 0 code (link protocol, host test, Pico 2 / Pico 2 W bench firmwares) and Phases 1-5 (web page and settings, NTRIP, Bluetooth, UDP, the front unit, the console and the update of both boards through the coprocessor; the main image without network code, `APP_ROLE=main`) 2026-12-13, bench tests open |
 | [rp2350-feasibility.md](rp2350-feasibility.md) | Pico 2 W / RP2350 CPU budget, serial port layout, Bluetooth output |
 | [inslib-nav-suite.md](inslib-nav-suite.md) | INSLIB integration through `nav_suite`: options, epoch building, outputs; innovation diagnostics for tuning (a hook in `ins_fuse()`, host replay first; planned 2026-12-09, no code) |
 | [barometer-integration.md](barometer-integration.md) | Barometer integration as built: the goal (a sensible absolute height through a GNSS outage), BMP581 driver and data path, the two INS height sources, what the outputs carry when GNSS is lost, settings, failure handling, every change so far |
@@ -48,9 +49,6 @@ Comparison studies of other parts and layouts. None is in the build; they record
 
 | Plan | Topic |
 |---|---|
-| [esp32-p4-feasibility.md](esp32-p4-feasibility.md) | ESP32-P4 as an alternative MCU |
-| [esp32-s3-feasibility.md](esp32-s3-feasibility.md) | ESP32-S3 as an alternative MCU: CPU budget, UART count, Wi-Fi/BLE, risks |
-| [esp32-s3-wifi-companion.md](esp32-s3-wifi-companion.md) | Plain Pico 2 + ESP32-S3 as Wi-Fi/BLE companion: link, protocol, split of work |
 | [pico2-zero2w-usb-companion.md](pico2-zero2w-usb-companion.md) | Plain Pico 2 + Pi Zero 2 W as Linux companion over USB: split of work, RTCM into COM2, stratum 1 NTP, SWD debug rig, serial over TCP to the receiver |
 | [imu-adis16465-vs-tm210.md](imu-adis16465-vs-tm210.md) | ADIS16465-2 as an alternative IMU: datasheet comparison, system effect, firmware impact |
 | [gnss-mosaic-x5-vs-um980.md](gnss-mosaic-x5-vs-um980.md) | Septentrio mosaic-X5 as an alternative GNSS receiver: datasheet comparison, system effect, firmware impact |

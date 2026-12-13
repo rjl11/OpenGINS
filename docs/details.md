@@ -15,7 +15,7 @@ Every value on the web page's **Details** tab (`/status.html`), which shows the 
 
 **Buttons:** **Pause** freezes the page so values can be read and copied, **Resume** goes live again. **Download JSON** saves one file with the status (the one on screen while paused), the settings and the calibration, for bench and field reports. **status.json n of 7 KB** is the document's size: the unit sends at most 7 KB and replaces a longer one with an error, so it turns yellow from 80 % and red from 90 %.
 
-The top level also carries `board` (`pico2_w` or `pico2`).
+The top level also carries `board` (the main unit's board: `pico2` in the pair, `pico2_w` on a one-board unit) and `unit_wifi` (true when the unit has Wi-Fi and Bluetooth, on its own board or through the coprocessor; the config page shows those settings by it).
 
 ## GNSS
 

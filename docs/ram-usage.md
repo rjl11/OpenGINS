@@ -102,6 +102,25 @@ Ordered by size. None of them has been made; the savings are the buffer sizes, a
 | USB log ring 16 → 8 KB | 8 KB | ring peak 4.6 KB at 53 kB/s on the 2026-12-09 bench |
 | Calibration buffers (`imu_calib` 7.8 KB, `imu_calib_mag` 4 KB) in one arena | a few KB | made static on 2026-12-09 to shorten the core 0 stack; the fits don't run at once |
 
+## Main unit with a network coprocessor
+
+Measured 2026-12-13 from the link map of `-DPICO_BOARD=pico2 -DAPP_ROLE=main` (pole, Bluetooth and OTA through the coprocessor; [plans/coprocessor-split.md](../plans/coprocessor-split.md), Phase 5). Static figures only: the run-time ones (heap use, stacks, CPU load) are not yet measured on a bench.
+
+| Build | `.bss` | Heap | What |
+|---|---:|---:|---|
+| default (`pico2_w`, one board) | 347,132 | 32,180 | as above |
+| `pico2`, one board (W5500 lwIP) | 347,572 | 31,740 | |
+| `pico2`, `APP_ROLE=main`, before the trims | 276,876 | 102,436 | no lwIP, CYW43, BTstack, httpd, NTRIP session, W5500; adds the link (8 KB receive ring, about 7 KB of link state), the documents' transfer copy (7 KB), the console ring (4 KB) |
+| `pico2`, `APP_ROLE=main`, trimmed (the build, 2026-12-13) | 236,976 | **142,336** | the documents not kept (−21 KB) and built straight into the transfer buffer (−7 KB), `ota.c`'s FIFO 4 KB (−8 KB), the console ring 1 KB (−3 KB) |
+| coprocessor (`pico2_w`, `coproc`) | 206,304 | 301,888 | Wi-Fi, lwIP, httpd, NTRIP, Bluetooth, the console, its own OTA |
+
+The plan's estimate was about 125 KB more heap than the one-board unit; the trimmed main unit has 110 KB more (2026-12-13, static). The trims:
+- **Web documents** (`app/web/web_link.c`): the main unit keeps no copy; the coprocessor serves its own. One `WEB_DOC_MAX` buffer is both `web_json_scratch()` and the link's transfer buffer. A builder asks `web_doc_begin()` first: yes only while no transfer runs and a page wants the document (or the coprocessor hasn't had it this session). Otherwise the document is marked out of date and its source (`web_set_doc_source()`: the status, calibration and settings builders) builds it again once it can go, so no change is lost and nothing is built that no page reads.
+- **`ota.c`'s receive FIFO**: 4 KB on the main unit, where the link's credit is its free room (12 KB with httpd).
+- **The console's receive ring** (`app/console_link.c`): 1 KB, also the link's credit.
+
+Left as they are: the logging rings (SD 32 KB, USB 16 KB), the core 1 stack (20 KB; 10.5 KB used on the one-board bench), the CPU load histograms (8 KB, wanted for the bench), the link's receive ring (8 KB, 20 ms at 4 MBaud). Not yet measured: whether a page's poll sees the status document as fresh as on a one-board unit (at most one status period late, by design).
+
 ## Re-measuring
 
 The table comes from the input sections of the `.data` and `.bss` output sections in `app.elf.map`, grouped by object file and symbol. The heap queues come from an SWD trace with hardware breakpoints on `_malloc_r` / `_free_r` (gdb over a Debug Probe, 2026-12-13). Re-measure after a feature lands; the run-time figures come from `mem` and `nav.stack_used_b` in `/status.json` ([details.md](details.md)).

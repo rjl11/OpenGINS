@@ -32,7 +32,6 @@ Both fit easily in BLE throughput with a 247-byte MTU. RTCM arrives in arbitrary
   - SW Maps also supports Classic Bluetooth GNSS receivers, and this is the most common way Bluetooth RTK receivers work with it.
   - The CYW43439 and BTstack support dual mode, so the Pico 2 W can offer SPP.
   - Use it if SW Maps' BLE path doesn't send RTCM. A config-page choice between BLE and SPP would come with it (neither exists yet).
-  - An ESP32-S3 has no Bluetooth Classic, so this fallback doesn't exist there ([esp32-s3-feasibility.md](esp32-s3-feasibility.md)).
 
 ## Path into the UM980
 1. **BTstack receive callback (core 0) → ring buffer** (4 KB is several seconds of RTCM).

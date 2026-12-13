@@ -1,16 +1,23 @@
-# OpenGINS firmware: sensor bring-up + INSLIB nav_suite demo (Pico 2 W or Pico 2, bare metal).
+# OpenGINS firmware: sensor bring-up + INSLIB nav_suite demo, bare metal.
 #
-# Build (PICO_SDK_PATH set; options, flashing and small build hosts in BUILDING.md):
+# The build is the pair of plans/coprocessor-split.md: a Pico 2 main unit
+# (sensors, filter, SD, USB) and a Pico 2 W network coprocessor (web page,
+# Wi-Fi, Bluetooth, NTRIP, NTP, the network update). One build folder makes
+# both (PICO_SDK_PATH set; options, flashing and small build hosts in
+# BUILDING.md):
 #   cmake -S firmware -B firmware/build -G Ninja
 #   ninja -C firmware/build
-# Output: firmware/build/app.uf2 (and app.elf for SWD).
+# Output: firmware/build/app.uf2 (main unit), firmware/build/coproc.uf2
+# (coprocessor, built in firmware/build/coproc for the pico2_w), and their
+# .elf files for SWD. The one-board builds (APP_ROLE=all) are out of scope
+# for now and no longer checked.
 
 cmake_minimum_required(VERSION 3.13)
 
 # Board (plans/pico-variants-and-options.md): pico2_w (CYW43439: Wi-Fi web
 # page, Bluetooth) or pico2 (no radio: the W5500 is required and always
 # on). The SDK reads PICO_BOARD in pico_sdk_init().
-set(PICO_BOARD pico2_w CACHE STRING "Board: pico2_w or pico2")
+set(PICO_BOARD pico2 CACHE STRING "Board: pico2 (main unit) or pico2_w (the coprocessor's sub-build)")
 set_property(CACHE PICO_BOARD PROPERTY STRINGS pico2_w pico2)
 if(PICO_BOARD STREQUAL "pico2_w")
     set(APP_BOARD_HAS_WIFI 1)
@@ -21,6 +28,29 @@ else()
 endif()
 if(NOT CMAKE_BUILD_TYPE)
     set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# Ethernet: the W5500 (eth.c, drivers/w5500), or on the main unit of the
+# split eth_link.c (its pins are the link; the W5500 is on the coprocessor's
+# SPI1 and eth_link.c reports it). Placed below, once APP_NET_COPROC is known.
+
+# Role (plans/coprocessor-split.md): all = one board does everything (as
+# before); main = a plain Pico 2 as the main unit with a network
+# coprocessor on GP16-21 (the link, app/link_main.c): the pages, Wi-Fi and
+# later the W5500, Bluetooth, NTRIP and OTA run on the coprocessor, and
+# web.h is implemented over the link (app/web/web_link.c). Phase 1: no
+# NTRIP, Ethernet, OTA or network console on the main unit yet.
+set(APP_ROLE main CACHE STRING "Role: main (with a network coprocessor) or all (one board, out of scope for now)")
+set_property(CACHE APP_ROLE PROPERTY STRINGS all main)
+if(APP_ROLE STREQUAL "main")
+    if(NOT PICO_BOARD STREQUAL "pico2")
+        message(FATAL_ERROR "APP_ROLE=main is a plain Pico 2: use -DPICO_BOARD=pico2")
+    endif()
+    set(APP_NET_COPROC 1)
+elseif(APP_ROLE STREQUAL "all")
+    set(APP_NET_COPROC 0)
+else()
+    message(FATAL_ERROR "APP_ROLE must be all or main, not '${APP_ROLE}'")
 endif()
 
 include(pico_sdk_import.cmake)
@@ -95,19 +125,16 @@ add_executable(app
     core/pole_mount.c
     core/pole_mount_fit.c
     app/usb_log.c
-    app/net_console.c
     core/log_fan.c
     app/sd_log.c
     core/log_rec.c
     core/paogi.c
     core/nmea_out.c
-    app/eth.c
     core/rtcm_frame.c
     core/rtcm_src.c
     core/aog_pgn.c
     core/clock_sync.c
     core/gnss_time.c
-    core/ntp_server.c
     core/front_link.c
     app/reset_reason.c
     app/fault_guard.c
@@ -148,8 +175,18 @@ add_dependencies(app fw_version)
 target_compile_options(app PRIVATE -Wall -Wextra)
 
 # The board, for the status and the settings (core/app_config.h).
+if(APP_NET_COPROC)
+    target_sources(app PRIVATE app/eth_link.c) # the coprocessor's W5500
+else()
+    # The NTP server and the network console: on the split the
+    # coprocessor's (co_ntp.c, co_front.c).
+    target_sources(app PRIVATE app/eth.c app/net_console.c core/ntp_server.c)
+    target_link_libraries(app PRIVATE w5500)
+endif()
+
 target_compile_definitions(app PRIVATE
     APP_BOARD_HAS_WIFI=${APP_BOARD_HAS_WIFI}
+    APP_NET_COPROC=${APP_NET_COPROC}
     "APP_BOARD_NAME=\"${PICO_BOARD}\"")
 
 # GNSS antenna mode default: single (UM980, or UM982 with the slave antenna
@@ -206,7 +243,10 @@ elseif(WIFI_MODE STREQUAL "ap")
 else()
     message(FATAL_ERROR "WIFI_MODE must be auto, sta or ap, not '${WIFI_MODE}'")
 endif()
-if(NOT APP_BOARD_HAS_WIFI AND WEB_MODE STREQUAL "switch")
+if(APP_NET_COPROC AND NOT WEB_MODE STREQUAL "always")
+    message(FATAL_ERROR "APP_ROLE=main serves its pages through the coprocessor: WEB_MODE must be always")
+endif()
+if(NOT APP_BOARD_HAS_WIFI AND NOT APP_NET_COPROC AND WEB_MODE STREQUAL "switch")
     message(FATAL_ERROR "PICO_BOARD=pico2 has no Wi-Fi to switch: WEB_MODE must be always (the pages on the W5500) or off")
 endif()
 if(WEB_MODE STREQUAL "always" OR WEB_MODE STREQUAL "switch")
@@ -215,11 +255,27 @@ if(WEB_MODE STREQUAL "always" OR WEB_MODE STREQUAL "switch")
     else()
         set(APP_WEB_MODE_VALUE 2)
     endif()
+    if(APP_NET_COPROC)
+        # web.h over the link; the coprocessor serves the pages.
+        # NTRIP, Bluetooth and the UDP broadcasts on the coprocessor too
+        # (Phase 2): ntrip.h and bt_nus.h over the link (app/svc_link.c).
+        target_sources(app PRIVATE app/web/web_link.c core/web/jsonw.c core/web/config_web.c
+            app/link_main.c core/link/link.c core/link/link_cobs.c core/link/link_blob.c
+            app/svc_link.c app/console_link.c app/ntrip_view.c
+            core/ntrip_proto.c) # its state and category names only
+        target_include_directories(app PRIVATE core/link app/bt)
+        target_link_libraries(app PRIVATE link_pio)
+        target_compile_definitions(app PRIVATE
+            APP_WEB_MODE=${APP_WEB_MODE_VALUE}
+            APP_WIFI_MODE=${APP_WIFI_MODE_VALUE}
+            "APP_WIFI_STA_SSID=\"${WIFI_STA_SSID}\""
+            "APP_WIFI_STA_PASSWORD=\"${WIFI_STA_PASSWORD}\"")
+    else()
     target_sources(app PRIVATE app/web/web.c core/web/jsonw.c core/web/config_web.c)
     # The NTRIP client on the same lwIP (plans/ntrip-client.md); on a
     # pico2_w also over the W5500's own TCP (ntrip_net_w5500.c, Phase 3;
     # empty on a pico2, where the W5500 is an lwIP netif).
-    target_sources(app PRIVATE app/ntrip.c app/ntrip_net_lwip.c app/ntrip_net_w5500.c
+    target_sources(app PRIVATE app/ntrip.c app/ntrip_view.c app/ntrip_net_lwip.c app/ntrip_net_w5500.c
         core/ntrip_proto.c core/dns_query.c)
     target_compile_definitions(app PRIVATE
         APP_WEB_MODE=${APP_WEB_MODE_VALUE}
@@ -246,6 +302,7 @@ if(WEB_MODE STREQUAL "always" OR WEB_MODE STREQUAL "switch")
         ${CMAKE_CURRENT_LIST_DIR}/app/web/www/calib.html
         ${CMAKE_CURRENT_LIST_DIR}/app/web/www/common.js
         ${CMAKE_CURRENT_LIST_DIR}/app/web/www/common.css)
+    endif()
 elseif(WEB_MODE STREQUAL "off")
     target_compile_definitions(app PRIVATE APP_WEB_MODE=0)
 else()
@@ -258,14 +315,17 @@ endif()
 # on a pico2, the web pages; the UDP channels follow. lwip is the default on
 # a pico2 (required there for the pages) and can't yet share lwIP with the
 # CYW43's (the Wi-Fi web page on a pico2_w).
-if(APP_BOARD_HAS_WIFI)
+if(APP_BOARD_HAS_WIFI OR APP_NET_COPROC)
     set(ETH_STACK_DEFAULT sockets)
 else()
     set(ETH_STACK_DEFAULT lwip)
 endif()
 set(ETH_STACK ${ETH_STACK_DEFAULT} CACHE STRING "W5500 driven as: sockets or lwip")
 set_property(CACHE ETH_STACK PROPERTY STRINGS sockets lwip)
-if(NOT APP_BOARD_HAS_WIFI AND NOT WEB_MODE STREQUAL "off" AND NOT ETH_STACK STREQUAL "lwip")
+if(APP_NET_COPROC AND NOT ETH_STACK STREQUAL "sockets")
+    message(FATAL_ERROR "APP_ROLE=main has no lwIP: ETH_STACK must be sockets (the W5500 moves to the coprocessor)")
+endif()
+if(NOT APP_BOARD_HAS_WIFI AND NOT APP_NET_COPROC AND NOT WEB_MODE STREQUAL "off" AND NOT ETH_STACK STREQUAL "lwip")
     message(FATAL_ERROR "PICO_BOARD=pico2 serves its pages on the W5500 through lwIP: ETH_STACK must be lwip (or WEB_MODE off)")
 endif()
 if(ETH_STACK STREQUAL "lwip")
@@ -285,14 +345,17 @@ endif()
 # the Nordic UART Service through BTstack on the CYW43439, NMEA out and RTCM
 # in. Built by default on a pico2_w and started at boot when the pole is the
 # platform; impossible on a pico2 (no radio).
-if(APP_BOARD_HAS_WIFI)
+if(APP_BOARD_HAS_WIFI OR APP_NET_COPROC)
     set(BLUETOOTH_DEFAULT on)
 else()
     set(BLUETOOTH_DEFAULT off)
 endif()
 set(BLUETOOTH ${BLUETOOTH_DEFAULT} CACHE STRING "Bluetooth LE to SW Maps: on or off")
 set_property(CACHE BLUETOOTH PROPERTY STRINGS on off)
-if(BLUETOOTH STREQUAL "on")
+if(BLUETOOTH STREQUAL "on" AND APP_NET_COPROC)
+    # On the coprocessor; bt_nus.h is app/svc_link.c here.
+    target_compile_definitions(app PRIVATE APP_BT_BUILT=1)
+elseif(BLUETOOTH STREQUAL "on")
     if(NOT APP_BOARD_HAS_WIFI)
         message(FATAL_ERROR "PICO_BOARD=pico2 has no radio: BLUETOOTH must be off")
     endif()
@@ -336,6 +399,9 @@ if(OTA STREQUAL "on")
         message(FATAL_ERROR "OTA=on needs the web server: with WEB_MODE=off use OTA=off")
     endif()
     target_sources(app PRIVATE app/ota.c)
+    if(APP_NET_COPROC)
+        target_sources(app PRIVATE app/ota_link.c) # the UF2 through the coprocessor
+    endif()
     target_compile_definitions(app PRIVATE APP_OTA=1 PICO_CRT0_IMAGE_TYPE_TBYB=1)
     target_link_libraries(app PRIVATE boot_uf2_headers boot_picobin_headers boot_picoboot_headers)
     pico_hash_binary(app)
@@ -377,7 +443,6 @@ target_link_libraries(app PRIVATE
     inslib
     pulse_in
     flow_io
-    w5500
     sd_card
     pico_rand
     pico_unique_id
@@ -443,3 +508,46 @@ target_compile_definitions(app PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=1000)
 target_compile_definitions(app PRIVATE PICO_MAX_SHARED_IRQ_HANDLERS=12)
 
 pico_add_extra_outputs(app)
+
+# Phase 0 of the network coprocessor (plans/coprocessor-split.md): two bench
+# firmwares for the link, built only when asked for by name. On a pico2 the
+# main unit's end (ninja link_bench), on a pico2_w the coprocessor
+# (ninja coproc). Both use the platform-free core/link (host test
+# tools/test_link.c).
+add_subdirectory(drivers/link_pio EXCLUDE_FROM_ALL)
+if(APP_BOARD_HAS_WIFI)
+    add_subdirectory(coproc_pico EXCLUDE_FROM_ALL)
+else()
+    add_subdirectory(link_bench EXCLUDE_FROM_ALL)
+endif()
+
+# The coprocessor's image with the main unit's (APP_ROLE=main): this source
+# tree again for the pico2_w in build/coproc, only its coproc target, with
+# coproc.uf2 / coproc.elf copied next to app.uf2. Built every time (ninja
+# there finds nothing to do when nothing changed).
+if(APP_NET_COPROC)
+    include(ExternalProject)
+    set(COPROC_BIN ${CMAKE_BINARY_DIR}/coproc)
+    set(COPROC_TOOL_ARGS)
+    foreach(v picotool_DIR pioasm_DIR)
+        if(${v})
+            list(APPEND COPROC_TOOL_ARGS -D${v}=${${v}})
+        endif()
+    endforeach()
+    ExternalProject_Add(coproc_image
+        SOURCE_DIR ${CMAKE_CURRENT_LIST_DIR}
+        BINARY_DIR ${COPROC_BIN}
+        CMAKE_ARGS
+            -DPICO_BOARD=pico2_w -DAPP_ROLE=all
+            -DPICO_SDK_PATH=${PICO_SDK_PATH}
+            ${COPROC_TOOL_ARGS}
+            -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TYPE}
+            "-DWIFI_STA_SSID=${WIFI_STA_SSID}"
+            "-DWIFI_STA_PASSWORD=${WIFI_STA_PASSWORD}"
+            -DWIFI_MODE=${WIFI_MODE}
+        BUILD_COMMAND ${CMAKE_COMMAND} --build ${COPROC_BIN} --target coproc
+        INSTALL_COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${COPROC_BIN}/coproc_pico/coproc.uf2 ${COPROC_BIN}/coproc_pico/coproc.elf ${CMAKE_BINARY_DIR}
+        BUILD_ALWAYS ON
+        USES_TERMINAL_BUILD ON)
+endif()

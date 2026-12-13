@@ -197,6 +197,8 @@ bool front_link_poll(uint64_t now)
     return cfg_poll(now);
 }
 
+void front_link_sync_sent(uint32_t seq, uint64_t t_sent) { clock_sync_sent_at(&s_sync, seq, t_sent); }
+
 bool front_link_sync_pending(uint64_t now) { return alive(now) && clock_sync_pending(&s_sync, now); }
 
 bool front_link_clock(void *ctx, uint32_t unit_us, uint64_t now, uint64_t *pico_us)

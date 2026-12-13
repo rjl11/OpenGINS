@@ -85,7 +85,18 @@
 #else
 #define APP_FRONT_WIFI 0
 #endif
-/* The NTRIP client runs on the web server's lwIP (app/ntrip.h). */
+#if APP_NET_COPROC
+/* The network coprocessor serves the pages (web/web_link.c) and runs the
+ * NTRIP client, Bluetooth and the UDP broadcasts; ntrip.h and bt_nus.h are
+ * svc_link.c here (plans/coprocessor-split.md). */
+#include "svc_link.h"
+#include "web/web_link.h"
+#if APP_OTA
+#include "ota_link.h"
+#endif
+#endif
+/* The NTRIP client runs on the web server's lwIP (app/ntrip.h), or on the
+ * coprocessor. */
 #include "ntrip.h"
 #define APP_NTRIP_BUILT 1
 #else
@@ -130,7 +141,9 @@ static front_imu_t s_fimu;
 static um980_nav_t s_last_nav;
 /* UTC from the PPS and the epochs, for the NTP server (plans/ntp-server.md). */
 static gnss_time_t s_gtime;
-static ntp_server_t s_ntp;
+#if !APP_NET_COPROC
+static ntp_server_t s_ntp; /* split: the server is the coprocessor's (co_ntp.h) */
+#endif
 static bmp581_sample_t s_last_baro;
 static bool s_have_nav;
 
@@ -349,6 +362,10 @@ static const settings_t *io_settings(const settings_t *s)
     t.sensor_wheel = 0;
     return &t;
 }
+
+/* Ethernet's settings (on the split eth_link.c ignores them: the whole
+ * settings go to the coprocessor, whose W5500 they configure). */
+#define eth_settings io_settings
 
 /* The front unit's settings (FLOW_MSG_UNIT_CFG), sent from the next second on. */
 static void front_cfg_apply(const settings_t *s)
@@ -834,7 +851,7 @@ static uint32_t s_paogi_gyr_n;
 
 static void paogi_gyro(const float g[3])
 {
-    if (!s_paogi_on && !s_settings.eth_fitted) return;
+    if (!s_paogi_on && !s_settings.eth_fitted && !APP_NET_COPROC) return;
     for (int i = 0; i < 3; i++) s_paogi_gyr[i] += g[i];
     s_paogi_gyr_n++;
 }
@@ -965,6 +982,18 @@ static size_t nmea_epoch(const paogi_fix_t *f, char *buf, size_t cap, size_t len
     return n;
 }
 
+/* The UDP broadcasts ($PAOGI, the NMEA stream): the W5500, and with the
+ * network coprocessor its Wi-Fi and its W5500 (svc_link.h), sent once. */
+#if APP_NET_COPROC
+static bool udp_up(void) { return eth_up() || svc_link_udp_up(); }
+static void udp_paogi(const char *line, size_t n) { svc_link_udp_send((uint16_t)APP_ETH_PAOGI_PORT, line, n); }
+static void udp_nmea(const char *buf, size_t n, uint16_t port) { svc_link_udp_send(port, buf, n); }
+#else
+#define udp_up    eth_up
+#define udp_paogi eth_send_paogi
+#define udp_nmea  eth_send_nmea
+#endif
+
 /* The 10 Hz outputs: $PAOGI to USB and Ethernet, SW Maps' NMEA to
  * Bluetooth. */
 static void out_10hz(const paogi_fix_t *f, bool usb, bool eth, bool bt)
@@ -974,7 +1003,7 @@ static void out_10hz(const paogi_fix_t *f, bool usb, bool eth, bool bt)
         size_t n = paogi_format(f, line, sizeof line);
         if (n > 0) {
             if (usb) printf("%s", line);
-            if (eth) eth_send_paogi(line, n);
+            if (eth) udp_paogi(line, n);
         }
     }
 #if APP_BT_BUILT
@@ -1004,7 +1033,7 @@ static void out_nmea(const paogi_fix_t *f, bool usb, bool eth)
             if (lens[i] > 0) usb_log_nmea(buf + at, lens[i]);
         }
     }
-    if (eth) eth_send_nmea(buf, n, s_settings.nmea_eth_port);
+    if (eth) udp_nmea(buf, n, s_settings.nmea_eth_port);
 }
 
 /* The NMEA stream's rate this pass, and core 1's publish period to match:
@@ -1044,7 +1073,7 @@ static bool output_poll(uint64_t now)
     /* USB: held by 'paogi off', the log mode and NMEA mode. Ethernet:
      * neither. */
     bool usb = s_paogi_on && !usb_log_on() && !usb_log_nmea_on() && paogi_enabled();
-    bool eth = eth_up();
+    bool eth = udp_up();
     bool bt = nmea_to_bt();
     bool nusb = nmea_to_usb();
     bool neth = eth && s_settings.nmea_eth != 0;
@@ -1272,9 +1301,31 @@ static void gtime_pps(void)
  * Nothing before the first PPS edge or request. */
 static void print_ntp(uint64_t now)
 {
+#if APP_NET_COPROC
+    link_ntp_status_t c;
+    if (svc_link_ntp_status(&c, now) && (c.edges || c.requests)) {
+        /* The server is the coprocessor's, on its own PPS input. */
+        printf("NTP   coprocessor %-8s edges %lu  epochs paired %lu / %lu  anchors %lu  steps %lu",
+               gnss_time_state_name((gnss_time_state_t)c.state), (unsigned long)c.edges,
+               (unsigned long)c.matched, (unsigned long)c.epochs, (unsigned long)c.anchors,
+               (unsigned long)c.steps);
+        if (c.have_rate) printf("  crystal %+.2f ppm", (double)c.rate_ppb / 1000.0);
+        if (c.state != GNSS_TIME_NONE) printf("  disp %lu us", (unsigned long)c.disp_us);
+        printf("\n      server %s: requests %lu  replies %lu  unsynced %lu  bad %lu  kisses %lu  capped %lu"
+               "  wifi %lu (queue full %lu, send errors %lu)\n",
+               c.server_on ? "on" : "off", (unsigned long)c.requests, (unsigned long)c.replies,
+               (unsigned long)c.unsynced, (unsigned long)c.bad, (unsigned long)c.kisses,
+               (unsigned long)c.capped, (unsigned long)c.datagrams, (unsigned long)c.queue_full,
+               (unsigned long)c.send_errors);
+    }
+#endif
     gnss_time_status_t t;
     gnss_time_status(&s_gtime, now, &t);
+#if APP_NET_COPROC
+    if (t.edges == 0) return;
+#else
     if (t.edges == 0 && s_ntp.requests == 0) return;
+#endif
     printf("NTP   %-8s edges %lu (%ld ms ago, run %lu, breaks %lu)", gnss_time_state_name(t.state),
            (unsigned long)t.edges, (long)t.edge_age_ms, (unsigned long)t.run_intervals,
            (unsigned long)t.run_breaks);
@@ -1294,6 +1345,7 @@ static void print_ntp(uint64_t now)
                (unsigned long)us, (unsigned long)u.disp_us);
     }
     printf("\n");
+#if !APP_NET_COPROC
     const ntp_server_t *n = &s_ntp;
     if (n->requests) {
         printf("      server %s: requests %lu  replies %lu  unsynced %lu  bad %lu  kisses %lu  capped %lu",
@@ -1315,6 +1367,7 @@ static void print_ntp(uint64_t now)
         }
         printf("\n");
     }
+#endif
 }
 
 static void print_rtcm(uint64_t now)
@@ -1348,7 +1401,7 @@ static void print_status(uint64_t now, uint32_t baro_hz)
 
     printf("\n--- t=%.1f s ---\n", (double)now * 1e-6);
 
-#if APP_WEB_BUILT && !APP_BOARD_HAS_WIFI
+#if APP_WEB_BUILT && !APP_BOARD_HAS_WIFI && !APP_NET_COPROC
     {
         /* Plain Pico 2: the pages are on the W5500 (the ETH line below). */
         web_info_t wi;
@@ -1375,6 +1428,19 @@ static void print_status(uint64_t now, uint32_t baro_hz)
     }
     printf("  joins %lu  drops %lu\n", (unsigned long)wi.joins, (unsigned long)wi.drops);
     }
+#if APP_NET_COPROC
+    {
+        web_link_status_t ls;
+        web_link_get_status(&ls, now);
+        printf("LINK  %-15s co %s%s  sessions %lu resets %lu  docs %lu posts %lu (co timeouts %lu)  "
+               "crc %lu retx %lu\n",
+               ls.up ? "up" : "down", ls.co_fw[0] ? ls.co_fw : "-",
+               (ls.up && !ls.proto_match) ? " PROTOCOL MISMATCH" : "", (unsigned long)ls.sessions,
+               (unsigned long)ls.co_resets, (unsigned long)ls.docs_sent, (unsigned long)ls.posts,
+               (unsigned long)ls.co_post_timeouts, (unsigned long)ls.rx_crc_err,
+               (unsigned long)ls.tx_retx_frames);
+    }
+#endif
 #endif
     print_eth(now);
     print_bt(now);
@@ -1700,8 +1766,13 @@ static void jw_load(jw_t *w, const char *key, const cpu_load_result_t *r)
 }
 
 /* The same data as print_status(), as JSON for /status.json. */
+static uint32_t s_status_baro_hz; /* the last second's, for the status lines and JSON */
+
 static void publish_status_json(uint64_t now, uint32_t baro_hz)
 {
+    if (!web_doc_begin(WEB_DOC_STATUS)) {
+        return; /* not now: built again through status_source() */
+    }
     char *const buf = web_json_scratch(); /* shared: web.h */
     gnss_rx_stats_t gs_s;
     gnss_rx_stats(&gs_s);
@@ -1718,6 +1789,9 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_str(&w, "fw", app_fw_version);
     jw_str(&w, "fw_date", app_fw_date);
     jw_str(&w, "board", APP_BOARD_NAME);
+    /* Wi-Fi and Bluetooth on this board or through the coprocessor: the
+     * config page shows their settings by this, not by the board name. */
+    jw_bool(&w, "unit_wifi", APP_UNIT_HAS_WIFI);
     jw_str(&w, "reset", reset_reason());
 #if APP_OTA
     ota_json(&w);
@@ -1743,6 +1817,24 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
     jw_int(&w, "joins", wi.joins);
     jw_int(&w, "drops", wi.drops);
     jw_int(&w, "http_busy", wi.http_busy);
+#if APP_NET_COPROC
+    {
+        /* The link to the network coprocessor (plans/coprocessor-split.md). */
+        web_link_status_t ls;
+        web_link_get_status(&ls, now);
+        jw_obj(&w, "link");
+        jw_bool(&w, "up", ls.up);
+        jw_bool(&w, "proto_match", ls.proto_match);
+        jw_str(&w, "co_fw", ls.co_fw);
+        jw_int(&w, "sessions", ls.sessions);
+        jw_int(&w, "co_resets", ls.co_resets);
+        jw_int(&w, "docs_sent", ls.docs_sent);
+        jw_int(&w, "posts", ls.posts);
+        jw_int(&w, "crc_err", ls.rx_crc_err);
+        jw_int(&w, "retx_frames", ls.tx_retx_frames);
+        jw_end(&w, '}');
+    }
+#endif
     jw_end(&w, '}');
 
     {
@@ -2115,6 +2207,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
             jw_int(&w, "gps_week", t.gps_week);
             jw_int(&w, "disp_us", t.disp_us);
         }
+#if !APP_NET_COPROC
         jw_bool(&w, "server_on", s_ntp.enabled);
         jw_int(&w, "dropped_off", s_ntp.off);
         jw_int(&w, "requests", s_ntp.requests);
@@ -2135,6 +2228,45 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         jw_int(&w, "eth_datagrams", ne.ntp_datagrams);
         jw_int(&w, "eth_int_stamps", ne.ntp_int_stamps);
         jw_int(&w, "eth_send_errors", ne.ntp_send_errors);
+#else
+        /* The server that answers: the coprocessor's (co_ntp.h). */
+        link_ntp_status_t c;
+        if (svc_link_ntp_status(&c, now)) {
+            jw_obj(&w, "co");
+            jw_str(&w, "state", gnss_time_state_name((gnss_time_state_t)c.state));
+            jw_int(&w, "pps_edges", c.edges);
+            if (c.edge_age_ms >= 0) jw_int(&w, "edge_age_ms", c.edge_age_ms);
+            else jw_null(&w, "edge_age_ms");
+            jw_int(&w, "run_intervals", c.run_intervals);
+            jw_int(&w, "run_breaks", c.run_breaks);
+            if (c.have_rate) jw_num(&w, "crystal_ppm", (double)c.rate_ppb / 1000.0, 3);
+            else jw_null(&w, "crystal_ppm");
+            jw_int(&w, "anchors", c.anchors);
+            jw_int(&w, "pps_only_s", c.pps_only_s);
+            jw_int(&w, "steps", c.steps);
+            jw_int(&w, "epochs", c.epochs);
+            jw_int(&w, "epochs_paired", c.matched);
+            jw_int(&w, "epochs_unpaired", c.unmatched);
+            if (c.state != GNSS_TIME_NONE) {
+                jw_int(&w, "gps_week", c.gps_week);
+                jw_int(&w, "disp_us", c.disp_us);
+            }
+            jw_bool(&w, "server_on", c.server_on);
+            jw_int(&w, "dropped_off", c.off);
+            jw_int(&w, "requests", c.requests);
+            jw_int(&w, "replies", c.replies);
+            jw_int(&w, "unsynced", c.unsynced);
+            jw_int(&w, "bad", c.bad);
+            jw_int(&w, "kisses", c.kisses);
+            jw_int(&w, "capped", c.capped);
+            jw_int(&w, "wifi_datagrams", c.datagrams);
+            jw_int(&w, "wifi_queue_full", c.queue_full);
+            jw_int(&w, "wifi_send_errors", c.send_errors);
+            jw_end(&w, '}');
+        } else {
+            jw_null(&w, "co");
+        }
+#endif
         jw_end(&w, '}');
     }
 
@@ -2432,6 +2564,9 @@ static void calib_group_head(jw_t *w, const imu_calib_status_t *c, int g, bool a
 /* /calib.json: every calibration group in detail (imu_calib.h). */
 static void publish_calib_json(void)
 {
+    if (!web_doc_begin(WEB_DOC_CALIB)) {
+        return; /* not now: this is its own source */
+    }
     char *const buf = web_json_scratch(); /* shared: web.h */
     imu_calib_status_t c;
     imu_calib_status(&c);
@@ -2708,13 +2843,15 @@ static void apply_live(const settings_t *s)
                               (settings_ant_height(s, plat) > 0.0f || settings_rodless(s, plat)));
     }
     field_io_apply_settings(io_settings(s));
-    eth_apply_settings(io_settings(s));
+    eth_apply_settings(eth_settings(s));
     front_cfg_apply(io_settings(s));
     rtcm_src_set_mode(&s_rtcm_src, s->rtcm_src);
 #if APP_NTRIP_BUILT
     if (s_ntrip_on) ntrip_client_apply(s, time_us_64());
 #endif
+#if !APP_NET_COPROC
     ntp_server_enable(&s_ntp, s->ntp_server != 0);
+#endif
     sd_apply(s);
     if (s->nmea_usb != s_settings.nmea_usb) usb_nmea_apply(s);
     net_console_apply(s);
@@ -2853,6 +2990,14 @@ static __noinline void print_boot_pole(void)
     printf("\n");
 }
 
+/* The document builders for a rebuild (web_set_doc_source()). */
+static void status_source(void) { publish_status_json(time_us_64(), s_status_baro_hz); }
+
+static void config_source(void)
+{
+    config_web_publish(&s_settings, &s_boot_settings, s_settings_from_flash, NULL);
+}
+
 int main(void)
 {
     fault_guard_init_core0(); /* a stack overflow faults and reboots (fault_guard.h) */
@@ -2870,6 +3015,9 @@ int main(void)
            APP_BOARD_NAME, reset_reason(), (unsigned long)reset_reason_raw());
 #if APP_OTA
     ota_init(); /* the partition, and whether this boot is on trial (ota.h) */
+#if APP_NET_COPROC
+    ota_link_init(); /* the update comes through the coprocessor */
+#endif
 #endif
 
     /* Settings from flash, or the build defaults. A record that fails the
@@ -2952,14 +3100,21 @@ int main(void)
         }
 #endif
         config_web_init();
+        /* Rebuilds once a document can go (web.h; on the main unit of the
+         * split none is kept, so each needs its builder). */
+        web_set_doc_source(WEB_DOC_STATUS, status_source);
+        web_set_doc_source(WEB_DOC_CALIB, publish_calib_json);
+        web_set_doc_source(WEB_DOC_CONFIG, config_source);
         config_web_publish(&s_settings, &s_boot_settings, s_settings_from_flash, NULL);
-        s_lwip_up = web_ok;
+        s_lwip_up = web_ok && !APP_NET_COPROC; /* no lwIP on the main unit */
+#if APP_NTRIP_BUILT
         if (web_ok) {
             /* Its session waits for a network; started by the settings. */
             ntrip_client_init(rtcm_from_ntrip);
             s_ntrip_on = true;
             ntrip_client_apply(&s_settings, time_us_64());
         }
+#endif
         printf("[web] init %s in %lu ms\n", web_ok ? "done" : "failed",
                (unsigned long)((time_us_64() - t_web) / 1000u));
     }
@@ -2976,7 +3131,11 @@ int main(void)
      * before the sensor UARTs, since starting the radio blocks. */
     if (settings_platform(&s_boot_settings) == APP_PLATFORM_POLE) {
         uint64_t t_bt = time_us_64();
+#if APP_NET_COPROC
+        s_bt_on = bt_init(rtcm_from_bt); /* on the coprocessor */
+#else
         s_bt_on = radio_init() && bt_init(rtcm_from_bt);
+#endif
         printf("[bt] Bluetooth LE (NUS) %s in %lu ms\n", s_bt_on ? "started" : "failed",
                (unsigned long)((time_us_64() - t_bt) / 1000u));
     } else {
@@ -3035,9 +3194,11 @@ int main(void)
         roof_imu_start_tm210(&s_imu_port, &imu_cfg);
     }
     gnss_rx_init(&s_gnss_port, &gnss_cfg);
-    gnss_time_init(&s_gtime);
+    gnss_time_init(&s_gtime); /* the SD card's file times; on one board also NTP */
+#if !APP_NET_COPROC
     ntp_server_init(&s_ntp, &s_gtime);
     ntp_server_enable(&s_ntp, s_settings.ntp_server != 0);
+#endif
     /* Off in the settings: not started; switching it on later starts it
      * through the retry below. */
     s_baro_ok = s_settings.sensor_baro ? baro_start() : false;
@@ -3047,8 +3208,13 @@ int main(void)
     rtcm_src_init(&s_rtcm_src, (uint64_t)APP_RTCM_SRC_HOLD_S * 1000000u);
     rtcm_src_set_mode(&s_rtcm_src, s_settings.rtcm_src);
     front_link_init(field_io_link_frame);
+#if APP_NET_COPROC
+    svc_link_front_init(); /* the front unit through the coprocessor */
+#endif
     eth_init(rtcm_from_eth);
+#if !APP_NET_COPROC
     eth_set_ntp(&s_ntp);
+#endif
     field_io_set_clock(front_link_clock, NULL);
     {
         const float k = 0.017453293f;
@@ -3130,6 +3296,11 @@ int main(void)
             gtime_pps();
             gnss_time_epoch(&s_gtime, gn.week, gn.tow_ms, gn.t_valid_us, gn.t_from_pps,
                             gn.sol_status == UM980_SOL_COMPUTED, gn.leap_s);
+#if APP_NET_COPROC
+            /* The second's label for the coprocessor's NTP server (co_ntp.h). */
+            svc_link_gnss_epoch(gn.week, gn.tow_ms, gn.t_valid_us, gn.t_from_pps,
+                                gn.sol_status == UM980_SOL_COMPUTED, gn.leap_s);
+#endif
             glue_gnss(&gn);
             log_rec_gnss(&gn);
             field_io_gnss(&gn);
@@ -3289,9 +3460,11 @@ int main(void)
             web_poll(now);
             handle_config_cmd(now);
         }
+#if APP_NTRIP_BUILT
         if (s_ntrip_on) {
             worked |= ntrip_client_poll(now);
         }
+#endif
 #if APP_OTA
         /* Also with the web server off at run time: the buy must happen. */
         worked |= ota_poll(now);
@@ -3309,7 +3482,6 @@ int main(void)
          * the calibration JSON) so no single pass holds the others up for
          * all of it. The second and third use the figures the first rolled. */
         static uint8_t s_status_stage;
-        static uint32_t s_status_baro_hz;
         if (s_status_stage == 0 && now >= next_status) {
             static uint32_t s_baro_prev;
             s_status_baro_hz = bmp581_stats(&s_baro)->samples - s_baro_prev;

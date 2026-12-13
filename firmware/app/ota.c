@@ -13,7 +13,9 @@
 #include "pico/flash.h"
 #include "pico/time.h"
 
+#if !APP_NET_COPROC /* no httpd on the main unit of the split */
 #include "lwip/apps/httpd.h"
+#endif
 
 #include "web/web.h"
 
@@ -27,8 +29,14 @@
 #define UF2_PAYLOAD         256u
 /* Body bytes buffered between httpd and the flash writes: at most one TCP
  * window (TCP_WND, about 5.8 KB in lwipopts.h) beyond the bytes handed back
- * with httpd_post_data_recved(), plus the request's first segment. */
+ * with httpd_post_data_recved(), plus the request's first segment. On the
+ * main unit of the split the link's credit is the FIFO's free room, so it
+ * never overfills, and 4 KB (8 UF2 blocks, one poll's worth) is enough. */
+#if APP_NET_COPROC
+#define FIFO_BYTES          4096u
+#else
 #define FIFO_BYTES          12288u
+#endif
 #define BLOCKS_PER_POLL     8u
 
 typedef enum {
@@ -65,6 +73,8 @@ static uint32_t s_acked;           /* handed back to httpd (window) */
 static volatile bool s_final;      /* the last recved: the next finished is the end */
 static char s_err[128];
 static char s_why[128];               /* why a new update would be refused */
+static ota_ack_fn s_ack_fn;           /* another transport's window (ota.h) */
+static bool (*s_buy_gate)(void);
 
 /* Main-loop side of the transfer. */
 static uint32_t s_blocks, s_nblocks;  /* main-family UF2 blocks seen / total */
@@ -369,6 +379,7 @@ static void finish_image(void)
 
 /* ---- httpd window (under the lwIP lock) ------------------------------------- */
 
+#if !APP_NET_COPROC
 typedef struct {
     void *conn;
     uint32_t n;
@@ -391,19 +402,50 @@ static void recved_locked(void *arg)
     }
 }
 
+#endif
+
 static void ack(uint32_t n)
 {
-    recved_t r = { s_conn, n };
-    if (n > 0 && r.conn != NULL) {
-        web_locked(recved_locked, &r);
+    if (n == 0 || s_conn == NULL) {
+        return;
     }
+    if (s_ack_fn) {
+        s_acked += n;
+        bool final = s_acked == s_len;
+        if (final) {
+            s_final = true;
+        }
+        s_ack_fn(s_conn, n, final);
+        return;
+    }
+#if !APP_NET_COPROC
+    recved_t r = { s_conn, n };
+    web_locked(recved_locked, &r);
+#endif
+}
+
+void ota_set_ack(ota_ack_fn fn) { s_ack_fn = fn; }
+
+void ota_set_buy_gate(bool (*ok)(void)) { s_buy_gate = ok; }
+
+const char *ota_error(void) { return s_err; }
+
+uint32_t ota_rx_room(void)
+{
+    if (s_conn == NULL) {
+        return 0;
+    }
+    if (s_state == OTA_DRAIN) {
+        return FIFO_BYTES;
+    }
+    return s_state == OTA_RX ? FIFO_BYTES - (s_head - s_tail) : 0u;
 }
 
 /* ---- main loop ----------------------------------------------------------------- */
 
 bool ota_poll(uint64_t now)
 {
-    if (s_buy_pending && now >= BUY_AFTER_US) {
+    if (s_buy_pending && now >= BUY_AFTER_US && (s_buy_gate == NULL || s_buy_gate())) {
         buy();
         return true;
     }

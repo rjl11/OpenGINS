@@ -1,0 +1,73 @@
+; The main unit's UART to the network coprocessor (plans/coprocessor-split.md,
+; "Choice: UART at 4 MBaud with RTS/CTS"): both hardware UARTs are taken by
+; the TM210 and the receiver, so the link is two PIO state machines.
+; 8 PIO cycles per bit, after pico-examples' pio/uart_tx and pio/uart_rx.
+
+; Transmit with CTS: before each byte the program waits for CTS (the
+; coprocessor's RTS) to be low, so the coprocessor stops us at a byte
+; boundary. One byte per FIFO word, LSB first (shift right).
+.program link_uart_tx
+.side_set 1 opt
+    pull       side 1 [7]  ; stop bit; the line stays high while the FIFO is empty
+    wait 0 pin 0           ; CTS low: the peer has room
+    set x, 7   side 0 [7]  ; start bit, 8 cycles
+bitloop:
+    out pins, 1            ; one data bit
+    jmp x-- bitloop   [6]  ; 8 cycles per bit
+
+; Receive: as drivers/flow_io's flow_uart_rx. A bad stop bit drops the byte
+; (the link's CRC catches it). The byte is pushed into the top 8 bits of
+; the FIFO word, so DMA reads it at the FIFO address + 3.
+.program link_uart_rx
+start:
+    wait 0 pin 0        ; stall until the start bit
+    set x, 7    [10]    ; then wait until halfway through the first data bit
+bitloop:
+    in pins, 1
+    jmp x-- bitloop [6]
+    jmp pin good_stop
+    wait 1 pin 0        ; framing error or break: wait for idle
+    jmp start
+good_stop:
+    push
+
+% c-sdk {
+#include "hardware/clocks.h"
+#include "hardware/gpio.h"
+
+static inline void link_uart_tx_program_init(PIO pio, uint sm, uint offset, uint tx_pin,
+                                             uint cts_pin, uint baud)
+{
+    pio_sm_set_pins_with_mask(pio, sm, 1u << tx_pin, 1u << tx_pin); /* idle high */
+    pio_sm_set_pindirs_with_mask(pio, sm, 1u << tx_pin, 1u << tx_pin);
+    pio_gpio_init(pio, tx_pin);
+    gpio_init(cts_pin);    /* an input the state machine reads */
+    gpio_pull_up(cts_pin); /* nothing connected: hold */
+
+    pio_sm_config c = link_uart_tx_program_get_default_config(offset);
+    sm_config_set_out_shift(&c, true, false, 32);
+    sm_config_set_out_pins(&c, tx_pin, 1);
+    sm_config_set_sideset_pins(&c, tx_pin);
+    sm_config_set_in_pins(&c, cts_pin);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_TX);
+    sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (8.0f * (float)baud));
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+
+static inline void link_uart_rx_program_init(PIO pio, uint sm, uint offset, uint pin, uint baud)
+{
+    pio_sm_set_consecutive_pindirs(pio, sm, pin, 1, false);
+    pio_gpio_init(pio, pin);
+    gpio_pull_up(pin);
+
+    pio_sm_config c = link_uart_rx_program_get_default_config(offset);
+    sm_config_set_in_pins(&c, pin);
+    sm_config_set_jmp_pin(&c, pin);
+    sm_config_set_in_shift(&c, true, false, 32);
+    sm_config_set_fifo_join(&c, PIO_FIFO_JOIN_RX);
+    sm_config_set_clkdiv(&c, (float)clock_get_hz(clk_sys) / (8.0f * (float)baud));
+    pio_sm_init(pio, sm, offset, &c);
+    pio_sm_set_enabled(pio, sm, true);
+}
+%}

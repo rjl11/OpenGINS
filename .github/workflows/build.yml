@@ -23,20 +23,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: pole
+          # The one build for now: the Pico 2 main unit and the Pico 2 W
+          # network coprocessor (plans/coprocessor-split.md). The one-board
+          # builds are out of scope until further notice.
+          - name: pair
             args: ""
-          # The build release.yml publishes (AgOpenGPS / AgOpenWeb).
-          - name: tractor
-            args: "-DPLATFORM=tractor"
-          - name: tractor-dual
-            args: "-DPLATFORM=tractor -DGNSS_ANTENNA_MODE=dual"
-          - name: multirotor-web-switch
-            args: "-DPLATFORM=multirotor -DWEB_MODE=switch"
-          - name: no-wifi
-            args: "-DWEB_MODE=off"
-          # Plain Pico 2, no radio (plans/pico-variants-and-options.md).
-          - name: pico2-tractor
-            args: "-DPICO_BOARD=pico2 -DPLATFORM=tractor"
     steps:
       - name: Install toolchain
         run: |
@@ -87,6 +78,8 @@ jobs:
           path: |
             firmware/build/app.uf2
             firmware/build/app.elf
+            firmware/build/coproc.uf2
+            firmware/build/coproc.elf
             firmware/build/partition_table.uf2
           if-no-files-found: error
 

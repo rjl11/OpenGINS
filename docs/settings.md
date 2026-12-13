@@ -12,7 +12,7 @@ Next to **Save** the page says, before you save, what each change does:
 
 A save sends only the fields changed on the page, so two open tabs don't overwrite each other's changes. A value outside its range is marked red and blocks the save.
 
-Some sections and rows show only where they apply: the survey pole has no optical flow, wheel pulses or cab roll centre; the dual-antenna rows show only in dual mode; the camera rows only with optical flow on; the Ethernet address rows only with Ethernet on; the Wi-Fi section and Bluetooth only on a Pico 2 W.
+Some sections and rows show only where they apply: the survey pole has no optical flow, wheel pulses or cab roll centre; the dual-antenna rows show only in dual mode; the camera rows only with optical flow on; the Ethernet address rows only with Ethernet on; the Wi-Fi section and Bluetooth are the coprocessor's (Pico 2 W).
 
 The defaults below are those of a default build (`-DPLATFORM=pole`, single antenna). Other build options change some of them; the page shows the defaults of the build that runs.
 
@@ -105,11 +105,11 @@ Wired output to AgOpenWeb / AgOpenGPS: `$PAOGI` at 10 Hz to the subnet broadcast
 
 | Setting | Default | What it does |
 |---|---|---|
-| Ethernet fitted | off | A W5500 module on SPI0 (GP16–21). Off = no module; its pins are left alone. On a plain Pico 2 (no Wi-Fi) the W5500 is always on and serves these pages, and this row is hidden. |
+| Ethernet fitted | off | A W5500 module on the coprocessor's SPI1 (GP10–15). Off = no module; its pins are left alone. |
 | IP address | 192.168.5.124 | Static address. 192.168.5.124 is the address AgOpenGPS expects for its GPS module. |
 | subnet mask | 255.255.255.0 | |
 | gateway | 192.168.5.1 | 0.0.0.0 = none. |
-| DNS server | the gateway | Only with the NTRIP client on and running over the W5500 (a plain Pico 2, or a Pico 2 W with the W5500 fitted): resolves a caster given by name. |
+| DNS server | the gateway | Only with the NTRIP client on and running over the W5500 (the W5500 fitted): resolves a caster given by name. |
 
 ## Corrections (RTCM)
 
@@ -119,12 +119,12 @@ Wired output to AgOpenWeb / AgOpenGPS: `$PAOGI` at 10 Hz to the subnet broadcast
 
 ## NTRIP client
 
-The unit's own NTRIP client ([plans/ntrip-client.md](../plans/ntrip-client.md)): RTK corrections straight from a caster, or from a base's plain TCP stream, without a phone or AgOpenWeb. Over the Wi-Fi network (not the access point OpenGINS, which has no internet) or the W5500 on a Pico 2 W, over the W5500 on a plain Pico 2. Plain NTRIP only, not NTRIPS (TLS). It tries NTRIP 2.0 first and falls back to 1.0 once when the caster does not understand 2.0; after a failure it waits 1, 2, 4, 8, then 15 s between attempts, and stops for good on a refused login or an unknown mount point until the settings are saved again. Its state is under "NTRIP client" on the status page and on the `NTRIP` USB status line. All apply live; saving restarts the connection.
+The unit's own NTRIP client ([plans/ntrip-client.md](../plans/ntrip-client.md)): RTK corrections straight from a caster, or from a base's plain TCP stream, without a phone or AgOpenWeb. Over the Wi-Fi network (not the access point OpenGINS, which has no internet) or the W5500, both on the coprocessor. Plain NTRIP only, not NTRIPS (TLS). It tries NTRIP 2.0 first and falls back to 1.0 once when the caster does not understand 2.0; after a failure it waits 1, 2, 4, 8, then 15 s between attempts, and stops for good on a refused login or an unknown mount point until the settings are saved again. Its state is under "NTRIP client" on the status page and on the `NTRIP` USB status line. All apply live; saving restarts the connection.
 
 | Setting | Default | What it does |
 |---|---|---|
 | NTRIP client | off | On: connect and feed the receiver (as the correction source `ntrip`, or on auto). |
-| network | auto | auto: the Wi-Fi network while the unit is joined to one, else the W5500 when fitted (always, on a plain Pico 2). A running connection stays on its network until that network goes down. **Wi-Fi network** or **Ethernet (W5500)** keeps it on one. On a Pico 2 W the W5500 path is written and host-tested, not yet run on hardware. |
+| network | auto | auto: the Wi-Fi network while the unit is joined to one, else the W5500 when fitted. A running connection stays on its network until that network goes down. **Wi-Fi network** or **Ethernet (W5500)** keeps it on one. On a Pico 2 W the W5500 path is written and host-tested, not yet run on hardware. |
 | mode | NTRIP caster | NTRIP caster: a request for the mount point, then the stream. Plain TCP: the stream from the first byte (an RTKBase or `str2str` TCP server). |
 | caster | empty | Name or IP address, up to 63 characters. |
 | port | 2101 | |
@@ -151,7 +151,7 @@ The USB port's stream on a TCP port, over Wi-Fi (station or the access point `Op
 
 ## SW Maps (phone)
 
-Survey pole only. The unit sends NMEA for SW Maps: GGA, RMC and GST at 10 Hz (the pole tip, so set SW Maps' antenna height to 0) and the receiver's GSA and GSV at 1 Hz for the sky plot. RTCM from SW Maps' NTRIP client comes back the same way. On a Pico 2 W, Bluetooth LE runs from boot; in SW Maps choose the "Generic NMEA" instrument over Bluetooth LE and the device `OpenGINS-xxxx`.
+Survey pole only. The unit sends NMEA for SW Maps: GGA, RMC and GST at 10 Hz (the pole tip, so set SW Maps' antenna height to 0) and the receiver's GSA and GSV at 1 Hz for the sky plot. RTCM from SW Maps' NTRIP client comes back the same way. Bluetooth LE runs on the coprocessor from boot; in SW Maps choose the "Generic NMEA" instrument over Bluetooth LE and the device `OpenGINS-xxxx`.
 
 | Setting | Default | Applies | What it does |
 |---|---|---|---|
@@ -172,7 +172,7 @@ A microSD card on the unit records every sensor sample, the filter output and th
 
 ## Wi-Fi
 
-Pico 2 W only. All apply after a reboot.
+The coprocessor's Wi-Fi (Pico 2 W). All apply after a reboot.
 
 | Setting | Default | What it does |
 |---|---|---|

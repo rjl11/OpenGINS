@@ -23,7 +23,9 @@
 
 /* Built where the W5500 is driven by its own sockets and the CYW43's lwIP
  * carries the Wi-Fi: a Pico 2 W with ETH_STACK=sockets. */
+#ifndef NTRIP_NET_HAS_W5500 /* the network coprocessor sets 0 */
 #define NTRIP_NET_HAS_W5500 (APP_BOARD_HAS_WIFI && !APP_ETH_LWIP)
+#endif
 
 #if NTRIP_NET_HAS_W5500
 bool ntrip_w5500_ready(void);

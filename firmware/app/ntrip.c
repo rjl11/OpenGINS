@@ -21,12 +21,14 @@ static const char *s_net_name = "";
 static char s_agent[48];
 
 /* The GGA for the caster: the last fix, kept after it is lost. */
-static struct {
-    bool     have;
-    double   utc_s, lat, lon, hgt;
-    float    und, hdop;
-    int      quality, n_sv;
-} s_fix;
+static ntrip_fix_t s_fix;
+static bool s_fix_have;
+
+/* Room for RTCM bytes downstream (ntrip_client_set_room()). */
+#ifndef NTRIP_ROOM_DEFAULT
+#define NTRIP_ROOM_DEFAULT gnss_rx_tx_free
+#endif
+static size_t (*s_room)(void) = NTRIP_ROOM_DEFAULT;
 
 /* Counters for the status. */
 static uint32_t s_held_max, s_tx_wait, s_forwarded, s_not_selected, s_refused;
@@ -68,7 +70,7 @@ static void on_frame(void *ctx, const uint8_t *f, size_t len)
 static size_t io_body(void *ctx, const uint8_t *d, size_t n)
 {
     (void)ctx;
-    size_t room = gnss_rx_tx_free();
+    size_t room = s_room ? s_room() : 0;
     if (room <= s_fr.n) {
         s_tx_wait++;
         return 0;
@@ -85,7 +87,7 @@ static size_t io_body(void *ctx, const uint8_t *d, size_t n)
 static bool io_gga(void *ctx, char *out, size_t cap)
 {
     (void)ctx;
-    if (!s_fix.have) return false;
+    if (!s_fix_have) return false;
     return ntrip_gga_format(out, cap, s_fix.utc_s, s_fix.lat, s_fix.lon, s_fix.quality, s_fix.n_sv, s_fix.hdop,
                             s_fix.hgt, s_fix.und) > 0;
 }
@@ -125,19 +127,17 @@ void ntrip_client_apply(const settings_t *s, uint64_t now)
 
 void ntrip_client_note_fix(const um980_nav_t *n, int quality, float hdop)
 {
-    if (!n->pos_usable || quality <= 0) return;
-    double tod = fmod((double)n->tow_ms / 1000.0 - (double)n->leap_s, 86400.0);
-    if (tod < 0) tod += 86400.0;
-    s_fix.utc_s = tod;
-    s_fix.lat = n->lat_deg;
-    s_fix.lon = n->lon_deg;
-    s_fix.hgt = n->hgt_msl_m;
-    s_fix.und = n->undulation_m;
-    s_fix.n_sv = n->n_used;
-    s_fix.hdop = hdop > 0.0f ? hdop : 1.0f;
-    s_fix.quality = quality;
-    s_fix.have = true;
+    ntrip_fix_t f;
+    if (ntrip_fix_from_nav(n, quality, hdop, &f)) ntrip_client_set_fix(&f);
 }
+
+void ntrip_client_set_fix(const ntrip_fix_t *f)
+{
+    s_fix = *f;
+    s_fix_have = true;
+}
+
+void ntrip_client_set_room(size_t (*room)(void)) { s_room = room; }
 
 bool ntrip_client_poll(uint64_t now)
 {
@@ -177,67 +177,49 @@ bool ntrip_client_poll(uint64_t now)
     return worked;
 }
 
-static long age_ms(uint64_t now, uint64_t t) { return t == 0 ? -1 : (long)((now - t) / 1000u); }
+void ntrip_client_snap(ntrip_client_snap_t *o, uint64_t now)
+{
+    memset(o, 0, sizeof *o);
+    o->running = s_inited;
+    if (!s_inited) return;
+    const ntrip_status_t *st = ntrip_status(&s_n);
+    o->state = (uint8_t)st->state;
+    o->last_cat = (uint8_t)st->last_cat;
+    o->version = st->version;
+    o->chunked = st->chunked;
+    o->raw_tcp = s_n.cfg.raw_tcp;
+    o->port = s_n.cfg.port;
+    o->connects = st->connects;
+    o->streams = st->streams;
+    o->frames = st->frames;
+    o->gga_sent = st->gga_sent;
+    o->bytes = st->bytes;
+    o->data_age_ms = st->t_last_data_us == 0 ? -1 : (int32_t)((now - st->t_last_data_us) / 1000u);
+    o->retry_in_s = (int32_t)((st->retry_at_us > now ? st->retry_at_us - now : 0) / 1000000u);
+    o->forwarded = s_forwarded;
+    o->not_selected = s_not_selected;
+    o->refused = s_refused;
+    o->crc_errors = s_fr.crc_errors;
+    o->skipped = s_fr.skipped;
+    o->held_max = s_held_max;
+    o->tx_waits = s_tx_wait;
+    snprintf(o->net, sizeof o->net, "%s", s_net_name);
+    snprintf(o->host, sizeof o->host, "%s", s_n.cfg.host);
+    snprintf(o->mount, sizeof o->mount, "%s", s_n.cfg.mount);
+    snprintf(o->message, sizeof o->message, "%s", st->message);
+    snprintf(o->first_line, sizeof o->first_line, "%s", st->first_line);
+}
 
 void ntrip_client_print(uint64_t now)
 {
-    if (!s_inited) return;
-    const ntrip_status_t *st = ntrip_status(&s_n);
-    if (st->state == NTRIP_ST_OFF) return;
-    printf("NTRIP %-11s %s:%u/%s on %s", ntrip_state_name(st->state), s_n.cfg.host, (unsigned)s_n.cfg.port,
-           s_n.cfg.raw_tcp ? "(raw tcp)" : s_n.cfg.mount, s_net_name);
-    if (st->state == NTRIP_ST_STREAM) {
-        printf("  v%u%s %lu frames %llu B, data %ld ms ago, GGA %lu", (unsigned)st->version,
-               st->chunked ? " chunked" : "", (unsigned long)st->frames, (unsigned long long)st->bytes,
-               age_ms(now, st->t_last_data_us), (unsigned long)st->gga_sent);
-    } else if (st->state == NTRIP_ST_WAIT) {
-        printf("  retry in %lu s", (unsigned long)((st->retry_at_us > now ? st->retry_at_us - now : 0) / 1000000u));
-    }
-    printf("  forwarded %lu, not selected %lu, refused %lu, crc %lu, skipped %lu, held max %lu, tx waits %lu, "
-           "connects %lu\n",
-           (unsigned long)s_forwarded, (unsigned long)s_not_selected, (unsigned long)s_refused,
-           (unsigned long)s_fr.crc_errors, (unsigned long)s_fr.skipped, (unsigned long)s_held_max,
-           (unsigned long)s_tx_wait, (unsigned long)st->connects);
-    if (st->last_cat != NTRIP_CAT_NONE) {
-        printf("      last: %s: %s%s%s\n", ntrip_cat_name(st->last_cat), st->message,
-               st->first_line[0] ? " | " : "", st->first_line);
-    }
+    ntrip_client_snap_t sn;
+    ntrip_client_snap(&sn, now);
+    ntrip_snap_print(&sn);
 }
 
 void ntrip_client_json(jw_t *w, uint64_t now)
 {
-    jw_obj(w, "ntrip");
-    if (!s_inited) {
-        jw_str(w, "state", "not running");
-        jw_end(w, '}');
-        return;
-    }
-    const ntrip_status_t *st = ntrip_status(&s_n);
-    jw_str(w, "state", ntrip_state_name(st->state));
-    jw_str(w, "net", s_net_name);
-    jw_str(w, "caster", s_n.cfg.host);
-    jw_int(w, "port", s_n.cfg.port);
-    jw_str(w, "mount", s_n.cfg.raw_tcp ? "" : s_n.cfg.mount);
-    jw_int(w, "version", st->version);
-    jw_bool(w, "chunked", st->chunked);
-    jw_str(w, "last_error", ntrip_cat_name(st->last_cat));
-    jw_str(w, "message", st->message);
-    jw_str(w, "first_line", st->first_line);
-    jw_int(w, "frames", st->frames);
-    jw_int(w, "bytes", (long long)st->bytes);
-    if (st->state == NTRIP_ST_STREAM) jw_int(w, "data_age_ms", age_ms(now, st->t_last_data_us));
-    else jw_null(w, "data_age_ms");
-    if (st->state == NTRIP_ST_WAIT)
-        jw_int(w, "retry_in_s", (long long)((st->retry_at_us > now ? st->retry_at_us - now : 0) / 1000000u));
-    jw_int(w, "gga_sent", st->gga_sent);
-    jw_int(w, "connects", st->connects);
-    jw_int(w, "streams", st->streams);
-    jw_int(w, "forwarded", s_forwarded);
-    jw_int(w, "not_selected", s_not_selected);
-    jw_int(w, "refused", s_refused);
-    jw_int(w, "crc_errors", s_fr.crc_errors);
-    jw_int(w, "skipped", s_fr.skipped);
-    jw_int(w, "held_max", s_held_max);
-    jw_int(w, "tx_waits", s_tx_wait);
-    jw_end(w, '}');
+    ntrip_client_snap_t sn;
+    ntrip_client_snap(&sn, now);
+    ntrip_snap_json(w, &sn);
 }

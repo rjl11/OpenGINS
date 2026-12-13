@@ -6,6 +6,10 @@
 #include "app_config.h"
 #include "eth.h"
 
+/* The main unit of the split (APP_ROLE=main) has console_link.c instead;
+ * this file then runs on the network coprocessor. */
+#if !APP_NET_COPROC
+
 #if APP_WEB_BUILT
 #include "lwip/pbuf.h"
 #include "lwip/tcp.h"
@@ -25,8 +29,13 @@
 #define HAS_LWIP 0
 #endif
 
-/* The W5500's own sockets on a Pico 2 W (ETH_STACK=sockets). */
+/* The W5500's own sockets on a Pico 2 W (ETH_STACK=sockets); none on the
+ * network coprocessor (NET_CONSOLE_NO_W5500). */
+#ifdef NET_CONSOLE_NO_W5500
+#define HAS_W5500 0
+#else
 #define HAS_W5500 (APP_BOARD_HAS_WIFI && !APP_ETH_LWIP)
+#endif
 #if HAS_W5500
 #include "w5500.h"
 #endif
@@ -483,3 +492,4 @@ void net_console_status(net_console_status_t *out, uint64_t now)
     out->bytes_in = s_in;
     out->out_per_s = s_out_bps;
 }
+#endif /* !APP_NET_COPROC */

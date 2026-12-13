@@ -113,7 +113,7 @@ background:var(--bg);border-top:1px solid var(--line)}
 <section data-apply="live"><h2>Ethernet (W5500)</h2>
 <p class="note">Wired output to AgOpenWeb / AgOpenGPS: $PAOGI at 10 Hz to the subnet broadcast on UDP 9999 (NMEA too, if on under NMEA output), RTCM from its NTRIP client on UDP 2233 to the receiver. Off = no module fitted; its pins are left alone. Applies live.</p>
 <p class="note" data-show="noWifi">This board has no Wi-Fi: the W5500 is always on and serves these pages.</p>
-<label data-show="wifi"><span>Ethernet fitted<small>W5500 on SPI0, GP16–21</small></span><select name="eth_fitted"><option value="on">on</option><option value="off">off</option></select></label>
+<label data-show="wifi"><span>Ethernet fitted<small>W5500 module (on the coprocessor in the pair)</small></span><select name="eth_fitted"><option value="on">on</option><option value="off">off</option></select></label>
 <label data-show="eth"><span>IP address<small>static; 192.168.5.124 is the AgOpenGPS GPS module</small></span><input name="eth_ip" inputmode="decimal"></label>
 <label data-show="eth"><span>subnet mask</span><input name="eth_mask" inputmode="decimal"></label>
 <label data-show="eth"><span>gateway<small>0.0.0.0 = none</small></span><input name="eth_gw" inputmode="decimal"></label>
@@ -233,8 +233,9 @@ const SHOW={
   nmeaEth:()=>val("eth_fitted")==="on"&&val("nmea_eth")==="on",
   baro:()=>val("sensor_baro")==="on",
   baroH:()=>!gnssHeight(),
-  /* The board from /status.json: a plain Pico 2 ("pico2") has no Wi-Fi or
-   * Bluetooth, and its W5500 is always on. Until it is known, shown. */
+  /* From /status.json: unit_wifi is false only on a one-board plain Pico 2,
+   * with no Wi-Fi or Bluetooth and its W5500 always on (a Pico 2 main unit
+   * with the coprocessor has both). Until it is known, shown. */
   wifi:()=>wifiBoard,
   noWifi:()=>!wifiBoard,
   ntrip:()=>val("ntrip_on")==="on",
@@ -355,7 +356,7 @@ async function readStatus(){
   const st=await OG.getJson("/status.json");
   platformNow=st.platform||null;
   imuFront=!!(st.imu&&st.imu.source&&st.imu.source!=="roof");
-  wifiBoard=st.board!=="pico2";
+  wifiBoard=st.unit_wifi!==undefined?!!st.unit_wifi:st.board!=="pico2";
   const ap=!!(st.wifi&&st.wifi.state==="ap");
   if(ap!==onAp){
     onAp=ap;

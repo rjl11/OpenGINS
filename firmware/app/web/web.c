@@ -16,6 +16,16 @@
 #include "ota.h" /* POST /update */
 #endif
 
+/* WEB_COPROC: built into the network coprocessor (firmware/coproc_pico,
+ * plans/coprocessor-split.md), where the documents come from the main unit
+ * over the link and a POST is answered by it later (web_coproc.h). */
+#ifndef WEB_COPROC
+#define WEB_COPROC 0
+#endif
+#if WEB_COPROC
+#include "web/web_coproc.h"
+#endif
+
 #if APP_BOARD_HAS_WIFI
 /* Pico 2 W: lwIP on the CYW43439, run in the background by
  * pico_cyw43_arch_lwip_threadsafe_background, so shared data is taken under
@@ -83,6 +93,21 @@ static bool s_post_overflow;
 static char s_post_reply[POST_REPLY_MAX];
 static size_t s_post_reply_len;
 
+#if WEB_COPROC
+/* The document hook, and the POST answered later: the reply file is
+ * POST_REPLY_MAX bytes (the JSON padded with spaces, so its length is
+ * known when the headers go), and httpd waits for it through lwIP's
+ * delayed read (LWIP_HTTPD_FS_ASYNC_READ, coproc_pico/lwipopts.h). */
+static void (*s_doc_hook)(web_doc_t doc);
+static web_post_async_fn s_post_async_fn;
+static const char *s_fwd_uri;
+static const web_upload_fwd_t *s_fwd;
+static void *volatile s_fwd_conn;
+static volatile bool s_post_waiting;
+static fs_wait_cb s_wait_cb;
+static void *s_wait_arg;
+#endif
+
 #if APP_BOARD_HAS_WIFI
 static struct netif *sta_netif(void) { return &cyw43_state.netif[CYW43_ITF_STA]; }
 static struct netif *ap_netif(void) { return &cyw43_state.netif[CYW43_ITF_AP]; }
@@ -98,8 +123,22 @@ int fs_open_custom(struct fs_file *file, const char *name)
         if (strcmp(name, k_doc_uri[d]) == 0) {
             src = s_doc[d];
             len = s_doc_len[d];
+#if WEB_COPROC
+            if (s_doc_hook) {
+                s_doc_hook((web_doc_t)d);
+            }
+#endif
         }
     }
+#if WEB_COPROC
+    if (s_post_async_fn && strcmp(name, POST_REPLY_URI) == 0) {
+        memset(file, 0, sizeof *file);
+        file->data = s_post_reply; /* filled in by web_post_reply() */
+        file->len = POST_REPLY_MAX;
+        file->index = POST_REPLY_MAX;
+        return 1;
+    }
+#endif
     if (strcmp(name, POST_REPLY_URI) == 0) {
         src = s_post_reply;
         len = s_post_reply_len;
@@ -133,6 +172,16 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
     (void)http_request_len;
     (void)response_uri;
     (void)response_uri_len;
+#if WEB_COPROC
+    if (s_fwd != NULL && strcmp(uri, s_fwd_uri) == 0) {
+        if (s_post_waiting || s_fwd_conn != NULL || !s_fwd->begin(connection, content_len)) {
+            return ERR_VAL;
+        }
+        s_fwd_conn = connection;
+        *post_auto_wnd = 0; /* opened by web_upload_recved() */
+        return ERR_OK;
+    }
+#endif
 #if APP_OTA
     if (strcmp(uri, OTA_URI) == 0) {
         /* The UF2 is streamed into flash: no copy of the body here, and the
@@ -141,6 +190,20 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
             return ERR_VAL; /* 400; the reason is in /status.json */
         }
         *post_auto_wnd = 0;
+        return ERR_OK;
+    }
+#endif
+#if WEB_COPROC
+    if (s_post_waiting) {
+        return ERR_VAL; /* the last POST's reply is still out with the main unit */
+    }
+    if (s_post_async_fn != NULL && s_post_fn == NULL && s_post_conn == NULL && content_len >= 0 &&
+        content_len <= WEB_POST_MAX && strlen(uri) < sizeof s_post_uri) {
+        s_post_conn = connection;
+        snprintf(s_post_uri, sizeof s_post_uri, "%s", uri);
+        s_post_len = 0;
+        s_post_overflow = false;
+        *post_auto_wnd = 1;
         return ERR_OK;
     }
 #endif
@@ -158,6 +221,15 @@ err_t httpd_post_begin(void *connection, const char *uri, const char *http_reque
 
 err_t httpd_post_receive_data(void *connection, struct pbuf *p)
 {
+#if WEB_COPROC
+    if (connection == s_fwd_conn && connection != NULL) {
+        for (const struct pbuf *q = p; q != NULL; q = q->next) {
+            s_fwd->data(connection, q->payload, q->len);
+        }
+        pbuf_free(p);
+        return ERR_OK;
+    }
+#endif
 #if APP_OTA
     if (connection != s_post_conn) {
         for (const struct pbuf *q = p; q != NULL; q = q->next) {
@@ -179,6 +251,17 @@ err_t httpd_post_receive_data(void *connection, struct pbuf *p)
 
 void httpd_post_finished(void *connection, char *response_uri, u16_t response_uri_len)
 {
+#if WEB_COPROC
+    if (connection == s_fwd_conn && connection != NULL) {
+        s_fwd_conn = NULL;
+        memset(s_post_reply, ' ', sizeof s_post_reply);
+        s_post_waiting = true;
+        s_fwd->finished(connection);
+        snprintf(response_uri, response_uri_len, "%s", POST_REPLY_URI);
+        return;
+    }
+    memset(s_post_reply, ' ', sizeof s_post_reply); /* the reply's fixed length */
+#endif
 #if APP_OTA
     if (ota_post_finished(connection, s_post_reply, sizeof s_post_reply, &s_post_reply_len)) {
         snprintf(response_uri, response_uri_len, "%s", POST_REPLY_URI);
@@ -191,8 +274,16 @@ void httpd_post_finished(void *connection, char *response_uri, u16_t response_ur
     s_post_conn = NULL;
     if (s_post_overflow) {
         static const char k_too_long[] = "{\"ok\":false,\"error\":\"request body too long\"}";
+        memset(s_post_reply, ' ', sizeof s_post_reply); /* padding of the coprocessor's fixed length */
         memcpy(s_post_reply, k_too_long, sizeof k_too_long - 1);
         s_post_reply_len = sizeof k_too_long - 1;
+#if WEB_COPROC
+    } else if (s_post_async_fn != NULL) {
+        s_post_body[s_post_len] = '\0';
+        memset(s_post_reply, ' ', sizeof s_post_reply);
+        s_post_waiting = true;
+        s_post_async_fn(s_post_uri, s_post_body, s_post_len);
+#endif
     } else {
         s_post_body[s_post_len] = '\0';
         s_post_reply_len = 0;
@@ -215,8 +306,85 @@ void web_locked(void (*fn)(void *), void *arg)
     }
 }
 
+#if LWIP_HTTPD_FS_ASYNC_READ
+u8_t fs_canread_custom(struct fs_file *file)
+{
+#if WEB_COPROC
+    return !(file->data == s_post_reply && s_post_waiting);
+#else
+    (void)file;
+    return 1;
+#endif
+}
+
+u8_t fs_wait_read_custom(struct fs_file *file, fs_wait_cb callback_fn, void *callback_arg)
+{
+    (void)file;
+#if WEB_COPROC
+    s_wait_cb = callback_fn;
+    s_wait_arg = callback_arg;
+    return 1;
+#else
+    (void)callback_fn;
+    (void)callback_arg;
+    return 0;
+#endif
+}
+#endif
+
+#if WEB_COPROC
+void web_set_doc_hook(void (*fn)(web_doc_t doc)) { s_doc_hook = fn; }
+
+void web_set_post_async(web_post_async_fn fn) { s_post_async_fn = fn; }
+
+void web_set_upload_fwd(const char *uri, const web_upload_fwd_t *f)
+{
+    s_fwd_uri = uri;
+    s_fwd = f;
+}
+
+void web_upload_recved(void *conn, uint32_t n)
+{
+    WEB_LOCK();
+    /* httpd may call httpd_post_finished() from inside, with the last bytes. */
+    while (n > 0 && conn == s_fwd_conn) {
+        u16_t k = n > 0xFFFFu ? 0xFFFFu : (u16_t)n;
+        n -= k;
+        httpd_post_data_recved(conn, k);
+    }
+    WEB_UNLOCK();
+}
+
+bool web_post_waiting(void) { return s_post_waiting; }
+
+void web_post_reply(const char *json, size_t len)
+{
+    WEB_LOCK();
+    if (s_post_waiting) {
+        if (len > sizeof s_post_reply) {
+            len = sizeof s_post_reply;
+        }
+        memset(s_post_reply, ' ', sizeof s_post_reply);
+        memcpy(s_post_reply, json, len);
+        s_post_waiting = false;
+        fs_wait_cb cb = s_wait_cb;
+        s_wait_cb = NULL;
+        if (cb) {
+            cb(s_wait_arg); /* httpd sends the headers and the reply now */
+        }
+    }
+    WEB_UNLOCK();
+}
+#endif
+
 void fs_close_custom(struct fs_file *file)
 {
+#if WEB_COPROC
+    if (file->data == s_post_reply) {
+        s_wait_cb = NULL; /* the browser went away */
+        return;
+    }
+#endif
     for (int i = 0; i < JSON_SLOTS; i++) {
         if (file->data == s_slot[i]) {
             s_slot_used[i] = false;
@@ -483,6 +651,18 @@ void web_poll(uint64_t now)
 }
 
 #endif /* APP_BOARD_HAS_WIFI */
+
+bool web_doc_begin(web_doc_t doc)
+{
+    (void)doc;
+    return true; /* the documents are kept here: build any time */
+}
+
+void web_set_doc_source(web_doc_t doc, void (*build)(void))
+{
+    (void)doc;
+    (void)build;
+}
 
 char *web_json_scratch(void)
 {

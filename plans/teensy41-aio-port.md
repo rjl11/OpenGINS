@@ -26,7 +26,7 @@ Sources read on 2026-12-06 (facts, no code taken, except where the plan says New
 ## What New Dawn is (facts from its code)
 - **Build:** PlatformIO only, `[env:teensy41]`, `platform = teensy` (unpinned; the last fix was for platform 6.0.0, GCC 15), `framework = arduino`, `-Os`, `-fno-exceptions -fno-rtti`, `--gc-sections`. Libraries are vendored under `lib/` (QNEthernet 0.26.0, FlexCAN_T4, ArduinoJson, FlasherX); there are no `lib_deps`. There is no `.ino`. Helper scripts `copy_hex.py` and `to_bin.py`.
 - **Run model:** `loop()` only calls `scheduler.run()`, a cooperative `SimpleScheduler`:
-  - every pass: `Ethernet.loop`, the network and UDP polls, GPS1 and GPS2 serial (one byte per pass, issue #49), the IMU, the ADC, the ESP32 link, RTCM, the encoder, machine, PWM and the kickout monitor;
+  - every pass: `Ethernet.loop`, the network and UDP polls, GPS1 and GPS2 serial (one byte per pass, issue #49), the IMU, the ADC, the Wi-Fi bridge link, RTCM, the encoder, machine, PWM and the kickout monitor;
   - 100 Hz: `AutosteerProcessor::process()`, the web client and the web telemetry;
   - 50 Hz: the motor driver and PGN 237;
   - 10 Hz: LEDs, the network check, PGN 250, `CommandHandler`, GVRET;
@@ -36,7 +36,7 @@ Sources read on 2026-12-06 (facts, no code taken, except where the plan says New
 - **Autosteer inputs:** speed, guidance on/off and the target angle come from AgOpenGPS in PGN 254 over UDP. The actual wheel angle is local (WAS on the Teensy ADC, a tractor's CAN, or the "virtual WAS" `WheelAngleFusion` when `getINSUseFusion()` is set). The virtual WAS is the only autosteer code that reads the GNSS and IMU processors directly.
 - **Networking:** QNEthernet, static 192.168.5.126 by default, PGN traffic on UDP 8888, RTCM on its own UDP socket (2233), each with an 8-datagram queue (fix for issue #32). Custom `SimpleHTTPServer` / `SimpleWebManager` on port 80, with pages as PROGMEM strings in `lib/aio_system/web_pages/`, a WebSocket at `/ws`, and OTA through FlasherX (unauthenticated, issue #48).
 - **Storage:** `ConfigManager` in EEPROM emulation with fixed ranges (`knowledge/eeprom_layout.txt`), including **700–1199 "INS config"**. The CAN configurations are in LittleFS (`CANConfigStorage`).
-- **Board:** it targets the AiO v26 board. Pins are in `lib/aio_config/HardwareManager.h` (WAS A15, current A13, pressure A12, work A17, steer button 2, kickout 3, sleep 4, PWM 5 and 6, speed pulse 33 and 37, buzzer 36). The serial map lives in `SerialManager.cpp` (not read). The docs give two different serial tables, so it is unverified. One of them is GPS1 Serial5, GPS2 Serial8, radio Serial3, IMU Serial4, RS232 Serial7, ESP32 Serial2, Keya Serial1.
+- **Board:** it targets the AiO v26 board. Pins are in `lib/aio_config/HardwareManager.h` (WAS A15, current A13, pressure A12, work A17, steer button 2, kickout 3, sleep 4, PWM 5 and 6, speed pulse 33 and 37, buzzer 36). The serial map lives in `SerialManager.cpp` (not read). The docs give two different serial tables, so it is unverified. One of them is GPS1 Serial5, GPS2 Serial8, radio Serial3, IMU Serial4, RS232 Serial7, Wi-Fi bridge Serial2, Keya Serial1.
 - **No AiO v4.5 support** was found.
 
 ### The AiO v4 Standard board: pins

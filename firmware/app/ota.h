@@ -18,7 +18,9 @@
 
 #include "web/jsonw.h"
 
+#ifndef OTA_URI /* the network coprocessor's own update is /update_co */
 #define OTA_URI "/update"
+#endif
 
 /* At boot, before the main loop: which partition runs, whether this boot
  * still has to be bought, and how the last update went. */
@@ -48,5 +50,26 @@ void ota_post_data(void *connection, const void *data, size_t len);
 /* The POST ended (complete, or the connection closed). True if it was the
  * update's connection; then the reply JSON is in out. */
 bool ota_post_finished(void *connection, char *out, size_t cap, size_t *out_len);
+
+/* ---- another transport (plans/coprocessor-split.md, Phase 4) ------------
+ * On the main unit of the split the body comes over the link
+ * (app/ota_link.c) rather than from httpd: the same begin / data / finished
+ * calls (main loop, connection a token), with these in place of httpd's
+ * window. */
+
+/* Called as body bytes are written (or dropped after a failure); final on
+ * the last of them, after which ota_post_finished() gives the result. */
+typedef void (*ota_ack_fn)(void *connection, uint32_t n, bool final);
+void ota_set_ack(ota_ack_fn fn);
+
+/* Body bytes ota_post_data() takes now (0 when no update is open). */
+uint32_t ota_rx_room(void);
+
+/* Why the last update was refused or failed ("" if none). */
+const char *ota_error(void);
+
+/* The buy also waits for ok() (the peer board answered on the link, so an
+ * image that can't reach it falls back); NULL: no condition. */
+void ota_set_buy_gate(bool (*ok)(void));
 
 #endif

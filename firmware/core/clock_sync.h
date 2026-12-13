@@ -78,6 +78,10 @@ uint32_t clock_sync_request(clock_sync_t *c, uint64_t now);
  * CLOCK_SYNC_TIMEOUT_US. */
 bool clock_sync_pending(clock_sync_t *c, uint64_t now);
 
+/* The pending request seq went out at t_sent after all (a send time known
+ * later, as through the network coprocessor). Ignored for another seq. */
+void clock_sync_sent_at(clock_sync_t *c, uint32_t seq, uint64_t t_sent);
+
 /* A reply that arrived at now. False if it doesn't answer the request in
  * flight (late, duplicate) or its round trip is too long. */
 bool clock_sync_reply(clock_sync_t *c, uint32_t seq, uint32_t turnaround_us, uint64_t unit_rx_us, uint64_t now);

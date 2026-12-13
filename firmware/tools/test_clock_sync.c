@@ -33,6 +33,20 @@ static void exchange(clock_sync_t *c, uint64_t t, bool asym_spike)
     clock_sync_reply(c, seq, turn, unit_at(t_unit_rx), t_unit_rx + turn + down);
 }
 
+/* Through the network coprocessor: the request leaves 0.3..2 ms after the
+ * main unit asked (the link), and its real send time comes back later
+ * (clock_sync_sent_at()); the reply is stamped on arrival at the radio. */
+static void exchange_late(clock_sync_t *c, uint64_t t)
+{
+    uint32_t seq = clock_sync_request(c, t);
+    uint64_t t_out = t + 300 + rnd(1700);
+    clock_sync_sent_at(c, seq + 1u, t_out + 99999); /* another seq: ignored */
+    clock_sync_sent_at(c, seq, t_out);
+    uint32_t up = 150 + rnd(40), turn = 30 + rnd(200), down = 150 + rnd(40);
+    uint64_t t_unit_rx = t_out + up;
+    clock_sync_reply(c, seq, turn, unit_at(t_unit_rx), t_unit_rx + turn + down);
+}
+
 int main(void)
 {
     srand(1);
@@ -94,6 +108,19 @@ int main(void)
     CHECK(w.timeouts == 1);
     CHECK(!clock_sync_reply(&w, s, 50, unit_at(t), t + CLOCK_SYNC_TIMEOUT_US + 10));
     CHECK(w.stray == 1);
+
+    /* Send times known only later (the coprocessor's stamp). */
+    {
+        clock_sync_t l;
+        clock_sync_init(&l);
+        uint64_t tl = 1000000;
+        for (int i = 0; i < 60; i++, tl += 1000000) exchange_late(&l, tl);
+        uint64_t pl;
+        CHECK(clock_sync_to_pico(&l, (uint32_t)unit_at(tl), tl, &pl));
+        double e = fabs((double)(int64_t)(pl - tl));
+        printf("  late send stamps: error %.1f us\n", e);
+        CHECK(e < 50.0);
+    }
 
     if (s_fail == 0) {
         printf("test_clock_sync: all passed\n");

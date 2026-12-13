@@ -92,6 +92,10 @@ bool front_link_poll(uint64_t now);
  * pass, so the reply's arrival time is close. */
 bool front_link_sync_pending(uint64_t now);
 
+/* The time request seq left at t_sent (Pico time), known only after the
+ * via's send returned (the network coprocessor's stamp). */
+void front_link_sync_sent(uint32_t seq, uint64_t t_sent);
+
 /* The unit's low 32 bits of time on the Pico clock (flow_nav_clock_fn). */
 bool front_link_clock(void *ctx, uint32_t unit_us, uint64_t now, uint64_t *pico_us);
 

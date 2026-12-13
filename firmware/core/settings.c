@@ -230,7 +230,7 @@ bool settings_load(settings_t *s)
     s->ntrip_mount[SETTINGS_NTRIP_STR_MAX] = '\0';
     s->ntrip_user[SETTINGS_NTRIP_STR_MAX] = '\0';
     s->ntrip_pass[SETTINGS_NTRIP_STR_MAX] = '\0';
-#if !APP_BOARD_HAS_WIFI
+#if !APP_UNIT_HAS_WIFI
     /* A plain Pico 2 needs the W5500, also with a record saved on a
      * Pico 2 W with Ethernet off. The Wi-Fi fields stay as they are, so the
      * record moves back unchanged. No Bluetooth either: a Bluetooth
@@ -257,7 +257,7 @@ static const char *eth_validate(const settings_t *s)
     if (s->eth_fitted > 1) {
         return "Ethernet fitted: on or off";
     }
-#if !APP_BOARD_HAS_WIFI
+#if !APP_UNIT_HAS_WIFI
     if (s->eth_fitted != 1) {
         return "Ethernet fitted: always on on this board (no Wi-Fi; the pages are served over it)";
     }
@@ -350,7 +350,7 @@ const char *settings_validate(const settings_t *s)
     if (rtcm_src_mode_name(s->rtcm_src) == NULL) {
         return "correction source: auto, ethernet, bluetooth or usb";
     }
-#if !APP_BOARD_HAS_WIFI
+#if !APP_UNIT_HAS_WIFI
     if (s->rtcm_src == RTCM_SRC_MODE_BT) {
         return "correction source: auto, ethernet or usb (this board has no Bluetooth)";
     }

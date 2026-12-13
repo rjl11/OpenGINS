@@ -756,6 +756,9 @@ void config_web_publish(const settings_t *cur, const settings_t *boot, bool from
     }
     publish_arg_t pa = { cur, result != NULL };
     web_locked(publish_locked, &pa);
+    if (!web_doc_begin(WEB_DOC_CONFIG)) {
+        return; /* not now: the source (main.c) builds it again with NULL */
+    }
     settings_defaults(&defaults);
 
     jw_init(&w, buf, WEB_DOC_MAX);

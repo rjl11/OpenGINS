@@ -79,6 +79,11 @@ t test_position         $T/test_position.c $C/position.c $C/ins_glue.c $C/settin
 t test_log_rec          $T/test_log_rec.c $C/log_rec.c
 t test_log_fan          $T/test_log_fan.c $C/log_fan.c $C/log_rec.c
 
+# The main unit <-> network coprocessor link (plans/coprocessor-split.md).
+INC="-I $C/link -I $C"
+t test_link             $T/test_link.c $C/link/link.c $C/link/link_cobs.c $C/link/link_soak.c \
+                        $C/link/link_time.c $C/link/link_blob.c $C/rtcm_frame.c
+
 INC="-I $C -I common"
 t test_front_link       $T/test_front_link.c $C/front_link.c $C/clock_sync.c
 INC="-I $C -I common"

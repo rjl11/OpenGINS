@@ -14,6 +14,13 @@ uint32_t clock_sync_request(clock_sync_t *c, uint64_t now)
     return c->seq;
 }
 
+void clock_sync_sent_at(clock_sync_t *c, uint32_t seq, uint64_t t_sent)
+{
+    if (c->pending && c->seq == seq) {
+        c->t_req = t_sent;
+    }
+}
+
 bool clock_sync_pending(clock_sync_t *c, uint64_t now)
 {
     /* Signed: now may be a loop-pass time a little before t_req. */

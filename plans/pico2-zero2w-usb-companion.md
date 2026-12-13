@@ -8,7 +8,7 @@ Can a Raspberry Pi Zero 2 W run this project? It has plenty of CPU: four Cortex-
 - **Timestamp jitter.** User space sees UART bytes only after tty buffering, so the timing jitter is in milliseconds. The design needs ISR-level capture times ([rp2350-feasibility.md](rp2350-feasibility.md)).
 - **Slow boot and fragile storage.** Linux takes tens of seconds to boot, and the SD card is at risk when power is cut.
 
-This plan asks the same question as [esp32-s3-wifi-companion.md](esp32-s3-wifi-companion.md), but with a Zero 2 W as the companion. A plain Pico 2 keeps the sensors and INSLIB, and the Zero joins over USB as a Linux companion. Two extra wires go straight from the UM980 to the Zero: COM2, and the PPS signal for a stratum 1 NTP server. The Zero also drives the Pico's SWD port, so the first hardware build doubles as the debug rig.
+This plan asks the same question as [coprocessor-split.md](coprocessor-split.md) (a Pico 2 W as the network coprocessor), but with a Zero 2 W as the companion. A plain Pico 2 keeps the sensors and INSLIB, and the Zero joins over USB as a Linux companion. Two extra wires go straight from the UM980 to the Zero: COM2, and the PPS signal for a stratum 1 NTP server. The Zero also drives the Pico's SWD port, so the first hardware build doubles as the debug rig.
 
 No Zero 2 W product brief is in `docs/datasheets/` yet. Board facts here come from Raspberry Pi's public specs and should be checked against the brief once it is added.
 
@@ -24,7 +24,7 @@ No Zero 2 W product brief is in `docs/datasheets/` yet. Board facts here come fr
   - Core 0 runs UART DMA, the parsers, the BMP581 driver, the `um980` driver's TX arbiter (commands only, see below) and TinyUSB. TinyUSB replaces BTstack and the CYW43 driver, which means less code and fewer interrupts on core 0.
   - The Pico still configures the UM980 itself at boot ([gnss-um98x-config.md](gnss-um98x-config.md)), and it is the only device that sends it commands, apart from a PC in a `gnss_tcp` session, which reaches COM1 through the Pico (see below).
 - **Zero 2 W (Raspberry Pi OS Lite, read-only root):** one daemon, plus gpsd, chrony and OpenOCD, owns:
-  - The Bluetooth link to SW Maps through BlueZ: BLE NUS, with Classic SPP as the fallback. Unlike with the ESP32-S3, the SPP fallback survives.
+  - The Bluetooth link to SW Maps through BlueZ: BLE NUS, with Classic SPP as the fallback.
   - An NTRIP client over Wi-Fi, so RTK works without SW Maps.
   - Optionally, AgOpenGPS/AgIO UDP over Wi-Fi, with the payload defined in the on-hold Ethernet plan. The W5500 stays on hold.
   - The web config and diagnostics page, which replaces [web-config-server.md](web-config-server.md) on the Pico.
@@ -56,7 +56,7 @@ No Zero 2 W product brief is in `docs/datasheets/` yet. Board facts here come fr
   | CDC 1 | Transparent passthrough of the Pico's UM980 link (COM1) in both directions, for UPrecise sessions over TCP through the Zero (`gnss_tcp`, below). Receiver firmware upgrades are out of scope: they are done with UPrecise on a Windows PC over the module's USB-C (COM3), as in [rp2350-feasibility.md](rp2350-feasibility.md) |
   | Reset interface (as `pico_stdio_usb` provides it) | `picotool` on the Zero reboots the Pico into BOOTSEL and loads a UF2 |
 
-- **Framing:** reuse the COBS frames from [esp32-s3-wifi-companion.md](esp32-s3-wifi-companion.md): a type byte, a sequence number and a CRC-16, with the `HELLO`, `POS`, `DIAG`, `CFG_GET`/`CFG_SET`/`CFG_ACK` and `HEARTBEAT` types. Add these:
+- **Framing:** COBS frames with a type byte, a sequence number and a CRC-16, with the `HELLO`, `POS`, `DIAG`, `CFG_GET`/`CFG_SET`/`CFG_ACK` and `HEARTBEAT` types. Add these:
 
   | Type | Direction | Content |
   |---|---|---|
@@ -183,21 +183,21 @@ The Zero drives the Pico's SWD port, so the first hardware build needs no separa
 Check the Pico pins against the final pin map. Already used: I2C1 on GP2/GP3, GP16–21 reserved for the W5500 (on hold), the web-mode switch on GP22, plus the UART0/UART1 pins.
 
 ## Compared with the other layouts
-| | Pico 2 W alone | Pico 2 + ESP32-S3 | Pico 2 + Zero 2 W |
+| | Pico 2 W alone | Pico 2 + Pico 2 W ([coprocessor-split.md](coprocessor-split.md)) | Pico 2 + Zero 2 W |
 |---|---|---|---|
-| Parts | one board | two boards plus a regulator | two boards |
+| Parts | one board | two boards | two boards |
 | Software | one firmware | two firmwares plus a link protocol | one firmware plus a Linux image and daemon |
-| Time to first output | under 1 s | about 1 s | 20–40 s for wireless output (estimate) |
+| Time to first output | under 1 s | about 1 s (estimate) | 20–40 s for wireless output (estimate) |
 | Filter isolation | radio stack shares core 0 | radio on a separate chip | radio and networking on a separate board |
-| Networking software | lwIP and BTstack by hand | ESP-IDF | full Linux: BlueZ, NTRIP, web server, gpsd |
-| Bluetooth Classic SPP fallback | yes | no | yes |
+| Networking software | lwIP and BTstack by hand | lwIP and BTstack, the one-board code moved over | full Linux: BlueZ, NTRIP, web server, gpsd |
+| Bluetooth Classic SPP fallback | yes | yes | yes |
 | RTCM path | through the Pico into COM1 | through the Pico into COM1 | Zero straight into COM2 |
-| Pico firmware update and debug | separate probe | separate probe (SWD from the S3 not checked) | SWD and GDB from the Zero over Wi-Fi, `picotool` |
-| Raw logging | needs an SD card on the Pico | limited | to SD or a USB stick on the Zero |
+| Pico firmware update and debug | separate probe | both boards over the network through the coprocessor; separate probe for SWD | SWD and GDB from the Zero over Wi-Fi, `picotool` |
+| Raw logging | needs an SD card on the Pico | SD card on the main unit | to SD or a USB stick on the Zero |
 | Power draw | lowest | moderate | highest |
-| Power-cut robustness | no filesystem | NVS, robust | needs a read-only root |
-| Wireless single point of failure | no | the S3 | the Zero |
-| Stratum 1 NTP | no | no | yes |
+| Power-cut robustness | no filesystem | no filesystem | needs a read-only root |
+| Wireless single point of failure | no | the Pico 2 W | the Zero |
+| Stratum 1 NTP | no | yes, PPS on the coprocessor ([ntp-server.md](ntp-server.md)) | yes |
 
 ## Bottom line
 The setup works, and USB is a clean link: it needs no pins, it solves the Zero's UART shortage, and it brings OTA updates and logging. The Zero earns its place when the Linux features are wanted:

@@ -9,7 +9,13 @@
 
 #include "aog_pgn.h"
 #include "app_config.h"
+/* The coprocessor builds this file with its own pins (BOARD_PINS_FILE,
+ * coproc_pico/board_pins.h); a quoted include would find this folder's. */
+#ifdef BOARD_PINS_FILE
+#include BOARD_PINS_FILE
+#else
 #include "board_pins.h"
+#endif
 #include "flow_link.h"
 #include "front_link.h"
 #include "rtcm_frame.h"

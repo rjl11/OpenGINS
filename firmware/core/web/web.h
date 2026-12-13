@@ -86,7 +86,7 @@ typedef enum {
  * it came near 5 KB after the "bt" object was added. Each step costs
  * seven buffers: these six and the one builder web_json_scratch() that
  * main.c (status, calib) and config_web.c share; 7 KB uses 49 KB of SRAM in
- * all. www/status.html has a copy (DOC_MAX) for its size meter: change both. */
+ * all on one board, one buffer on the main unit of the split (web_link.c). www/status.html has a copy (DOC_MAX) for its size meter: change both. */
 #define WEB_DOC_MAX  7168
 
 /* WEB_DOC_MAX bytes to build one document in before web_set_doc() copies it.
@@ -96,6 +96,18 @@ char *web_json_scratch(void);
 
 /* The text served for doc until the next call. Copied. Main loop only. */
 void web_set_doc(web_doc_t doc, const char *json, size_t len);
+
+/* Before building doc in web_json_scratch(): false means not now (on the
+ * main unit of the split, plans/coprocessor-split.md: the scratch is the
+ * link's transfer buffer and still in use, or no page wants the document).
+ * The document is then marked out of date, and its source (below) is
+ * called to build it again once it can go. True on a one-board unit. */
+bool web_doc_begin(web_doc_t doc);
+
+/* The function that builds doc (in web_json_scratch(), then
+ * web_set_doc()), for a later rebuild after web_doc_begin() said no. On the
+ * main unit of the split every document needs one; a no-op elsewhere. */
+void web_set_doc_source(web_doc_t doc, void (*build)(void));
 static inline void web_set_status_json(const char *json, size_t len)
 {
     web_set_doc(WEB_DOC_STATUS, json, len);

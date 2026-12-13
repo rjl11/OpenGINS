@@ -34,6 +34,8 @@
  *   GP19  SPI0 TX   -> W5500 MOSI
  *   GP20  GPIO out  -> W5500 RSTn
  *   GP21  GPIO in   <- W5500 INTn   (not used yet, polled)
+ *         GP16-21 carry the network coprocessor's link instead of the
+ *         W5500 in the split (PIN_LINK_*, plans/coprocessor-split.md)
  *   GP22            reserved: web-mode switch (plans/web-config-server.md),
  *                   Pico 2 W only
  *   GP26  GPIO in   <- ISM330DHCX INT1 (FIFO watermark; ISM330 only)
@@ -117,6 +119,19 @@
 #define PIN_W5500_MOSI        19
 #define PIN_W5500_RST         20
 #define PIN_W5500_INT         21
+
+/* The network coprocessor on the same six pins, in place of the W5500
+ * (plans/coprocessor-split.md, "Pins"): a PIO UART with flow control
+ * (drivers/link_pio), its reset and the sync line. Used by the main unit's
+ * link (app/link_main.c), never together with the W5500. Active low: CTS
+ * low = the coprocessor can take bytes, RTS low = we can. */
+#define PIN_LINK_TX           16  /* -> co RX (Pico 2 W GP1)                */
+#define PIN_LINK_RX           17  /* <- co TX (Pico 2 W GP0)                */
+#define PIN_LINK_CTS          18  /* <- co RTS (Pico 2 W GP3)               */
+#define PIN_LINK_RTS          19  /* -> co CTS (Pico 2 W GP2)               */
+#define PIN_LINK_CO_RESET     20  /* -> co RUN, open drain                  */
+#define PIN_LINK_SYNC         21  /* -> co sync in (Pico 2 W GP4)           */
+#define LINK_BAUD             4000000
 
 /* microSD card on SPI1 (plans/sd-card-logging.md, drivers/sd_card), its own
  * bus: SPI0 is the W5500's. GP28 is the only free SPI1 RX pin, which left

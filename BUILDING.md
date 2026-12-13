@@ -38,7 +38,7 @@ cmake -S firmware -B firmware/build -G Ninja
 ninja -C firmware/build
 ```
 
-The outputs are `firmware/build/app.uf2` (copy to the BOOTSEL drive), `app.elf` (for SWD), `app.dis` (disassembly, for the check below) and, with `OTA=on`, `partition_table.uf2` (below, "Flash").
+This is the one build for now: the pair of `plans/coprocessor-split.md`, a plain Pico 2 as the main unit and a Pico 2 W as its network coprocessor. The outputs are `firmware/build/app.uf2` (the main unit; copy to its BOOTSEL drive), `firmware/build/coproc.uf2` (the coprocessor, built for the `pico2_w` in `firmware/build/coproc` from the same tree), their `.elf` files (for SWD), `app.dis` (disassembly, for the check below) and `partition_table.uf2`, the same for both boards (below, "Flash"). The one-board builds (`-DAPP_ROLE=all`, with `PICO_BOARD=pico2_w` or `pico2`) are still in the tree but out of scope for now: not built, checked or documented further here.
 
 ### Build options
 
@@ -46,9 +46,10 @@ Pass them on the `cmake -S` line with `-D<option>=<value>`. Change one by runnin
 
 | Option | Values (default first) | Meaning |
 |---|---|---|
-| `PICO_BOARD` | `pico2_w`, `pico2` | The board: Pico 2 W, or a plain Pico 2 with no radio. On `pico2` the W5500 is required and always on, and the web pages are served over it (`WEB_MODE=always`, with `ETH_STACK=lwip`); `WEB_MODE=switch` is refused there, and `off` builds a unit that can't be configured (`plans/pico-variants-and-options.md`). Use a build folder per board, e.g. `-B firmware/build-pico2`: a folder keeps its cached options |
+| `PICO_BOARD` | `pico2` (default), `pico2_w` | The main unit is a plain Pico 2. `pico2_w` is the coprocessor's sub-build (`firmware/build/coproc`, made by the main build); a `pico2_w` main unit is a one-board build, out of scope for now |
 | `ETH_STACK` | `sockets` on `pico2_w`, `lwip` on `pico2` | How the W5500 is driven: its own UDP sockets, or socket 0 in MACRAW as an lwIP interface (`app/eth_netif.c`). `lwip` carries the same UDP channels (`$PAOGI`, RTCM, front unit, AgIO) and also ARP, ping and, on a `pico2`, the web pages. On a `pico2_w` it needs `WEB_MODE=off` |
 | `GNSS_ANTENNA_MODE` | `single`, `dual` | One antenna, or two for a UM982 with GNSS heading. The web page can override it (applied at reboot) |
+| `APP_ROLE` | `main` (default), `all` | `main`: the Pico 2 main unit of `plans/coprocessor-split.md`, with the network coprocessor on GP16-21 (the W5500's pins). The coprocessor serves the pages and runs Wi-Fi, Bluetooth LE, NTRIP, the UDP broadcasts, the front unit's UDP, the network console, NTP and the network update of both boards; the main unit has no lwIP, CYW43, BTstack, httpd or W5500 code (`app/web/web_link.c`, `app/svc_link.c`, `app/console_link.c`, `app/ota_link.c`, `app/eth_link.c`). Needs `WEB_MODE=always`, `ETH_STACK=sockets` (the defaults). The build also makes `coproc.uf2`. `all`: one board does everything, out of scope for now |
 | `PLATFORM` | `pole`, `tractor`, `multirotor`, `fixed_wing` | When the GNSS course counts as a heading for the magnetometer calibration. The antenna height (`APP_ANT_HEIGHT_M`, 2 m, set on the web page) is used on `pole` and `tractor` and ignored on the UAV platforms. The web page can override it (applied at reboot) |
 | `WEB_MODE` | `always`, `switch`, `off` | Wi-Fi and the web page always on; only when GPIO22 is pulled to GND at boot; or built without Wi-Fi |
 | `BLUETOOTH` | `on` on `pico2_w`, `off` on `pico2` | Bluetooth LE to SW Maps (the Nordic UART Service: `$GNGGA` / `$GNRMC` / `$GNGST` out at 10 Hz and the receiver's GSA / GSV at 1 Hz, RTCM in; `app/bt/bt_nus.c`, `plans/rtcm-over-bluetooth.md`). Built in, it starts at boot only when the survey pole is the platform, with or without Wi-Fi. Refused on `pico2` (no radio) |
@@ -76,9 +77,9 @@ It must report nothing in flash that is reachable from core 1 or the ISRs. If co
 
 ### Continuous integration
 
-`.github/workflows/build.yml` runs on every push to `main`, on pull requests and by hand. It builds the firmware in a Debian 13 container (`arm-none-eabi-gcc` 14.2, Pico SDK 2.3.1) in six configurations (`pole`; `tractor`; `tractor` with `dual`; `multirotor` with `WEB_MODE=switch`; `WEB_MODE=off`; `tractor` on `PICO_BOARD=pico2`) and runs `check_ram_path.py` on each. It also runs the host tests below. Each configuration's `app.uf2` and `app.elf` can be downloaded from the run's artifacts.
+`.github/workflows/build.yml` runs on every push to `main`, on pull requests and by hand. It builds the firmware in a Debian 13 container (`arm-none-eabi-gcc` 14.2, Pico SDK 2.3.1) in one configuration, the pair (defaults), and runs `check_ram_path.py` on the main unit. It also runs the host tests below. `app.uf2`, `coproc.uf2`, their `.elf` files and `partition_table.uf2` can be downloaded from the run's artifacts.
 
-`.github/workflows/release.yml` makes a release from a version tag: push a tag such as `v0.1.0` (`git tag v0.1.0 && git push origin v0.1.0`). It runs the same build and tests, then publishes a GitHub release with a single file, `opengins-<tag>-AOG.uf2`. That is the `tractor` build for AgOpenGPS / AgOpenWeb, with a single antenna and the other options at their defaults. Only the two newest releases are kept. Older releases are deleted, but their tags stay.
+`.github/workflows/release.yml` makes a release from a version tag: push a tag such as `v0.1.0` (`git tag v0.1.0 && git push origin v0.1.0`). It runs the same build and tests, then publishes a GitHub release with the pair: `opengins-<tag>-main.uf2` (Pico 2), `opengins-<tag>-coproc.uf2` (Pico 2 W) and `opengins-<tag>-partition-table.uf2`. Only the two newest releases are kept. Older releases are deleted, but their tags stay.
 
 ### Build hosts with little RAM
 
@@ -207,9 +208,42 @@ python3 firmware/tools/ble_bench.py --url http://<unit address> --secs 20
 
 `firmware/tools/wifi_iperf/` is a separate Pico 2 W program, not part of the firmware: it joins the network and runs an iperf2 TCP server, nothing else, so the link is measured on its own. Build, options, the iperf commands and the results are in its `README.md`: on 2026-12-12 about 22 Mbit/s each way with an 8 × MSS window, 15–16 Mbit/s with the firmware's 4 × MSS (RSSI −61 dBm). With the firmware itself, parallel downloads of `config.html` give a rough figure (11 Mbit/s with four at once).
 
+### Coprocessor link bench (Phases 0 and 1)
+
+The main unit <-> network coprocessor link (`plans/coprocessor-split.md`) has two bench firmwares, built only by name: the main unit's end on a plain Pico 2 and the coprocessor's on a Pico 2 W, wired as `docs/wiring-coproc.svg` (main GP16-21 to the Pico 2 W's GP0-4 and `RUN`, the receiver's PPS to both).
+
+```bash
+cmake -S firmware -B firmware/build -G Ninja
+ninja -C firmware/build link_bench           # link_bench.uf2 for the Pico 2
+ninja -C firmware/build                      # coproc.uf2 for the Pico 2 W (with app.uf2)
+```
+
+Both print their end's counters on USB once a second; the main unit's block also shows the coprocessor's receive counts and its time fit (residuals, and the PPS check in ns). Console lines: on the main unit `r <B/s>` (main -> co rate), `d <B/s>` (the simulated COM1 drain that paces co -> main), `z` (zero both ends); on the coprocessor `r <B/s>` (its soak rate, sent once test data arrives from `link_bench`) and `w <B/s>` (UDP broadcasts on port 9999 as radio load, 0 by default). `rel ... bad` must stay 0.
+
+Phase 1, the web page through the coprocessor: flash the main unit with `app.uf2` from the normal build, the Pico 2 W with `coproc.uf2`, same wiring.
+
+The coprocessor joins Wi-Fi with the build's `WIFI_STA_SSID` until the main unit sends its network settings (saved in the Pico 2 W's flash, which then restarts once), falling back to the open AP as the one-board firmware does. The pages are the same; the main unit's USB status has a `LINK` line and `/status.json` a `wifi.link` object. Without the main unit for 3 s, `/status.json` says "main unit not responding" and a POST gets that error after 3 s.
+
+Phase 2, same firmwares: the NTRIP client set on the web page runs on the coprocessor (its `NTRIP` line on the coprocessor's USB, the usual `NTRIP` line and `ntrip` in `/status.json` on the main unit); RTCM reaches COM1 through the main unit's `rtcm_src` (`RTCM` line). On the survey pole platform the coprocessor advertises Bluetooth LE for SW Maps. `$PAOGI` (port 9999) and the NMEA stream go as UDP broadcasts on the coprocessor's network. The coprocessor's `services` line counts RTCM messages, refusals (no credit) and NMEA out.
+
+Ethernet on the coprocessor: a W5500 on the Pico 2 W's SPI1 (GP10 SCK, GP11 MOSI, GP12 MISO, GP13 CS, GP14 RSTn, GP15 INTn, `docs/wiring-coproc.svg`), switched on by "Ethernet fitted" on the web page with its addresses as before. `$PAOGI`, the NMEA stream, AgOpenWeb's RTCM on UDP 2233, the AgOpenGPS scan, the front unit, NTP, NTRIP and the console use it beside Wi-Fi. The coprocessor's `eth` line counts its traffic; the main unit's `ETH` line and `/status.json` `eth` show the coprocessor's W5500.
+
+NTP on the coprocessor (`plans/ntp-server.md`, "Coprocessor"): wire the receiver's PPS to the coprocessor's GP5 as well as main GP6, then query the coprocessor's address (`ntpdate -q <coprocessor>` or `chronyc` as in the plan's bench results). The coprocessor's console line `ntp` shows its edges and the epochs paired; the main unit's `NTP` line and `/status.json` `ntp.co` the same.
+
+Phase 4, network update of the pair (`plans/coprocessor-split.md`): install `partition_table.uf2` once over USB on both boards (as in "Partition table, once per unit"; the coprocessor uses the same file), then `coproc.uf2` and the main `app.uf2` once over BOOTSEL. After that, from the coprocessor's address:
+
+```bash
+curl --data-binary @firmware/build/app.uf2 http://<coprocessor>/update          # the main unit
+curl --data-binary @firmware/build/coproc.uf2 http://<coprocessor>/update_co    # the coprocessor
+```
+
+(the web page's update form posts to `/update`, the main unit). Each board buys its new image only after the other answered on the link, so an image that can't reach it falls back within 17 s. When the link protocol changed, update either board first: until the other follows, the link carries only the update and the status page says so. `-DCOPROC_OTA=off` builds the coprocessor without its own update (an image for SWD).
+
+Phase 3: `flow --udp auto` on the front unit finds the main unit through the coprocessor's beacon; the main unit's `FRONT` line shows the clock sync as on a one-board unit (its round trips are the radio's, the link's delay is taken out by the coprocessor's send stamps). The coprocessor's `front` line counts datagrams (`unstamped` while the sync-line fit is not valid) and the console's bytes. The network console is on the coprocessor's address, port as set on the web page.
+
 ## Host tests
 
-Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, the NTRIP client protocol, AgOpenGPS PGN, clock sync, GNSS time (UTC from the PPS), NTP server packets, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the main-loop load meter (`app/cpu_load.h`, with SysTick stood in by `firmware/tools/host/cpu_load/`), the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
+Everything in `firmware/core/` is plain C that also builds on a PC, against the host side of the port layer in `firmware/tools/host/` (`port_impl.h`, `uart_dma.h`, a RAM-backed `flash_rec`). The tests cover the calibration, pole, ground-point, `$PAOGI`, GGA / RMC / GST, JSON writer, RTCM framing and source choice, the NTRIP client protocol, AgOpenGPS PGN, clock sync, GNSS time (UTC from the PPS), NTP server packets, front link, optical-flow speed, front IMU, flow-link, wheel speed and geoid code, the PPS edge counter, the coprocessor link (`test_link`: COBS, retransmits over a lossy wire, credits, restarts, documents in pieces, RTCM frames paced by a slow COM1 ring, the time fit), the main-loop load meter (`app/cpu_load.h`, with SysTick stood in by `firmware/tools/host/cpu_load/`), the Unicore binary and EasyProfile framers, the settings record, the GNSS / IMU glue, the IMU source switch, the best position, and the filter logic (`test_nav_filter`, built with INSLIB from `external/INSLIB`, so check out the submodules first). Each test exits with 0 when all checks pass. `firmware/tools/run_host_tests.sh` builds and runs all of them, from the repo root (`temp/` is git-ignored), stops at the first failure and exits with 0 when every test passed; CI runs the same script. It also checks that nothing under `firmware/core/` includes a Pico SDK, lwIP, TinyUSB or CYW43 header. The compile line of each test is in the script.
 
 ```bash
 sh firmware/tools/run_host_tests.sh
@@ -235,18 +269,6 @@ pi/flow/build/test_flow
 ```
 
 The Pi needs no submodules, so a plain `git clone` is enough there. See [pi/flow/README.md](pi/flow/README.md) for the camera, the trigger wiring and running it.
-
-## ESP32-P4 optical-flow camera
-
-`firmware/esp32p4_flow/` holds two ESP-IDF projects, built apart from the Pico firmware: the flow benchmark in that folder and the camera app in its `cam/`. They need ESP-IDF 6.2 with the `esp32p4` target (EIM install on Windows), and an extra defaults file for the chip revision (`sdkconfig.defaults.rev1` for v1.x, `.rev3` for v3.x). In PowerShell, after activating ESP-IDF:
-
-```powershell
-cd firmware/esp32p4_flow/cam
-idf.py -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;../sdkconfig.defaults.rev1" build
-idf.py -p COMx flash
-```
-
-Delete `sdkconfig` after changing a defaults file or the revision. The first camera build fetches `esp_video`, `esp_cam_sensor` and `ip101` into `cam/managed_components/`. Running, the tools and the boot self-tests: [firmware/esp32p4_flow/README.md](firmware/esp32p4_flow/README.md).
 
 ## u-blox configuration dumps
 
