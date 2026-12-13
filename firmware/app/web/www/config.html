@@ -148,7 +148,7 @@ background:var(--bg);border-top:1px solid var(--line)}
 <label><span>NTP server<small>off: requests are dropped</small></span><select name="ntp_server" data-name="NTP server"><option value="on">on</option><option value="off">off</option></select></label>
 </section>
 <section data-apply="live"><h2>Network console</h2>
-<p class="note">The USB port's stream on a TCP port, over Wi-Fi and Ethernet, for a laptop or phone instead of a cable: the status text (with the last 2 KB for a new client), the field log ('log on', <code>field_log.py record socket://&lt;address&gt;:9900</code>), NMEA mode, the commands and RTCM in. One client at a time; a new one replaces the old. No password, like this page. Applies live.</p>
+<p class="note">The USB port's stream on a TCP port, over Wi-Fi and Ethernet, for a laptop or phone instead of a cable: the status text (up to 16 KB of the latest lines for a new client), the field log ('log on', <code>field_log.py record socket://&lt;address&gt;:9900</code>), NMEA mode, the commands and RTCM in. One client at a time; a new one replaces the old. No password, like this page. Applies live.</p>
 <label><span>network console<small>raw TCP, e.g. <code>nc &lt;address&gt; 9900</code> or PuTTY (raw)</small></span><select name="net_console" data-name="Network console"><option value="on">on</option><option value="off">off</option></select></label>
 <label data-show="netConsole"><span>TCP port</span><input name="net_console_port" inputmode="numeric" data-name="Network console port"></label>
 </section>

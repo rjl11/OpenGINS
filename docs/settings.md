@@ -140,6 +140,15 @@ The unit serves the time on UDP 123 over Wi-Fi and Ethernet, for computers with 
 |---|---|---|---|
 | NTP server | on | live | Off = every request is dropped (counted on the Details tab). The DHCP on the access point still names the unit as the NTP server. |
 
+## Network console
+
+The USB port's stream on a TCP port, over Wi-Fi (station or the access point `OpenGINS`) and the W5500, for a laptop or phone instead of a cable ([plans/network-serial-port.md](../plans/network-serial-port.md)). It carries whatever the USB port carries, in both directions: the status text (a new client first gets up to 16 KB of the latest whole lines), the field log (`log on`; `field_log.py record socket://<address>:9900`), NMEA mode, the commands, and RTCM in, which counts as the **USB** correction source. Modes are shared: `log on` or `nmea on` from either end applies to both. Raw TCP: `nc <address> 9900`, PuTTY (raw) or pyserial's `socket://`. One client at a time; a new connection replaces the old one. No password, like this page; the commands change nothing stored. The **NET** line on USB and `console` in `/status.json` count clients and bytes.
+
+| Setting | Default | Applies | What it does |
+|---|---|---|---|
+| Network console | on | live | Off = the port is closed. |
+| TCP port | 9900 | live | The port it listens on (1–65535). |
+
 ## SW Maps (phone)
 
 Survey pole only. The unit sends NMEA for SW Maps: GGA, RMC and GST at 10 Hz (the pole tip, so set SW Maps' antenna height to 0) and the receiver's GSA and GSV at 1 Hz for the sky plot. RTCM from SW Maps' NTRIP client comes back the same way. On a Pico 2 W, Bluetooth LE runs from boot; in SW Maps choose the "Generic NMEA" instrument over Bluetooth LE and the device `OpenGINS-xxxx`.
@@ -184,3 +193,7 @@ Each button asks first.
 | Reconfigure IMU | Sends the roof IMU's configuration again (the TM210's sequence, or the ISM330DHCX's registers). |
 | Revert to defaults | Erases the saved settings; the unit goes back to the build defaults. |
 | IMU calibration to factory | Erases all learned IMU calibration (gyro bias, accelerometer, magnetometer, gyro matrix; not the survey pole's learned pole axis, which has its own reset on the Calibration tab); applies at once and restarts the filter. Keep the unit still. The calibration itself is on the **Calibration** tab, explained in [calibration.md](calibration.md). |
+
+### Firmware update
+
+At the bottom of the page, on a build with the network update (`OTA=on`, the default with the web server; [plans/ota-update.md](../plans/ota-update.md)). Refused while the unit runs its open access point `OpenGINS`: use the station network or the W5500. Choose a UF2 built with `OTA=on` and press **Update**: the unit writes it into the flash partition not running and reboots into it, and keeps it once its main loop has run for 4 s. If the new image faults or hangs before then, the previous one boots again. Settings and calibration stay. The output stops for about half a minute. The same from a PC: `python firmware/tools/ota_upload.py <address> app.uf2`. Without the partition table installed (once, over USB, see [BUILDING.md](../BUILDING.md), "Partition table, once per unit") the card says the update is unavailable; `ota` in `/status.json` gives the partition, the last update and any error.

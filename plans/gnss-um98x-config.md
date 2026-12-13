@@ -793,6 +793,28 @@ UM982 R4.10Build18975, single antenna on `3 6` (slave not connected), antenna in
 
 **Provisioned again with the required SMOOTH / SBAS / PPP items** (firmware `dc13d8a`, flashed over SWD from flow; receiver restarted with `RESET` first so it reloaded its saved configuration): the check reported `CONFIG differs (items seen 0xf7f, want 0xfe5f)`, the four items missing from the saved state being `PPP ENABLE E6-HAS`, `PPP DATUM PPPORIGINAL`, `PPP CONVERGE 10 20` and `SMOOTH HEADING 0 0`. Provisioning ran from `FRESET`; every command got `response: OK`, the new ones included; `SAVECONFIG`, the check after the restart and the 20 Hz rate proof passed ("provisioned and saved, BESTNAVB at 20 Hz"), Run at 20 Hz with 0 CRC errors. After another `RESET` the receiver still listed `RTK TIMEOUT 30`, `SMOOTH RTKHEIGHT 0`, `SMOOTH HEADING 0 0`, `SBAS DISABLE`, `PPP ENABLE E6-HAS`, `PPP CONVERGE 10 20` and `PPP DATUM PPPORIGINAL`, so the save holds.
 
+## Bench results (2026-12-13, UM982 on flow: raw observation rate on COM3)
+Same module (UM982, R4.10Build18975, `SIGNALGROUP 3 6`) on flow's bench, measured on its USB-C port (COM3, CH340, `/dev/ttyUSB0`) with the Pico still on COM1. `3 6` is the only group in which both antennas track with all four constellations and Galileo E6 (`7 0` tracks more master signals but turns the slave off). The script sent `UNLOG COM3` and the raw logs on COM3 only, in RAM, waited 3 s, then decoded 20 s of binary frames (CRC-32 checked), counting frames, bytes, observations per epoch, header time gaps and the header's CPU idle byte. Nothing was saved; at the end COM3 was back at 460800 with no logs.
+
+**Only the master antenna was measured.** ANT1 tracked 84–89 signals per epoch (indoor bench antenna). `ANTENNAA` reported both feeds `WORK`, but OBSVHB / OBSVHCMPB held 0 observations throughout and BESTNAVH / UNIHEADING read `INSUFFICIENT_OBS`, so ANT2 had no usable sky view. The slave logs still came out at the asked rate as empty 32 B frames.
+
+| Logs on COM3 | Baud | Delivered | Bytes/s | Notes |
+|---|---|---|---|---|
+| `OBSVMB` + `OBSVHB` 1 Hz | 460800 | 1.0 Hz | 3.6 kB/s | 89 obs, ~3.6 kB per OBSVM frame (24 + 4 + 40 × n + 4 B) |
+| same, 0.2 (5 Hz) | 460800 | 5.0 Hz | 18.0 kB/s | 200 ms gaps only |
+| same, 0.1 (10 Hz) | 460800 | 10.0 Hz | 35.5 kB/s | 100 ms gaps only, CPU idle 17–46 % |
+| same, 0.05 (20 Hz) | 460800 | **11.9 Hz** | 41.9 kB/s | accepted, but the port is full: 50 / 100 / 150 / 250 ms gaps |
+| `OBSVMCMPB` + `OBSVHCMPB` 0.1 | 460800 | 10.0 Hz | 21.1 kB/s | ~2.05 kB per frame (24 B records), CPU idle 46–52 % |
+| same, 0.05 (20 Hz) | 460800 | **20.0 Hz** | 41.6 kB/s | 50 ms gaps only, 0 CRC errors; 90 % of the port |
+| any raw log at 0.02 (50 Hz) | — | — | — | refused: `Period 0.02 is not supported for this log message` |
+| `OBSVMB` / `OBSVMCMPB` 0.05 | 921600 (`CONFIG COM3`, RAM) | — | 39–66 kB/s arriving | nearly every large frame fails its CRC; only the 32 B frames pass |
+
+- **The receiver gives raw observations up to 20 Hz**, not 50 Hz, on both antennas' logs, with 35–50 % CPU idle left at 20 Hz on the master.
+- **COM3 at 460800 is the bottleneck** (about 46 kB/s): full OBSVM fits up to 10 Hz, compressed OBSVMCMP up to 20 Hz, master antenna alone.
+- **921600 is not usable on the USB-C port**: the receiver accepts it, but the CH340 link corrupts large frames. The UART pins (COM1 / COM2) at 921600 are not tested.
+- **Both antennas (estimate, not yet measured)**, assuming the slave tracks about as many signals as the master: full OBSVM + OBSVH about 7 kB per epoch, so about 5 Hz over COM3; compressed about 4.1 kB per epoch, so about 10 Hz (~41 kB/s). Dual raw at 20 Hz (~82 kB/s) doesn't fit any port at 460800. Repeat with ANT2 on the sky.
+- **For the SD log's raw option** ([sd-card-logging.md](sd-card-logging.md), step 7): `OBSVMCMPB` at 10 Hz is about 21 kB/s; with BESTNAVB and UNIHEADINGB at 20 Hz (about 4.5 kB/s) that is about 55 % of COM1 at 460800 (estimate from the COM3 figures, not measured on COM1).
+
 ## Reference: UM98x replies and timings
 From the AgOpenWeb-HAT daemon (https://github.com/chriskinal/AgOpenWeb-HAT, `core/src/um98x.cpp` and `core/include/aow/um98x.h`, commit `e4bd9ef`, read 2026-11-10; ported from the AiO New Dawn firmware, GPL v3). It reads and writes UM981/UM982 settings on real receivers. These are facts from its code, to confirm on our module; no code is taken.
 - **Reply formats** the fast-path text match has to handle:

@@ -12,7 +12,7 @@
 #include "usb_log.h"
 
 #define BLK          512u
-#define RING_SIZE    (96u * BLK)            /* 48 KB, whole blocks          */
+#define RING_SIZE    (64u * BLK)            /* 32 KB, whole blocks          */
 #define MARK_MIN     (6u + 8u)              /* smallest MARK frame          */
 #define ROLL_AT      (2u * LOG_FRAME_MAX + MARK_MIN) /* bytes left: next file */
 #define HDR_ROOM     2048u                  /* FILE, START, CONFIG at a new file */

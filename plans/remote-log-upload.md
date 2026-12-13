@@ -60,7 +60,7 @@ It is written by the same `sd_log` writer, not FatFs: at a 512-byte block bounda
 - **At boot with the switch closed:** straight into upload mode, without probing the IMU or configuring the receiver (no receiver commands at all).
 - **Leaving:** open the switch or press "back to normal" → reboot. A reboot re-initialises the receiver, the IMU and the filter cleanly, which a live restart of all of them would not.
 - **Wi-Fi in upload mode:** station only, retried for ever with the existing backoff; the AP does not start. With no station in 5 min the LED says so; the USB status line still works.
-- **Buffers:** the SD log ring (48 KB) is idle and becomes the read buffer, 32 KB per read (64 sectors, one CMD18).
+- **Buffers:** the SD log ring (32 KB) is idle and becomes the read buffer, 32 KB per read (64 sectors, one CMD18).
 - **When done:** all files uploaded → LED "done", heartbeat continues, the unit stays in upload mode until the switch is opened or it is powered off.
 
 ### Upload while logging
