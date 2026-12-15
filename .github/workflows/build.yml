@@ -82,6 +82,7 @@ jobs:
             firmware/build/coproc.elf
             firmware/build/partition_table.uf2
           if-no-files-found: error
+          retention-days: 2
 
   host-tests:
     runs-on: ubuntu-latest
