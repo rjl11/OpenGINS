@@ -171,7 +171,7 @@ void Camera::check_timing(int64_t sensor_ns)
     const double asked = static_cast<double>(frame_request_us(p_.fps, 1.0)) * 1e-6;
     if (std::fabs(period / asked - 1.0) > 0.002) {
         timing_scale_ = period / asked;
-        fix_pending_ = true;
+        ctrl_pending_ = true;
         std::fprintf(stderr, "libcamera: frame period %.3f ms for %.3f ms asked, timing scaled by %.4f\n",
                      period * 1e3, asked * 1e3, timing_scale_);
     }
@@ -186,19 +186,28 @@ void Camera::requeue(Request* req)
     req->reuse(Request::ReuseBuffers);
     {
         std::lock_guard<std::mutex> lk(mu_);
-        if (fix_pending_) {
+        if (ctrl_pending_) {
             // Ask for durations shorter by the scale, so the sensor's real
             // ones come out as wanted; libcamera keeps them for later frames.
-            fix_pending_ = false;
+            ctrl_pending_ = false;
             const int64_t frame_us = frame_request_us(p_.fps, timing_scale_);
             const int64_t limits[2] = {frame_us, frame_us};
             using DurationLimits = decltype(controls::FrameDurationLimits)::type;
             req->controls().set(controls::FrameDurationLimits, DurationLimits(limits));
             req->controls().set(controls::ExposureTime,
                                 static_cast<int32_t>(std::lround(p_.exposure_us / timing_scale_)));
+            req->controls().set(controls::AnalogueGain, p_.gain);
         }
     }
     cam_->queueRequest(req);
+}
+
+void Camera::set_exposure(int exposure_us, float gain)
+{
+    std::lock_guard<std::mutex> lk(mu_);
+    p_.exposure_us = exposure_us;
+    p_.gain = gain;
+    ctrl_pending_ = true;
 }
 
 bool Camera::read(Frame& f, int timeout_ms)
@@ -222,9 +231,8 @@ bool Camera::read(Frame& f, int timeout_ms)
     // libcamera reports the exposure with the driver's line time; the real
     // one is longer by the measured scale.
     f.exposure_us = static_cast<int>(std::lround(md.get(controls::ExposureTime).value_or(0) * scale));
-    // SensorTimestamp is the first row's exposure start; the middle row
-    // starts later by half the readout, not known here (a few ms at most).
-    f.mid_ns = f.sensor_ns + static_cast<int64_t>(f.exposure_us) * 500;
+    f.gain = md.get(controls::AnalogueGain).value_or(0.0f);
+    f.mid_ns = mid_exposure_ns(f.sensor_ns, f.exposure_us * 1e-6);
     requeue(req);
     return true;
 }

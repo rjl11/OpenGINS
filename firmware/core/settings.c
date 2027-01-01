@@ -36,7 +36,11 @@ _Static_assert(offsetof(settings_t, gnss_raw_obs_hz) == SETTINGS_V17_SIZE, "vers
 _Static_assert(offsetof(settings_t, ntrip_on) == SETTINGS_V18_FIELDS, "version 18's fields must be a prefix");
 _Static_assert(offsetof(settings_t, ntrip_port) == SETTINGS_V18_SIZE, "version 18 must be a prefix");
 _Static_assert(offsetof(settings_t, net_console) >= SETTINGS_V19_SIZE - 3u, "version 19 must be a prefix");
-_Static_assert(sizeof(settings_t) == 484,"settings_t size changed: bump SETTINGS_VERSION");
+_Static_assert(offsetof(settings_t, eth_addr) == SETTINGS_V20_SIZE, "version 20 must be a prefix");
+_Static_assert(offsetof(settings_t, upl_on) == SETTINGS_V21_FIELDS, "version 21's fields must be a prefix");
+_Static_assert(offsetof(settings_t, upl_net) == SETTINGS_V21_SIZE, "version 21 must be a prefix");
+_Static_assert(offsetof(settings_t, upl_tls) == SETTINGS_V22_SIZE, "version 22 must be a prefix");
+_Static_assert(sizeof(settings_t) == 612, "settings_t size changed: bump SETTINGS_VERSION");
 
 static flash_rec_t s_rec;
 static unsigned s_loaded_version; /* of the record settings_load() read, 0 = none */
@@ -119,8 +123,33 @@ void settings_defaults(settings_t *s)
     s->ntrip_mode = SETTINGS_NTRIP_MODE_NTRIP;
     s->ntrip_port = APP_NTRIP_PORT;
     s->ntrip_gga_s = APP_NTRIP_GGA_S;
+    s->upl_port = APP_UPL_PORT;
+    s->upl_rate_kbs = APP_UPL_RATE_KBS;
+    s->upl_status_s = APP_UPL_STATUS_S;
     memcpy(s->eth_dns, k_gw, 4);
+    s->eth_addr = APP_ETH_DHCP ? SETTINGS_ADDR_DHCP : SETTINGS_ADDR_STATIC;
+    s->wifi_addr = SETTINGS_ADDR_DHCP;
+    static const uint8_t k_wifi_mask[4] = { 255, 255, 255, 0 };
+    memcpy(s->wifi_mask, k_wifi_mask, 4);
 }
+
+void settings_public(const settings_t *s, settings_t *out)
+{
+    memcpy(out, s, sizeof *out);
+    memset(out->sta_password, 0, sizeof out->sta_password);
+    memset(out->ntrip_pass, 0, sizeof out->ntrip_pass);
+    memset(out->upl_key, 0, sizeof out->upl_key);
+}
+
+bool settings_upl_key_set(const settings_t *s)
+{
+    uint8_t any = 0;
+    for (size_t i = 0; i < sizeof s->upl_key; i++) any |= s->upl_key[i];
+    return any != 0;
+}
+
+bool settings_eth_dhcp(const settings_t *s) { return APP_ETH_DHCP && s->eth_addr == SETTINGS_ADDR_DHCP; }
+bool settings_wifi_static(const settings_t *s) { return APP_WIFI_STATIC && s->wifi_addr == SETTINGS_ADDR_STATIC; }
 
 bool settings_nmea_rate_ok(unsigned rate_hz)
 {
@@ -187,6 +216,9 @@ bool settings_load(settings_t *s)
         /* size: the record as stored; fields: the bytes that hold values
          * (versions 12 and 13 end in padding). */
         static const struct { uint16_t version, size, fields; } k_old[] = {
+            { 22, SETTINGS_V22_SIZE, 0 },
+            { 21, SETTINGS_V21_SIZE, SETTINGS_V21_FIELDS },
+            { 20, SETTINGS_V20_SIZE, 0 },
             { 19, SETTINGS_V19_SIZE, (uint16_t)offsetof(settings_t, net_console) },
             { 18, SETTINGS_V18_SIZE, SETTINGS_V18_FIELDS },
             { 17, SETTINGS_V17_SIZE, 0 },
@@ -222,6 +254,12 @@ bool settings_load(settings_t *s)
         settings_defaults(s);
         memcpy(s, &old, k_old[i].fields != 0 ? k_old[i].fields : k_old[i].size);
         s_loaded_version = k_old[i].version;
+        /* An Ethernet address somebody set before there was a choice stays
+         * in use. */
+        static const uint8_t k_ip[4] = APP_ETH_IP;
+        if (k_old[i].version < 21 && memcmp(s->eth_ip, k_ip, 4) != 0) {
+            s->eth_addr = SETTINGS_ADDR_STATIC;
+        }
     }
     /* Make sure the strings end, whatever is in flash. */
     s->sta_ssid[SETTINGS_SSID_MAX] = '\0';
@@ -230,6 +268,7 @@ bool settings_load(settings_t *s)
     s->ntrip_mount[SETTINGS_NTRIP_STR_MAX] = '\0';
     s->ntrip_user[SETTINGS_NTRIP_STR_MAX] = '\0';
     s->ntrip_pass[SETTINGS_NTRIP_STR_MAX] = '\0';
+    s->upl_host[SETTINGS_UPL_HOST_MAX] = '\0';
 #if !APP_UNIT_HAS_WIFI
     /* A plain Pico 2 needs the W5500, also with a record saved on a
      * Pico 2 W with Ethernet off. The Wi-Fi fields stay as they are, so the
@@ -251,6 +290,21 @@ static uint32_t ip_u32(const uint8_t a[4])
     return ((uint32_t)a[0] << 24) | ((uint32_t)a[1] << 16) | ((uint32_t)a[2] << 8) | a[3];
 }
 
+/* What is wrong with a static address and its network. */
+typedef enum { ADDR_OK, ADDR_BAD_MASK, ADDR_BAD_IP, ADDR_BAD_GW } addr_check_t;
+static addr_check_t addr_check(const uint8_t a[4], const uint8_t m[4], const uint8_t g[4])
+{
+    const uint32_t ip = ip_u32(a), mask = ip_u32(m), gw = ip_u32(g);
+    /* A contiguous mask, /8 .. /30. */
+    if ((~mask & (~mask + 1u)) != 0 || mask < 0xFF000000u || mask > 0xFFFFFFFCu) {
+        return ADDR_BAD_MASK;
+    }
+    if (a[0] == 0 || a[0] == 127 || a[0] >= 224 || (ip & ~mask) == 0 || (ip & ~mask) == ~mask) {
+        return ADDR_BAD_IP;
+    }
+    return gw != 0 && ((gw & mask) != (ip & mask) || gw == ip) ? ADDR_BAD_GW : ADDR_OK;
+}
+
 /* NULL if the Ethernet addresses make sense together. */
 static const char *eth_validate(const settings_t *s)
 {
@@ -262,19 +316,32 @@ static const char *eth_validate(const settings_t *s)
         return "Ethernet fitted: always on on this board (no Wi-Fi; the pages are served over it)";
     }
 #endif
-    uint32_t ip = ip_u32(s->eth_ip), mask = ip_u32(s->eth_mask), gw = ip_u32(s->eth_gw);
-    /* A contiguous mask, /8 .. /30. */
-    if ((~mask & (~mask + 1u)) != 0 || mask < 0xFF000000u || mask > 0xFFFFFFFCu) {
-        return "Ethernet subnet mask: contiguous, 255.0.0.0 .. 255.255.255.252";
+    if (s->eth_addr > SETTINGS_ADDR_DHCP) {
+        return "Ethernet address: dhcp or static";
     }
-    if (s->eth_ip[0] == 0 || s->eth_ip[0] == 127 || s->eth_ip[0] >= 224 || (ip & ~mask) == 0 ||
-        (ip & ~mask) == ~mask) {
-        return "Ethernet IP address: a host address (not the network or broadcast address)";
+    switch (addr_check(s->eth_ip, s->eth_mask, s->eth_gw)) {
+    case ADDR_BAD_MASK: return "Ethernet subnet mask: contiguous, 255.0.0.0 .. 255.255.255.252";
+    case ADDR_BAD_IP:   return "Ethernet IP address: a host address (not the network or broadcast address)";
+    case ADDR_BAD_GW:   return "Ethernet gateway: 0.0.0.0 (none) or another address in the same subnet";
+    default:            return NULL;
     }
-    if (gw != 0 && ((gw & mask) != (ip & mask) || gw == ip)) {
-        return "Ethernet gateway: 0.0.0.0 (none) or another address in the same subnet";
+}
+
+/* The same for the Wi-Fi station's, which matter only while they are used. */
+static const char *wifi_addr_validate(const settings_t *s)
+{
+    if (s->wifi_addr > SETTINGS_ADDR_DHCP) {
+        return "Wi-Fi address: dhcp or static";
     }
-    return NULL;
+    if (!settings_wifi_static(s)) {
+        return NULL;
+    }
+    switch (addr_check(s->wifi_ip, s->wifi_mask, s->wifi_gw)) {
+    case ADDR_BAD_MASK: return "Wi-Fi subnet mask: contiguous, 255.0.0.0 .. 255.255.255.252";
+    case ADDR_BAD_IP:   return "Wi-Fi IP address: a host address (not the network or broadcast address)";
+    case ADDR_BAD_GW:   return "Wi-Fi gateway: 0.0.0.0 (none) or another address in the same subnet";
+    default:            return NULL;
+    }
 }
 
 #define RANGE(k, m, lo, hi, msg) { k, (uint16_t)offsetof(settings_t, m), lo, hi, msg }
@@ -410,12 +477,31 @@ const char *settings_validate(const settings_t *s)
     if (s->ntrip_on && s->ntrip_mode == SETTINGS_NTRIP_MODE_NTRIP && s->ntrip_mount[0] == '\0') {
         return "NTRIP mount point: needed in NTRIP mode";
     }
+    if (s->upl_on > 1 || s->upl_logs > SETTINGS_UPL_ALL || s->upl_net > 2 || s->upl_tls > 1) {
+        return "Log upload: a value out of range";
+    }
+    if (s->upl_port == 0) {
+        return "Log server port: 1 .. 65535";
+    }
+    if (s->upl_status_s > 3600) {
+        return "Log server status interval: 0 (never) .. 3600 s";
+    }
+    if (s->upl_on && s->upl_host[0] == '\0') {
+        return "Log server: a name or an address";
+    }
+    if (s->upl_on && !settings_upl_key_set(s)) {
+        return "Log server: this unit's key (admin unit-add on the server)";
+    }
     if (s->pole_len_src > SETTINGS_POLE_LEN_LIDAR) {
         return "pole length: fixed or lidar";
     }
     const char *eth = eth_validate(s);
     if (eth != NULL) {
         return eth;
+    }
+    const char *wifi = wifi_addr_validate(s);
+    if (wifi != NULL) {
+        return wifi;
     }
     if (settings_height_src_name(s->height_src) == NULL) {
         return "INS height source: auto, baro or gnss";

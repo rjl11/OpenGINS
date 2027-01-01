@@ -105,6 +105,7 @@ static void filter_init(nav_antenna_t mode, uint64_t now)
     pc.err_mean_max = APP_POLE_TIP_ERR_MAX;
     pc.tip_speed_max = APP_POLE_TIP_SPEED_MAX;
     pc.fit_sd_max_m = APP_POLE_FIT_GNSS_SD_MAX_M;
+    pc.fit_corr = APP_POLE_RTK_CORR;
     pole_aid_reset(&s_pole, &pc, s_p.pole_aid, s_p.tip_leverarm_m, s_p.leverarm_m);
     s_work.dual = mode == NAV_ANT_DUAL;
     s_work.n_reinit++;

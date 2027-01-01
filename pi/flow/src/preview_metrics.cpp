@@ -20,7 +20,7 @@ cv::Rect focus_roi(const cv::Size& s)
     return cv::Rect(s.width / 4, s.height / 4, s.width / 2, s.height / 2);
 }
 
-ExposureStats exposure_stats(const cv::Mat& grey)
+ExposureStats exposure_stats(const cv::Mat& grey, int white_level)
 {
     ExposureStats e;
     const double  n = static_cast<double>(grey.total());
@@ -29,7 +29,7 @@ ExposureStats exposure_stats(const cv::Mat& grey)
     cv::Mat m;
     cv::compare(grey, 0, m, cv::CMP_EQ);
     e.pct_black = 100.0 * cv::countNonZero(m) / n;
-    cv::compare(grey, 255, m, cv::CMP_EQ);
+    cv::compare(grey, white_level, m, cv::CMP_GE);
     e.pct_white = 100.0 * cv::countNonZero(m) / n;
     return e;
 }

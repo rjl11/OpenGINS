@@ -18,9 +18,9 @@ cv::Rect focus_roi(const cv::Size& s);
 struct ExposureStats {
     double mean = 0;      // mean grey level, 0..255
     double pct_black = 0; // % of pixels at 0
-    double pct_white = 0; // % of pixels at 255
+    double pct_white = 0; // % of pixels at white_level or above
 };
 
-ExposureStats exposure_stats(const cv::Mat& grey);
+ExposureStats exposure_stats(const cv::Mat& grey, int white_level = 255);
 
 }  // namespace flow

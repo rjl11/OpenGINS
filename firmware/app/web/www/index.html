@@ -40,7 +40,7 @@ footer{color:var(--dim);font-size:14px;text-align:center}
 </head>
 <body>
 <header><h1>OpenGINS</h1><span class="up num" id="up"></span><span class="pill bad" id="age">…</span></header>
-<nav class="tabs"><a href="/" aria-current="page">Status</a><a href="/status.html">Details</a><a href="/config.html">Config</a><a href="/calib.html">Calibration</a></nav>
+<nav class="tabs"><a href="/" aria-current="page">Status</a><a href="/status.html">Details</a><a href="/config.html">Config</a><a href="/calib.html">Calibration</a><!--logs--></nav>
 <div id="main"><div class="card off"><div class="big">connecting…</div></div></div>
 <footer><div id="cpu" class="num"></div><div id="fw"></div></footer>
 <script src="/common.js"></script>
@@ -113,8 +113,8 @@ function sensors(d){
     else add("mag",chip("off","Magnetometer","off",""));
   }
   if(s)add("wheel",!s.enabled?chip("off","Wheel speed","off","not fitted"):chip(s.a_hz>0?"ok":"warn","Wheel speed",s.a_hz>0?"pulses":"no pulses",f(s.a_hz,0," Hz")+(s.direction?" · "+s.direction:"")));
-  if(fl)add("flow",!fl.enabled?chip("off","Optical flow","off","not fitted"):!fl.link?chip("bad","Optical flow","no link","Pi not sending"):
-    chip(fl.frames_hz>0?"ok":"warn","Optical flow",fl.frames_hz>0?"OK":"no frames",f(fl.frames_hz,0," fps")+(has(fl.features)?" · "+fl.features+" feat":"")));
+  if(fl)add("flow",!fl.enabled?chip("off","Optical flow","off","not fitted"):!(fl.frames_hz>0)?chip("warn","Optical flow","no frames","camera unit not sending"):
+    chip("ok","Optical flow","OK",f(fl.frames_hz,0," fps")+(has(fl.features)?" · "+fl.features+" feat":"")));
   if(w)add("wifi",chip(w.state==="up"||w.state==="ap"?"ok":"warn","Wi-Fi",w.state==="ap"?"AP":w.state,
     w.state==="ap"?(w.ap_clients||0)+" client(s)":has(w.rssi_dbm)?w.rssi_dbm+" dBm":w.ssid||""));
   if(e&&e.state!=="off")add("eth",e.state==="up"?chip(e.paogi_errors>e.paogi_sent/100?"warn":"ok","Ethernet","up",e.ip+(has(e.rtcm_age_ms)&&e.rtcm_age_ms<3000?" · RTCM in":"")):

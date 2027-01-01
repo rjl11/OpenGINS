@@ -16,7 +16,7 @@ Decisions fixed by the user:
 - The sequence starts with `FRESET`, then a 15 s wait for the reboot, then `CONFIG SIGNALGROUP` (all constellations), then a wait for that reboot, and it ends with `SAVECONFIG`.
 - COM1, COM2 and COM3 all run at **460800**.
 - **No port is ever locked** (`CONFIG RXTYPE` is never sent), because of the risk of bricking the receiver.
-- **The Pico uses only COM1.** It carries commands, binary logs out and RTCM corrections in. COM3 is the module's USB-C port, left free for a PC running UPrecise. Receiver firmware upgrades are done that way and are out of scope for the firmware. The COM2 pins are not connected. Only their baud rate is set.
+- **The Pico uses only one receiver port**, the one its UART1 is wired to, found at boot since 2026-12-25 (COM1 on the first module, COM3 on the second module's 6-pin connector). Where this plan says COM1 for the Pico's port, read that port. It carries commands, binary logs out and RTCM corrections in. The module's USB-C port (COM3 on the first module, COM1 on the second) is left free for a PC running UPrecise. Receiver firmware upgrades are done that way and are out of scope for the firmware. The COM2 pins are not connected. Only their baud rate is set.
   - **Exception, Zero 2 W companion only** ([pico2-zero2w-usb-companion.md](pico2-zero2w-usb-companion.md)): COM2 is wired both ways to the Zero's UART. The Zero writes only CRC-checked RTCM into COM2 RX and never sends commands, so the Pico stays the only device that configures the receiver (a PC in a `gnss_tcp` session reaches COM1 only through the Pico, which re-checks the config afterwards). COM2 TX carries `GPRMC COM2 1` and `GPZDA COM2 1`, which the Pico enables after the `UNLOG`s, for the Zero's NTP server. Whether the Zero is fitted is a compile-time choice: the Zero-companion firmware is its own build (plain Pico 2, TinyUSB instead of BTstack), and only that build adds the two COM2 logs to the target table and to the fast-path check. RTCM then enters COM2, not COM1. COM2 stays `AUTO`; no `RXTYPE` lock.
 - **Dual-antenna heading mode is `CONFIG HEADING VARIABLELENGTH`**: the receiver does not hold the baseline length fixed.
 
@@ -59,7 +59,7 @@ This project uses 20 Hz on both, so the lower maximum rate of the UM982 costs no
 - **Why not detection alone:** a UM982 can be fitted with one antenna, or with ANT2 on something that moves relative to the cab. The user decides whether the baseline is a heading; the firmware only refuses dual on a receiver that can't do it.
 
 ## Hardware
-- **Ready-made modules, same connections.** Both receivers come on ready-made modules, not bare LGA parts. Each module exposes a USB-C port that is **COM3** (for a PC, through a CH340 bridge), COM1 RX/TX and COM2 RX/TX on pins, PPS, 5 V and GND. The mapping was found on the UM982 module (bench results below) and is assumed for the UM980 module; check it once. The Pico's UART1 goes to the COM1 pins. The wiring is identical for both, so swapping receivers is a plug change, not a board change. The UM982 module adds the ANT2 connector.
+- **Ready-made modules, same connections.** Both receivers come on ready-made modules, not bare LGA parts. Each module exposes a USB-C port that is **COM3** (for a PC, through a CH340 bridge), COM1 RX/TX and COM2 RX/TX on pins, PPS, 5 V and GND. The mapping was found on the UM982 module (bench results below) and is assumed for the UM980 module; check it once. The Pico's UART1 goes to the COM1 pins. The wiring is identical for both, so swapping receivers is a plug change, not a board change. The UM982 module adds the ANT2 connector. **Exception:** on the second UM982 module the USB port is COM1 (see "Bench results (2026-12-24, UM982 second module: short test on a PC)"), and its pins carry COM2 and COM3. The driver finds the port by itself; to check a module by hand, send `VERSIONA COM1` / `COM2` / `COM3` over USB.
   - The bare UM982 (48-pin LGA) is not pin-compatible with the bare UM980 (54-pin LGA) (HW Table 1-1, §2.1), but the modules hide that. The pin-level rules in HW §3 (V_BCKP, BIF pull-ups, antenna feed, power-on ramp) are the module maker's job.
   - The modules have no RESET_N pin, so the firmware can't hard-reset a stuck receiver. It uses `RESET` over COM1, and power-cycling the 5 V would need a load switch (open question). If one is added, the bare part needs its supply below 0.4 V for **more than 500 ms** before the next power-on, with a monotonic ramp (UM980 HW §3.3). The module's own regulator and capacitors may stretch that, so measure the off time at the module's 3.3 V rail.
 - **Power:** the module takes 5 V. The UM982's 600 mW figure is for 10 Hz PVT + 10 Hz RTK + 10 Hz heading, so at 20 Hz expect more. The module's regulator and the active antennas add to that, so measure the 5 V current of each module (estimate, not yet measured).
@@ -123,7 +123,7 @@ The latest builds we have are in `docs/firmware/unicore/`, with the original rel
 - **UM982 R4.10Build18975** (2025-04-30): TruePoint ionosphere service (`CONFIG TPIONUSE ENABLE`); QZSS L6 MADOCA-PPP (`CONFIG PPP ENABLE L6MDCPPP`) and its fusion in PPP auto mode; RTK-assisted PPP (cm within 20 s after an RTK fix, holds > 1 min after RTK loss); a configurable PVT reliability threshold; smoother best position when the position type changes; anti-jamming changes on the master antenna; GSV's last field is now the signal ID (NMEA 0183 v4.11 errata).
 
 What this means here:
-- **BeiDou PRN rework.** The UM980 notes say builds before 25621 lost B2b-PPP and RTK stability after BeiDou's PRN change. Update every UM980 module to 25621 or later before field use. Build 18975 is the newest UM982 build we have and its notes don't mention the PRN rework, so look for a newer UM982 build with the same fix. Whether 18975 is affected in RTK use is not known (not yet checked).
+- **BeiDou PRN rework.** The UM980 notes say builds before 25621 lost B2b-PPP and RTK stability after BeiDou's PRN change. Update every UM980 module to 25621 or later before field use. Build 18975 is the newest UM982 build we have and its notes don't mention the PRN rework, so look for a newer UM982 build with the same fix. Whether 18975 is affected in RTK use is not known (not yet checked). The second UM982 module came with R4.10Build25623 (2026-06-24) (see "Bench results (2026-12-24, UM982 second module: short test on a PC)"); we have neither its release notes nor its image, so whether it includes the fix is not known.
 - **Build check at boot.** Identify already reads the build from `VERSIONA` for the diagnostics page. Add a warning (log and diagnostics) when a UM980 reports a build below 25621. Don't refuse the receiver.
 - **GSV signal ID** matters now: the receiver's own GSV is passed through to SW Maps for the skyplot (not yet checked how SW Maps reads the last field).
 - **Not used:** PPP (B2b, MADOCA), TruePoint and the proprietary correction format. This project uses RTK from NTRIP RTCM. RTK-assisted PPP could bridge RTK outages, but it needs PPP enabled, which the target configuration doesn't do.
@@ -238,6 +238,7 @@ Open questions (bench, outdoors with RTCM, then RTCM cut):
    - Keep the model, serial number and firmware version for the diagnostics page.
    - The build is the number after `Build` in the VERSION frame's version field, or the whole field when there is no `Build`. Our UM980 on R4.10Build25621 sends only `25621` in VERSIONB, though `VERSIONA` shows `R4.10Build25621` (bench, 2026-11-14).
    - Work out the effective mode from the antenna-mode setting and the model ("Antenna mode" above). It picks the target-table column, and core 0 reports it to core 1.
+   - **Find the port** (added 2026-12-25, state `port`): send `VERSIONA COM1`, `COM2`, `COM3` in turn, up to 1 s each. Only the port named gets the `#VERSIONA` log (seen on both UM982 modules), so the one that answers is ours. It must answer twice in a row, so a late reply can't name the wrong port. Nothing is written until the port is known; after two passes without an answer the driver reports an error and detects again after 5 s. The proof after provisioning keeps the port found before. Host test `firmware/tools/test_um980_port.c` (a simulated receiver); not yet run on a receiver.
 3. **Check (fast path):**
    - Only when the receiver was found at 460800.
    - Send `CONFIG` and `UNILOGLIST` and compare the replies with the effective mode's column (text match on the `$CONFIG` lines and the log entries). In UM982 dual the `CONFIG` reply must also contain the HEADING VARIABLELENGTH line.
@@ -248,7 +249,7 @@ Open questions (bench, outdoors with RTCM, then RTCM cut):
    2. Wait **15 s**. Then send `VERSIONB` every 1 s until the receiver answers (error after 60 s).
    3. `CONFIG SIGNALGROUP` with the mode's value, and wait for the OK. Wait **15 s**, then probe until the receiver answers; this works whether or not it rebooted. Send `CONFIG` and check that it shows the new signal group.
    4. `UNLOG COM1`, `UNLOG COM2`, `UNLOG COM3`, `MODE ROVER SURVEY`, `CONFIG PSRVELDRPOS DISABLE`, `CONFIG PVTALG MULTI`, `CONFIG RTK MMPL 1`, `CONFIG RTK TIMEOUT 30`, `CONFIG SMOOTH RTKHEIGHT 0`, `CONFIG SBAS DISABLE`, `CONFIG PPP ENABLE E6-HAS`, `CONFIG PPP DATUM PPPORIGINAL` and `CONFIG PPP CONVERGE 10 20` (builds that support E6-HAS), on the UM982 `CONFIG SMOOTH HEADING 0 0`, `CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0`, and in UM982 dual `CONFIG HEADING VARIABLELENGTH`. Wait for each OK.
-   5. `CONFIG COM2 460800`, `CONFIG COM3 460800`, and `CONFIG COM1 460800` last. The COM1 reply is expected at the old baud (verify on the bench). After it, switch UART1 to 460800, wait 100 ms and probe with `VERSIONB`.
+   5. `CONFIG COMx 460800` for the two other ports, and for our own port last (COM1 in the steps below stands for it). Its reply is expected at the old baud (verify on the bench). After it, switch UART1 to 460800, wait 100 ms and probe with `VERSIONB`.
    6. `BESTNAVB COM1 0.05`, `STADOPB COM1 1`, `GPGSA COM1 1`, `GPGSV COM1 1`, `HWSTATUSB COM1 1`, and in UM982 dual `UNIHEADINGB COM1 0.05`.
    7. `SAVECONFIG` and wait for the OK.
    8. **Prove that it was saved:**
@@ -814,6 +815,33 @@ Same module (UM982, R4.10Build18975, `SIGNALGROUP 3 6`) on flow's bench, measure
 - **921600 is not usable on the USB-C port**: the receiver accepts it, but the CH340 link corrupts large frames. The UART pins (COM1 / COM2) at 921600 are not tested.
 - **Both antennas (estimate, not yet measured)**, assuming the slave tracks about as many signals as the master: full OBSVM + OBSVH about 7 kB per epoch, so about 5 Hz over COM3; compressed about 4.1 kB per epoch, so about 10 Hz (~41 kB/s). Dual raw at 20 Hz (~82 kB/s) doesn't fit any port at 460800. Repeat with ANT2 on the sky.
 - **For the SD log's raw option** ([sd-card-logging.md](sd-card-logging.md), step 7): `OBSVMCMPB` at 10 Hz is about 21 kB/s; with BESTNAVB and UNIHEADINGB at 20 Hz (about 4.5 kB/s) that is about 55 % of COM1 at 460800 (estimate from the COM3 figures, not measured on COM1).
+
+## Bench results (2026-12-24, UM982 second module: short test on a PC)
+A second UM982 module on the PC through its USB port (CH340, Windows COM18, 115200), one antenna on ANT1, nothing on ANT2, no RTCM. Read-only queries, then `OBSVMB`, `OBSVHB` and `BESTNAVA` at 1 Hz for 45 s in RAM. The logs were stopped with `UNLOG` and nothing was saved.
+
+- **Identity:** `"UM982","R4.10Build25623"`, dated 2026-06-24, product code `HRPT00-S10C-P`. Newer than the 18975 image in `docs/firmware/unicore/`.
+- **The USB port is COM1 on this module, not COM3.** `VERSIONA COM1` arrived on USB; `VERSIONA COM2` and `VERSIONA COM3` didn't. Logs requested on COM3 were acknowledged with OK but never arrived on USB.
+- **Connectors, from the seller's annotated photo (2026-12-25, not checked on the board; 50 × 32 mm):** USB-C = COM1 and 5 V. 6-pin connector = COM3, TTL: GND, EVE, PPS, TX3, RX3, 5V. 4-pin connector = COM2, TTL: GND, TX2, RX2, 5V. SMA J1 (next to the 4-pin connector) = main antenna, J3 (next to the 6-pin connector) = slave antenna. The photo gives no voltage for "TTL" and doesn't say whether TX / RX are named from the receiver's side.
+- **No connector carries COM1**, so the driver, which used only COM1 until 2026-12-25, now finds the port it is on ("Find the port" under the boot sequence). The 6-pin connector (COM3) suits the Pico best: UART, PPS, 5 V and GND in one plug, and USB-C stays free for a PC. Not yet tried on this module. Tapping COM1 at the CH340 would put two drivers on COM1 RX.
+- **Settings as found:** `SIGNALGROUP 4 5`, `MODE ROVER UAV`, `MASK 5.0`, all ports at 115200, no logs, `HEADING FIXLENGTH`, `HEADING RELIABILITY 3`, `RTK TIMEOUT 600`, `RTK RELIABILITY 3 1`, `PPP TIMEOUT 120`, `DGPS TIMEOUT 600`, `PPS ENABLE GPS POSITIVE 500000 1000 0 0`, `ANTENNA POWERON`, `ANTIJAM AUTO`. The signal group, mode and baud match the state after `FRESET` measured on 2026-11-12.
+- **Hardware:** supplies 0.896–0.902, 1.008–1.014 and 1.816 V, inside the manual's ranges. HWSTATUS field 2 rose from 54 929 to 57 077 in about 2.5 min (55 to 57 °C if it is °C × 1000). `AGCA`: ANT1 37 / 54 / 46, ANT2 89 / 106 / 119 (L1 / L2 / L5).
+- **Signals on ANT1, mean per epoch:** 19.2 satellites, 47.1 signals, 42.0 of them phase-locked. That is about half of what the first module tracked on `4 5` with a clear sky on 2026-11-12 (37–40 satellites, 89–96 signals). The antenna's sky view wasn't recorded, so this says nothing about the module's sensitivity.
+
+| Signal | Per epoch | Phase-locked | Median C/N0 (dB-Hz) |
+|---|---|---|---|
+| GPS L1C/A | 6.0 | 4.2 | 31.7 |
+| GPS L2P | 5.0 | 3.0 | 28.5 |
+| GPS L5 | 3.0 | 2.1 | 32.6 |
+| GLO G1 / G2 | 3.2 / 4.0 | 3.1 / 4.0 | 37.9 / 37.6 |
+| GAL E1 | 5.2 | 5.2 | 37.6 |
+| GAL E5a / E5b | 4.5 / 4.2 | 4.2 / 4.2 | 36.9 / 34.1 |
+| BDS B1I / B3I | 4.0 / 4.0 | 4.0 / 4.0 | 37.4 / 31.6 |
+| BDS B2a | 4.0 | 4.0 | 35.4 |
+
+- **BDS B2a is tracked on `4 5`** here; the first module on build 18975 showed B2I and no B2a in that group.
+- **ANT2:** `OBSVHB` had no satellites and `UNIHEADINGA` reported `INSUFFICIENT_OBS`, as expected with no antenna.
+- **Position:** `SINGLE` in all 45 epochs, spread (max − min) 0.23 m north, 0.18 m east, 0.47 m in height. 0 CRC errors.
+- **Not tested:** ANT2 and heading, RTK, rates above 1 Hz, PPS output, open sky.
 
 ## Reference: UM98x replies and timings
 From the AgOpenWeb-HAT daemon (https://github.com/chriskinal/AgOpenWeb-HAT, `core/src/um98x.cpp` and `core/include/aow/um98x.h`, commit `e4bd9ef`, read 2026-11-10; ported from the AiO New Dawn firmware, GPL v3). It reads and writes UM981/UM982 settings on real receivers. These are facts from its code, to confirm on our module; no code is taken.

@@ -291,10 +291,12 @@ static void queue_credits(link_t *l, uint64_t now_us)
 
 void link_poll(link_t *l, uint64_t now_us)
 {
-    /* Retransmit: the oldest frame unacknowledged too long, or a NAK. */
-    if (l->tx_sent != l->tx_base || l->tx_hi != l->tx_base) {
+    /* Retransmit: the oldest frame unacknowledged too long, or a NAK. Not
+     * while a go-back still waits for room in the TX buffer (tx_sent is
+     * back at tx_base): sent_us is stale until the frame is encoded again. */
+    if (l->tx_sent != l->tx_base) {
         link_slot_t *b = slot_of(l, l->tx_base);
-        if (l->tx_hi != l->tx_base && now_us - b->sent_us >= l->rto_us) {
+        if (now_us - b->sent_us >= l->rto_us) {
             l->tx_sent = l->tx_base;
             l->rto_us = l->rto_us * 2u > LINK_RTO_MAX_US ? LINK_RTO_MAX_US : l->rto_us * 2u;
             l->st.tx_rto++;

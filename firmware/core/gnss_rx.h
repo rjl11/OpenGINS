@@ -83,6 +83,8 @@ const char *gnss_rx_model(void);
 /* The receiver's firmware: the UM98x build number or the F9P's FWVER, or
  * NULL. */
 const char *gnss_rx_firmware(char *buf, size_t size);
+/* The UM98x port UART1 is on (1 = COM1), 0 while not known or on an F9P. */
+unsigned gnss_rx_port(void);
 const char *gnss_rx_state_name(void);
 /* NULL when there is no error. */
 const char *gnss_rx_error(void);

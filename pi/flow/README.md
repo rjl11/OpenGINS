@@ -1,6 +1,6 @@
 # Optical flow on the Raspberry Pi
 
-Runs on a Raspberry Pi with the INNO-MAKER CAM-MIPI9281RAW-V2 (OV9281, mono, global shutter) looking down. It sends the image displacement between consecutive frames to the Pico over a serial link. The Pico removes rotation with its gyro, divides by its own strobe interval and scales by height above ground before INSLIB sees anything.
+Runs on a Raspberry Pi with the INNO-MAKER CAM-MIPI9281RAW-V2 (OV9281, mono, global shutter) looking down. It sends the image displacement between consecutive frames to the Pico over the network. The Pico removes rotation with its gyro, divides by the frame interval and scales by height above ground before INSLIB sees anything.
 
 - Design: [plans/optical-flow-aiding.md](../../plans/optical-flow-aiding.md)
 - Link protocol: [common/flow_link.h](../../common/flow_link.h), used directly by the C++ program and mirrored in `python/flow_link.py`
@@ -15,8 +15,9 @@ Status: the C++ program builds against Debian 13's libcamera 0.4.0 and OpenCV 4.
 | `src/main.cpp` | Capture → flow → link loop; `--dry-run` prints, `--frames DIR` reads PNGs instead of the camera; stats on stderr every 5 s |
 | `src/frame_source.hpp` | The frame, the camera options and the interface both captures implement |
 | `src/v4l2_camera.cpp` | V4L2 capture (`--v4l2`) for boards libcamera can't drive (ROCK 4SE): 8-bit raw from the capture node scaled to the processing size, exposure, gain and frame rate through the sensor's controls, the line time corrected once from the measured frame period, drops counted from the buffer sequence. Always built |
-| `src/camera.cpp` | libcamera capture: the 640×400 8-bit sensor mode (full view), scaled by the ISP to the processing size, fixed exposure and gain, sensor timestamps. Built only when libcamera is found |
-| `src/flow_lk.cpp` | Lucas-Kanade flow that keeps its features between frames, outlier rejection against the median, undistortion, median displacement and its 1-sigma; phase correlation on the image centre when too few features are left (below) |
+| `src/camera.cpp` | libcamera capture: the 640×400 8-bit sensor mode (full view), scaled by the ISP to the processing size, exposure and gain set by `flow`, sensor timestamps. Built only when libcamera is found |
+| `src/auto_exposure.hpp` | Exposure control: exposure time and gain from the mean grey level (below) |
+| `src/flow_lk.cpp` | Lucas-Kanade flow that keeps its features between frames, undistortion, the camera's rotation taken out of each feature (with a TM171), outlier rejection against the median, median displacement and its 1-sigma; phase correlation on the image centre when too few features are left (below) |
 | `src/preview_http.cpp` | The camera preview web page on port 8080, for aiming and focusing the camera (below, "Camera preview page") |
 | `src/preview_metrics.cpp` | The page's focus figure (variance of the Laplacian) and exposure figures |
 | `src/interval_watch.hpp` | Marks the frame after the Pico's left-out trigger (`FLOW_F_AFTER_GAP`) and frames lost on the Pi (`FLOW_F_DROPPED`) |
@@ -27,14 +28,15 @@ Status: the C++ program builds against Debian 13's libcamera 0.4.0 and OpenCV 4.
 | `src/tfluna_reader.cpp` | The TF-Luna on a serial port or on I2C: set up at start, read in its own thread, a CSV log; used by `flow --lidar` / `--lidar-i2c` |
 | `src/i2c_gpio.cpp` | Linux I2C register reads and writes, and a GPIO input's rising edges with kernel timestamps (the TF-Luna's data-ready pin) |
 | `src/tfluna_main.cpp` | `tfluna`, the TF-Luna alone for bench checks: every sample as CSV, a summary each second |
-| `src/tm171.cpp` | TM171 IMU: the EasyProfile codec, its Setting target and layout guard, the clock map onto `CLOCK_MONOTONIC`, the gyro history and the de-rotation (the model of the Pico's `flow_nav.c`). No OS calls (below, "TM171 IMU") |
+| `src/tm171.cpp` | TM171 IMU: the EasyProfile codec, its Setting target and layout guard, the clock map onto `CLOCK_MONOTONIC`, the gyro history and the camera and body axes (the model of the Pico's `flow_nav.c`). No OS calls (below, "TM171 IMU") |
 | `src/tm171_reader.cpp` | The TM171 on its USB port: settings checked (and fixed) at start, read in its own thread; used by `flow --tm171` |
 | `src/tm171_main.cpp` | `tm171`, the TM171 alone: the setup (`--save` to flash), then one line a second |
 | `systemd/` | The service that starts `flow` at boot, its command line and the installer (below, "Autostart") |
 | `rock4se/` | Camera setup on a Radxa ROCK 4SE: device-tree overlay and `setup.sh` (ISP module build, pipeline, status) |
-| `tests/test_flow.cpp` | Synthetic shifts, a moving sequence, the link example frame, the interval rules, and a speed run |
+| `tests/test_flow.cpp` | Synthetic shifts, a moving sequence, a turning fisheye camera over flat ground (also with texture on one side only), a brightness step, the link example frame, the interval rules, and a speed run |
 | `tests/test_tfluna.cpp` | TF-Luna commands against the manual's examples, frame parsing through junk, split reads and bad sums, replies, sample times, the range buffer. Needs no OpenCV |
-| `tests/test_tm171.cpp` | TM171 packets against the Python bench code and our unit's own bytes, the Setting target, the clock map, the gyro integral, the de-rotation of a pure rotation and a translation. Needs no OpenCV |
+| `tests/test_tm171.cpp` | TM171 packets against the Python bench code and our unit's own bytes, the Setting target, the clock map, the gyro integral, a rotation in camera axes and the velocity from a displacement. Needs no OpenCV |
+| `tests/test_auto_exposure.cpp` | The exposure control on a simulated camera, from sun to night. Needs no OpenCV |
 | `tools/` | `soak.sh` (the soak test below) and `clock_sync_loopback.py` (plays the Pico's clock sync against `flow --udp`) |
 | `python/` | The first version in Python (Picamera2): the same core algorithm and the basic capture and serial-link flags (no UDP, V4L2, rangefinder, TM171 or preview), kept as the reference and for quick experiments on recorded frames. Its tests: `python3 -m unittest -v test_flow_link test_flow_lk test_interval_watch` from `python/` |
 
@@ -45,8 +47,8 @@ sudo apt install -y cmake ninja-build g++ pkg-config libopencv-dev libcamera-dev
 ```
 
 1. `/boot/firmware/config.txt`: `camera_auto_detect=0` and `dtoverlay=ov9281,cam0` (or `cam1`, by the CSI port used), reboot. `rpicam-hello --list-cameras` should list the 640×400 mode at 309.79 fps (RAW8).
-2. Serial to the Pico: enable the UART (`raspi-config` → Interface → Serial: no login shell, hardware on). `/dev/serial0` TX is header pin 8 (GPIO14) → Pico GP8. Common ground.
-3. Trigger mode (later, once the Pico triggers): copy the vendor's `ov9281_libcamera/` folder over, `source ./libcamera-timeout.sh` in the shell that runs `flow` (libcamera otherwise times out waiting for triggered frames), then `./ov9281_trigger <i2c bus> 1` (bus from `dmesg | grep ov9281`), and run with `--triggered`.
+2. The link to the Pico is the network (`--udp`, below); no wires. The Pico's serial input (GP8) was removed 2026-12-25; `--port` without `--usb` still writes raw frames to a serial port, but the Pico no longer reads them.
+3. Trigger mode (not used: the Pico has no trigger or strobe pins since 2026-12-25, the camera runs free): copy the vendor's `ov9281_libcamera/` folder over, `source ./libcamera-timeout.sh` in the shell that runs `flow` (libcamera otherwise times out waiting for triggered frames), then `./ov9281_trigger <i2c bus> 1` (bus from `dmesg | grep ov9281`), and run with `--triggered`.
 
 Clone this repo on the Pi without `--recursive`; it needs no submodule.
 
@@ -106,6 +108,10 @@ pi/flow/build/test_tfluna
 pi/flow/build/test_tm171
 ```
 
+```bash
+pi/flow/build/test_auto_exposure
+```
+
 The link's C test (the Pico side's decoder and the shared encoder):
 
 ```bash
@@ -143,7 +149,7 @@ pi/flow/build/flow --udp 192.168.5.124 --v4l2 --fps 100 --exposure-us 2000
 
 On Wi-Fi, turn the Pi's Wi-Fi power save off, or the first frames after a quiet spell and the clock sync replies wait for the radio to wake: `sudo iw dev wlan0 set power_save off` (until reboot), or for good with NetworkManager, `sudo nmcli connection modify <connection> 802-11-wireless.powersave 2`. The Pico runs its own Wi-Fi without power save.
 
-Options: `--size WxH` (processing size, default 320×200), `--fps` (free-running rate, default 100), `--exposure-us`, `--gain`, `--camera N`, `--triggered`, `--v4l2` (with `--video DEV`, `--subdev DEV`: capture through V4L2, see the ROCK 4SE section), `--calib FILE.json`, `--corners N` (default 60), `--baud`, `--usb` and `--udp auto[:PORT]` / `--udp HOST[:PORT]` (above), `--threads N` (OpenCV threads, default 1: OpenCV's own default spread the flow over 2.6 cores and made it slower), `--loop` and `--realtime` (replay `--frames` endlessly from memory at `--fps`, for soak tests), `--preview` / `--no-preview` / `--preview-port N` (below), `--lidar DEV` (or `--lidar-i2c DEV --lidar-drdy CHIP:LINE`) with `--lidar-baud`, `--lidar-rate`, `--lidar-cm`, `--lidar-device-filter`, `--lidar-log FILE.csv` (below, "TF-Luna rangefinder"), `--height M` and `--cam-yaw DEG` (camera height and image direction until the Pico's settings arrive), `--tm171 DEV` with `--tm171-baud` and `--tm171-save` (below, "TM171 IMU"), `--phase-min N` and `--no-phase` (below, "Phase-correlation fallback").
+Options: `--size WxH` (processing size, default 320×200), `--fps` (free-running rate, default 100), `--exposure-us`, `--gain`, `--max-gain`, `--fixed-exposure` (below, "Exposure control"), `--camera N`, `--triggered`, `--v4l2` (with `--video DEV`, `--subdev DEV`: capture through V4L2, see the ROCK 4SE section), `--calib FILE.json`, `--corners N` (default 60), `--baud`, `--usb` and `--udp auto[:PORT]` / `--udp HOST[:PORT]` (above), `--threads N` (OpenCV threads, default 1: OpenCV's own default spread the flow over 2.6 cores and made it slower), `--loop` and `--realtime` (replay `--frames` endlessly from memory at `--fps`, for soak tests), `--preview` / `--no-preview` / `--preview-port N` (below), `--lidar DEV` (or `--lidar-i2c DEV --lidar-drdy CHIP:LINE`) with `--lidar-baud`, `--lidar-rate`, `--lidar-cm`, `--lidar-device-filter`, `--lidar-log FILE.csv` (below, "TF-Luna rangefinder"), `--height M` and `--cam-yaw DEG` (camera height and image direction until the Pico's settings arrive), `--tm171 DEV` with `--tm171-baud` and `--tm171-save` (below, "TM171 IMU"), `--phase-min N` and `--no-phase` (below, "Phase-correlation fallback").
 
 ## Autostart
 
@@ -201,7 +207,7 @@ The front unit's IMU (`plans/front-camera-unit.md`, "The TM171's three jobs"; pr
 
 **On a UART** (the front unit's header): `--tm171-baud N` in `flow`, `--baud N` in `tm171`; default 115200, as ours was delivered. Ours has 921600 saved, which the 800 Hz output needs. A new baud word only takes effect from flash after a power cycle (`plans/imu-tm210-config.md`, "Baud"). No effect on USB.
 
-**In `flow`:** `--tm171 DEV` integrates the gyro (FRD) over each frame pair's exposure middles and removes that rotation from the displacement, with the camera axes from `--cam-yaw` (image top from the TM171's x axis, clockwise from above; the Pico's convention). The distance along the optical axis is the TF-Luna range when `--lidar` has one (the beam is parallel to the optical axis), else `--height` over cos(roll)·cos(pitch) from the TM171's RPY. The message carries the vertical height (`FLOW_F_RANGE` when it came from the range, its 1-sigma 3 cm from the manual's ±6 cm, an estimate). A frame pair the gyro doesn't cover goes as the raw displacement, which the Pico de-rotates with the roof gyro. The 5 s line counts camera velocities, ranged ones, and frames without gyro or tilt; `--dry-run` prints each velocity.
+**In `flow`:** `--tm171 DEV` integrates the gyro (FRD) over each frame pair's exposure middles and removes that rotation from every tracked feature before the outlier test and the median (a yaw moves features in proportion to their distance from the image centre, so taking it out of the median only is wrong when the texture sits to one side), with the camera axes from `--cam-yaw` (image top from the TM171's x axis, clockwise from above; the Pico's convention). The distance along the optical axis is the TF-Luna range when `--lidar` has one (the beam is parallel to the optical axis), else `--height` over cos(roll)·cos(pitch) from the TM171's RPY. The message carries the vertical height (`FLOW_F_RANGE` when it came from the range, its 1-sigma 3 cm from the manual's ±6 cm, an estimate). A frame pair the gyro doesn't cover goes as the raw displacement, which the Pico de-rotates with the roof gyro. The 5 s line counts camera velocities, ranged ones, and frames without gyro or tilt; `--dry-run` prints each velocity.
 
 Status (2026-11-21, dietpi with the camera and our TM171 on USB): set up and **saved to flash** (switches `0x001ea87f`, 800 Hz), then raw, RPY and Status each at 802–804/s with no CRC errors; gyro noise 0.0035–0.0044 rad/s per axis at rest, roll −0.1°, pitch +0.9° on the desk. In `flow --dry-run --v4l2 --tm171 /dev/ttyACM2`, 100 frames/s, every frame pair got a camera velocity (none without gyro or tilt), at rest within ±0.003 m/s at 1 m. After a power cycle (replugged the same day) it came up from flash with the target and streamed at once: raw, RPY and Status at 800 Hz, timestamps 1250 µs apart, no CRC errors. **Into the Pico** (2026-11-21, dietpi's Pico flashed with `main` at `9bf6786`, flow switched on in its settings): `flow --usb --port /dev/ttyACM1 --v4l2 --tm171 /dev/ttyACM2` for 20 s, camera standing still over texture (100 % valid, 49 features): the Pico took all 2054 camera velocities (`used 2054/2054`, 0 CRC errors, timed by the Pi's clock) and gave INSLIB 10 Hz samples at 0.00 m/s. INSLIB used none: with no GNSS receiver on that Pico the INS never initialised (ATTITUDE_ONLY). Not yet checked: the signs under real motion (a rotation in place over texture must read zero), and the fusion with the INS running.
 
@@ -236,6 +242,19 @@ When Lucas-Kanade keeps fewer than 15 features (smooth concrete, fine soil, dusk
 It is rejected when the square's contrast is below 2 grey levels (1-sigma), the response is below 0.2 (`--phase-min`), or the shift is more than a quarter of the square. Its 1-sigma is 0.1 px / response. These three numbers are estimates, not yet tuned on real ground. It sees one translation for the whole square, so yaw within a frame and repeating patterns (crop rows) can fool it, and the sensor's fixed-pattern noise may pull a weak image towards zero shift: check both on the camera before trusting it. `--no-phase` turns it off. The `flow` stats show the share of frames that used it (`N % phase corr`). C++ only; the Python reference has only the flag.
 
 Speed on dietpi (`test_flow`, A72 core, 320×200, synthetic frames, measured 2026-11-20): 1.51 ms per phase correlation, on top of the Lucas-Kanade pass that failed first.
+
+## Exposure control
+
+`flow` keeps the mean grey level near 100 (`src/auto_exposure.hpp`, since 2027-01-01). Exposure time goes up to `--exposure-us` (the motion blur limit; also the starting value), then gain up to `--max-gain`. It looks at a frame every 0.2 s, changes nothing within a factor of 1.25 of the target, and by at most a factor of 2 at a time. More than 5 % of white pixels makes it darker whatever the mean. `--fixed-exposure` keeps `--exposure-us` and `--gain` as given. The 5 s line shows the values in use. A change of brightness between two frames is scaled out before the tracking. Tested on a simulated camera only; the constants are estimates, to tune outdoors.
+
+## When a part fails
+
+- **Camera:** no frame for 3 s while running free: `flow` ends with an error, and systemd starts it again.
+- **TM171, TF-Luna:** a port that goes away, or is silent for 1 s, is opened and set up again every second. Give a USB port by its `/dev/serial/by-id/` name, since a `ttyACM` number can change. Meanwhile there is no range (the set height is used), or the flow goes to the Pico as raw displacement. The Pico then de-rotates it with the roof gyro, so its 1-sigma is raised for the cab's rocking (0.1 rad/s, estimate).
+
+## Frame times
+
+The time sent to the Pico (`pi_time_us`) is the middle of the exposure. The OV9281 has a global shutter: all rows are exposed together and then read out. On a Raspberry Pi libcamera's `SensorTimestamp` is the CSI frame start (the kernel's `cfe_sof_isr_handler()`), the start of the readout, so the middle is half an exposure before it. V4L2 on the ROCK 4SE stamps the frame end, so the whole readout comes off as well. Read from the sources, not yet measured.
 
 ## Calibration
 

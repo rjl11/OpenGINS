@@ -15,10 +15,10 @@ log=$1; shift
 I=external/INSLIB
 mkdir -p temp/replay
 gcc -O2 -std=gnu11 -Wall -DKALMAN_MAX_STATE_SIZE=18 -DKALMAN_MAX_NOISE_SIZE=24 \
-    -I$I/src -I$I/KFCore/c -I firmware/core -I firmware/app firmware/tools/inslib_replay.c \
+    -I$I/src -I firmware/core -I firmware/app firmware/tools/inslib_replay.c \
     $I/src/ins.c $I/src/ahrs.c $I/src/baro_alt.c $I/src/nav_suite.c $I/src/geodetic_toolbox.c \
-    $I/src/magnetic_model.c $I/src/log.c $I/KFCore/c/linalg.c $I/KFCore/c/kalman_udu.c \
-    $I/KFCore/c/miniblas.c -lm -o temp/inslib_replay
+    $I/src/magnetic_model.c $I/src/log.c $I/src/linalg.c $I/src/kalman_udu.c \
+    $I/src/miniblas.c -lm -o temp/inslib_replay
 name=$(basename "$log" .bin)
 for m in gnss baro; do
     temp/inslib_replay "$log" "temp/replay/${name}_$m.csv" --height $m "$@" \

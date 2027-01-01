@@ -343,11 +343,15 @@
  *                    stays this close to g, mean over 0.25 s [m/s^2]
  *  TIP_SPEED_MAX     and the INS's own tip speed below this [m/s]
  *  TIP_SD_M          1-sigma of the tip-stays-put constraint, per axis [m]
- *  FIT_GNSS_SD_MAX_M fixes this good (RTK) count for the yaw fit [m] */
+ *  FIT_GNSS_SD_MAX_M fixes this good (RTK) count for the yaw fit [m]
+ *  RTK_CORR          variance inflation in the yaw and pole-axis fits: 20 Hz
+ *                    RTK errors are correlated over about half a second, so
+ *                    10 fixes count as one */
 #define APP_POLE_TIP_ERR_MAX        0.25f
 #define APP_POLE_TIP_SPEED_MAX      0.2f
 #define APP_POLE_TIP_SD_M           0.01f
 #define APP_POLE_FIT_GNSS_SD_MAX_M  0.03f
+#define APP_POLE_RTK_CORR           10.0f
 
 /* Pole axis in the IMU frame (core/pole_mount.h, plans/pole-tilt-aiding.md,
  * item 5), learned from the planted episodes. All estimates, not yet
@@ -355,8 +359,6 @@
  *  TILT_PRIOR_DEG  prior sigma of the IMU's tilt on the pole
  *  LEN_PRIOR_M     prior sigma of the pole length about the antenna height
  *  FIX_SD_M        1-sigma of one horizontal RTK fix component
- *  CORR            variance inflation: 20 Hz RTK errors are correlated over
- *                  about half a second, so 10 fixes count as one
  *  EP_RMS_MAX_M    an episode fitting worse than this is dropped; once 5
  *  EP_RMS_REL      are in, also one worse than this times the overall RMS
  *  SD_MAX_DEG      the learned axis is used when its tilt sigma is below
@@ -367,7 +369,6 @@
 #define APP_POLE_MOUNT_TILT_PRIOR_DEG 3.0f
 #define APP_POLE_MOUNT_LEN_PRIOR_M    0.05f
 #define APP_POLE_MOUNT_FIX_SD_M       0.015f
-#define APP_POLE_MOUNT_CORR           10.0f
 #define APP_POLE_MOUNT_EP_RMS_MAX_M   0.02f
 #define APP_POLE_MOUNT_EP_RMS_REL     1.5f
 #define APP_POLE_MOUNT_SD_MAX_DEG     0.2f
@@ -528,12 +529,6 @@
 /* DHCP and mDNS name: http://opengins.local/ where mDNS resolves. */
 #define APP_WEB_HOSTNAME            "opengins"
 
-/* Optical-flow camera trigger (plans/optical-flow-aiding.md, drivers/flow_io).
- * The PWM runs from boot whether a camera is wired or not; one pulse in
- * FLOW_LINK_GAP_PERIOD is left out for the Pi's frame matching. 0 Hz = off. */
-#define APP_FLOW_TRIGGER_HZ         100u
-#define APP_FLOW_TRIGGER_US         100u
-
 /* Sensors fitted: the defaults of the web page's on/off switches (settings.h,
  * sensor_*). Not every vehicle has every sensor. A sensor that is off is not
  * started or polled and nothing of it reaches INSLIB. The magnetometer's
@@ -561,6 +556,32 @@
 #ifndef APP_ETH_LWIP
 #define APP_ETH_LWIP                0
 #endif
+/* What this unit can do about its addresses (settings_t.eth_addr, wifi_addr):
+ * 1 = Ethernet by DHCP, 1 = a static address on the Wi-Fi station. The Picos
+ * have neither (the W5500 is always static, Wi-Fi always DHCP); the ESP32
+ * port sets both. */
+#ifndef APP_ETH_DHCP
+#define APP_ETH_DHCP                0
+#endif
+#ifndef APP_WIFI_STATIC
+#define APP_WIFI_STATIC             0
+#endif
+/* 1 = the SD log's files can be listed and downloaded on the web page
+ * (sd_log.h, "Files"; logs.html). The platform reads the card beside the
+ * logger, which the Picos can't; the ESP32 port sets it. */
+#ifndef APP_SD_FILES
+#define APP_SD_FILES                0
+#endif
+/* 1 = the unit uploads its SD logs to the log server (core/upl/,
+ * plans/remote-log-upload.md), and the logger writes a 1 Hz summary
+ * SUMnnnnn.BIN beside each log. Needs APP_SD_FILES and the platform's
+ * app/upload.h; the ESP32 port sets it. */
+#ifndef APP_UPLOAD
+#define APP_UPLOAD                  0
+#endif
+#define APP_UPL_PORT                8080u
+#define APP_UPL_RATE_KBS            1000u
+#define APP_UPL_STATUS_S            10u
 #define APP_ETH_IP                  { 192, 168, 5, 124 }
 #define APP_ETH_MASK                { 255, 255, 255, 0 }
 #define APP_ETH_GW                  { 192, 168, 5, 1 }
@@ -594,13 +615,14 @@
  *  MIN_SD / MAX    floor of the 1-sigma, and the fastest speed believed [m/s]
  *  MAX_TILT_DEG    steeper roll or pitch: the ground is not under the lens
  *  MIN_FEATURES    fewer tracked features: the frame is not used
- *  FREE_LATENCY    free-running camera (no trigger wired, or frames sent on
- *                  USB for bench tests): exposure middle to the earliest
+ *  FREE_LATENCY    free-running camera without a valid clock sync (or frames
+ *                  sent on USB for bench tests): exposure middle to the earliest
  *                  arrival at the Pico [us] (flow_nav.h; estimate, not yet
  *                  measured: readout, flow and the link)
  *  SYNC_TS_TO_MID  clock-synced front camera unit (core/clock_sync.h): from
- *                  the unit's frame timestamp to the exposure middle [us],
- *                  signed. 0 until measured (plans/front-camera-unit.md,
+ *                  the unit's frame time to the exposure middle [us], signed.
+ *                  0: pi/flow sends the exposure middle itself. Only for an
+ *                  error left over that a drive shows (plans/front-camera-unit.md,
  *                  "Verification": the residual of the flow speed against
  *                  RTK over an added delay) */
 #define APP_FLOW_HEIGHT_M           1.0f

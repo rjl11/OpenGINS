@@ -280,13 +280,15 @@ void mul3(const float r[9], const float v[3], float out[3])
     for (int i = 0; i < 3; i++) out[i] = r[i * 3] * v[0] + r[i * 3 + 1] * v[1] + r[i * 3 + 2] * v[2];
 }
 
-void derotate(const float r_cb[9], float disp_x, float disp_y, const float dth_b[3], float z_m, float dt_s,
-              float v_cam[2])
+void body_to_cam(const float r_cb[9], const float dth_b[3], double dth_c[3])
 {
-    float dth_c[3];
     for (int i = 0; i < 3; i++) dth_c[i] = r_cb[0 * 3 + i] * dth_b[0] + r_cb[1 * 3 + i] * dth_b[1] + r_cb[2 * 3 + i] * dth_b[2];
-    v_cam[0] = -z_m * (disp_x + dth_c[1]) / dt_s;
-    v_cam[1] = -z_m * (disp_y - dth_c[0]) / dt_s;
+}
+
+void cam_velocity(float disp_x, float disp_y, float z_m, float dt_s, float v_cam[2])
+{
+    v_cam[0] = -z_m * disp_x / dt_s;
+    v_cam[1] = -z_m * disp_y / dt_s;
 }
 
 }  // namespace flow::tm171

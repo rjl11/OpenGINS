@@ -35,7 +35,7 @@ static uint64_t s_last_save_us;
 static void prior_set(float h)
 {
     pm_prior_init(&s_prior, h, APP_POLE_MOUNT_TILT_PRIOR_DEG, APP_POLE_MOUNT_LEN_PRIOR_M, APP_POLE_MOUNT_FIX_SD_M,
-                  APP_POLE_MOUNT_CORR, APP_POLE_MOUNT_EP_RMS_MAX_M, APP_POLE_MOUNT_EP_RMS_REL);
+                  APP_POLE_RTK_CORR, APP_POLE_MOUNT_EP_RMS_MAX_M, APP_POLE_MOUNT_EP_RMS_REL);
     s_st.ant_height_m = h;
 }
 

@@ -98,6 +98,9 @@
 /* The NTRIP client runs on the web server's lwIP (app/ntrip.h), or on the
  * coprocessor. */
 #include "ntrip.h"
+#if APP_UPLOAD
+#include "upload.h"
+#endif
 #define APP_NTRIP_BUILT 1
 #else
 #define APP_NTRIP_BUILT 0
@@ -739,7 +742,10 @@ static void sd_config_records(log_sink_t *sink)
     uint8_t b[2u + sizeof(settings_t)];
     const uint16_t v = SETTINGS_VERSION;
     memcpy(b, &v, 2);
-    memcpy(&b[2], &s_settings, sizeof s_settings);
+    /* Logs leave the unit: no passwords in them. */
+    static settings_t pub;
+    settings_public(&s_settings, &pub);
+    memcpy(&b[2], &pub, sizeof pub);
     log_rec_config(sink, LOG_CFG_SETTINGS, b, sizeof b);
 }
 
@@ -1238,6 +1244,21 @@ static void print_net(uint64_t now)
     printf("\n");
 }
 
+#if APP_UPLOAD
+static void print_upload(void)
+{
+    upload_view_t v;
+    upload_view(&v);
+    if (strcmp(v.s.state, "off") == 0) return;
+    printf("UPL   %-15s %s  %lu of %lu files left, %lu KiB  %lu B/s  sent %lu KiB in %lu files  losses %lu", v.s.state, v.net,
+           (unsigned long)v.s.files_left, (unsigned long)v.files, (unsigned long)(v.s.bytes_left / 1024u),
+           (unsigned long)v.s.rate_now, (unsigned long)(v.s.bytes_sent / 1024u), (unsigned long)v.s.files_done,
+           (unsigned long)v.s.losses);
+    if (v.s.error[0]) printf(" (%s)", v.s.error);
+    printf("\n");
+}
+#endif
+
 /* The SD line: the SD card log (sd_log.h), while it is on or has an error. */
 static void print_sd(void)
 {
@@ -1447,6 +1468,9 @@ static void print_status(uint64_t now, uint32_t baro_hz)
     print_usb(now);
     print_net(now);
     print_sd();
+#if APP_UPLOAD
+    print_upload();
+#endif
     print_front(now);
     print_rtcm(now);
 #if APP_NTRIP_BUILT
@@ -1515,6 +1539,7 @@ static void print_status(uint64_t now, uint32_t baro_hz)
         const char *fws = gnss_rx_firmware(fw, sizeof fw);
         printf("  %s %s", model_name(), fws ? fws : "");
         printf("  %s antenna", gnss_rx_dual() ? "dual" : "single");
+        if (gnss_rx_port() != 0) printf("  on its COM%u", gnss_rx_port());
     }
     if (gnss_rx_error() != NULL) {
         printf("  [%s]", gnss_rx_error());
@@ -1910,7 +1935,36 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         jw_str(&w, "last_error", d.last_error);
         if (d.minutes_left >= 0) jw_int(&w, "minutes_left", d.minutes_left);
         else jw_null(&w, "minutes_left");
+#if APP_UPLOAD
+        jw_int(&w, "summary_kib", d.sum_kib);
+        jw_int(&w, "summary_dropped", d.sum_dropped);
+#endif
         jw_end(&w, '}');
+#if APP_UPLOAD
+        {
+            upload_view_t v;
+            upload_view(&v);
+            jw_obj(&w, "upload");
+            jw_str(&w, "state", v.s.state);
+            jw_str(&w, "unit_id", v.unit);
+            jw_str(&w, "network", v.net);
+            jw_int(&w, "files", v.files);
+            jw_int(&w, "files_left", v.s.files_left);
+            jw_int(&w, "kib_left", (long long)(v.s.bytes_left / 1024u));
+            if (v.s.sending) {
+                char f[16];
+                snprintf(f, sizeof f, "%s%05lu.BIN", v.s.sum ? "SUM" : "LOG", (unsigned long)v.s.num);
+                jw_str(&w, "file", f);
+                jw_int(&w, "file_percent", v.s.length ? (long long)(v.s.at * 100u / v.s.length) : 0);
+            }
+            jw_int(&w, "bytes_per_s", v.s.rate_now);
+            jw_int(&w, "kib_sent", (long long)(v.s.bytes_sent / 1024u));
+            jw_int(&w, "files_done", v.s.files_done);
+            jw_int(&w, "losses", v.s.losses);
+            jw_str(&w, "last_error", v.s.error);
+            jw_end(&w, '}');
+        }
+#endif
         {
             net_console_status_t c;
             net_console_status(&c, now);
@@ -2143,6 +2197,7 @@ static void publish_status_json(uint64_t now, uint32_t baro_hz)
         if (fws) jw_str(&w, "firmware", fws);
         else jw_null(&w, "firmware");
         jw_str(&w, "antenna", gnss_rx_dual() ? "dual" : "single");
+        if (gnss_rx_port() != 0) jw_int(&w, "com_port", gnss_rx_port()); /* the UM98x's own port */
     } else {
         jw_null(&w, "model");
     }
@@ -2823,6 +2878,19 @@ static void imu_source_poll(uint64_t now)
 #if APP_WEB_BUILT
 static uint64_t s_reboot_at;
 
+#if APP_WIFI_STATIC
+/* The Wi-Fi station's address, at boot and after every save. */
+static void wifi_address_apply(const settings_t *s)
+{
+    web_addr_t a = { .dhcp = !settings_wifi_static(s) };
+    memcpy(a.ip, s->wifi_ip, 4);
+    memcpy(a.mask, s->wifi_mask, 4);
+    memcpy(a.gw, s->wifi_gw, 4);
+    memcpy(a.dns, s->wifi_dns, 4);
+    web_set_address(&a);
+}
+#endif
+
 /* Live fields: the filter settings go to core 1, which re-initialises; the
  * heading gate and baseline direction are read from s_settings on core 0. */
 static void apply_live(const settings_t *s)
@@ -2844,6 +2912,9 @@ static void apply_live(const settings_t *s)
     }
     field_io_apply_settings(io_settings(s));
     eth_apply_settings(eth_settings(s));
+#if APP_WIFI_STATIC
+    wifi_address_apply(s);
+#endif
     front_cfg_apply(io_settings(s));
     rtcm_src_set_mode(&s_rtcm_src, s->rtcm_src);
 #if APP_NTRIP_BUILT
@@ -2853,6 +2924,9 @@ static void apply_live(const settings_t *s)
     ntp_server_enable(&s_ntp, s->ntp_server != 0);
 #endif
     sd_apply(s);
+#if APP_UPLOAD
+    upload_apply(s);
+#endif
     if (s->nmea_usb != s_settings.nmea_usb) usb_nmea_apply(s);
     net_console_apply(s);
     {
@@ -3092,6 +3166,9 @@ int main(void)
             .console_port = s_settings.net_console ? s_settings.net_console_port : 0,
         };
         uint64_t t_web = time_us_64();
+#if APP_WIFI_STATIC
+        wifi_address_apply(&s_settings);
+#endif
         bool web_ok = web_init(&web_cfg);
 #if APP_FRONT_WIFI
         if (web_ok) {
@@ -3235,6 +3312,10 @@ int main(void)
     usb_log_set_rtcm(rtcm_from_usb);
     if (!sd_log_init(sd_config_records, sd_fattime)) printf("[sd] no free DMA channel: SD log off\n");
     sd_apply(&s_settings);
+#if APP_UPLOAD
+    upload_init();
+    upload_apply(&s_settings);
+#endif
     usb_nmea_apply(&s_settings);
 
     nav_antenna_t ant_sent = dual_set ? NAV_ANT_DUAL : NAV_ANT_SINGLE;

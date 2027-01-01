@@ -88,6 +88,8 @@ The earlier rule sent the antenna and left the roll compensation to AgOpenWeb.
 **Later option: the lever arm from AgOpenWeb.** AgOpenWeb sends the vehicle geometry (antenna and IMU positions) in PGN 247. The AgOpenWeb-HAT daemon turns it into a UM981's INS lever arm (`core/include/aow/ins_setup.h`), only with steering off and the vehicle stopped, and only when it differs by more than 1 cm. The same message could fill our `gnss_leverarm_b` instead of typing it on the web config page. Its frame is X right, Y forward, Z up, so it needs converting to FRD. Not planned for the first Ethernet build.
 
 ## Hardware and pins
+**On the pair the W5500 is on the coprocessor's SPI1, GP10–15** ([coprocessor-split.md](coprocessor-split.md), "Pins"); the main unit's GP16–21 carry the link. The table is the one-board unit's wiring.
+
 | W5500 | Pico 2 W |
 |---|---|
 | MISO | GP16 (SPI0 RX) |

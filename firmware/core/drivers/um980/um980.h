@@ -11,10 +11,12 @@
  *  - PPS: the platform's edge interrupt (port_pps.h) times the rising edge, and
  *    each BESTNAV epoch gets its time of validity on the Pico clock from it.
  *  - Boot state machine (um980_cfg.c): detect the baud rate, identify the
- *    receiver, check its configuration, and provision it if it differs
+ *    receiver, find which of its ports we are on, check its configuration, and provision it if it differs
  *    (plans/gnss-um98x-config.md).
  *
- * The driver uses only COM1 and never sends CONFIG RXTYPE.
+ * The driver uses only the receiver port its UART is wired to (COM1, COM2 or
+ * COM3, found at boot: modules bring out different ones) and never sends
+ * CONFIG RXTYPE.
  * All writes to the port go through um980_send_line() and um980_send_rtcm(),
  * the only owners of UART1 TX; both queue whole messages into the TX ring,
  * so a command and an RTCM frame never interleave.
@@ -43,6 +45,7 @@ extern "C" {
 #define UM980_E_SIGNALGROUP   (-105) /* CONFIG does not show the signal group    */
 #define UM980_E_NOT_SAVED     (-106) /* check failed after SAVECONFIG and RESET  */
 #define UM980_E_RATE          (-107) /* BESTNAVB is not at 20 Hz                 */
+#define UM980_E_PORT          (-108) /* no VERSIONA reply on COM1, COM2 or COM3  */
 
 #define UM980_TARGET_BAUD        460800u
 #define UM980_PRODUCT_UM982      17
@@ -55,6 +58,7 @@ extern "C" {
 
 typedef enum {
     UM980_ST_DETECT = 0,   /* scanning baud rates with VERSIONB             */
+    UM980_ST_PORT,         /* which receiver port: VERSIONA COM1, 2, 3      */
     UM980_ST_CHECK,        /* comparing CONFIG / MODE / UNILOGLIST          */
     UM980_ST_PROVISION,    /* FRESET ... SAVECONFIG, RESET                  */
     UM980_ST_PROVE_RATE,   /* after provisioning: BESTNAVB at 20 Hz         */
@@ -91,7 +95,7 @@ typedef struct {
     float    temp_c;
     float    supply_v[3];   /* HWSTATUS DC09, DC10, DC18                    */
     uint64_t temp_t_us;     /* arrival of the last valid HWSTATUS           */
-    uint32_t rtcm_frames;   /* RTCM frames queued for COM1                  */
+    uint32_t rtcm_frames;   /* RTCM frames queued for the receiver          */
     uint32_t rtcm_dropped;  /* refused: not in RUN, or the TX ring full     */
 } um980_stats_t;
 
@@ -122,6 +126,9 @@ typedef struct {
     int       last_error;
     unsigned  baud;
     unsigned  baud_idx;
+    uint8_t   own_port;      /* receiver port our UART is on, 1-3; 0 = unknown */
+    bool      port_answer;   /* a VERSIONA log arrived                       */
+    bool      port_seen;     /* the port asked for has answered once         */
     unsigned  step;
     unsigned  retries;
     unsigned  script_pc;
@@ -137,8 +144,8 @@ typedef struct {
     uint32_t  cfg_seen;      /* target items found in the CONFIG reply       */
     bool      cfg_bad;       /* an item is present with another value        */
     uint32_t  cfg_listed;    /* target items in the reply, any value        */
-    bool      nmea_listed;   /* GPGSA and GPGSV COM1 1 both in UNILOGLIST    */
-    bool      hwstatus_listed; /* HWSTATUSB COM1 1 in UNILOGLIST           */
+    bool      nmea_listed;   /* GPGSA and GPGSV 1 both in UNILOGLIST    */
+    bool      hwstatus_listed; /* HWSTATUSB 1 in UNILOGLIST           */
     bool      mode_ok;
     int       log_count;     /* count line of UNILOGLIST, -1 = not seen      */
     int       log_lines;
@@ -174,7 +181,7 @@ bool um980_take_heading(um980_t *g, um980_heading_t *out);
 /* Starts detection and provisioning again (the "Reconfigure GNSS" action). */
 void um980_reconfigure(um980_t *g);
 
-/* Raw observations on COM1 for post-processing (the SD log's RAW_GNSS,
+/* Raw observations on our port for post-processing (the SD log's RAW_GNSS,
  * plans/sd-card-logging.md): OBSVMCMPB at hz (1, 2, 5 or 10; 0 = off) and the
  * GPS, GLONASS, Galileo, BDS (B1I and B1C) and QZSS ephemerides on change,
  * sent in state RUN only and never saved, so the boot check (which ignores
@@ -185,7 +192,7 @@ void um980_set_obs(um980_t *g, unsigned hz);
 /* Queues one command line (CR LF is added). */
 bool um980_send_line(um980_t *g, const char *line);
 
-/* Queues one whole RTCM frame for COM1 (plans/rtcm-over-bluetooth.md).
+/* Queues one whole RTCM frame for the receiver (plans/rtcm-over-bluetooth.md).
  * Accepted only in state RUN, so corrections never mix into detection or
  * provisioning; false (nothing queued) otherwise or when the TX ring is
  * full. Counted in um980_stats(): rtcm_frames, rtcm_dropped. */
@@ -196,6 +203,8 @@ static inline const um980_stats_t *um980_stats(const um980_t *g) { return &g->st
 static inline int um980_last_error(const um980_t *g) { return g->last_error; }
 /* UM980_PRODUCT_UM980 / _UM982, or 0 while not identified. */
 static inline int um980_model(const um980_t *g) { return g->model; }
+/* The receiver port our UART is on (1 = COM1), or 0 while not known. */
+static inline unsigned um980_port(const um980_t *g) { return g->own_port; }
 /* Effective antenna mode, valid once um980_model() != 0. */
 static inline bool um980_dual(const um980_t *g) { return g->dual; }
 /* Dual antenna was asked for, but the receiver is a UM980. */

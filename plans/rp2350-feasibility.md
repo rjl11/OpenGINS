@@ -7,7 +7,7 @@
 What INSLIB says about itself:
 - Its reference target is a Cortex-M4F at 180 MHz (STM32F429). The library is designed for this class of MCU: no heap, bounded run time, 32-bit float everywhere except GNSS coordinates (`readme.md`, `requirements/req_sys.md`).
 - The strapdown runs at the full IMU rate, but the covariance prediction runs at `kalman_update_dt_sec`, which defaults to 20 Hz (`src/ins.h`). So 800 Hz IMU does **not** mean 800 Kalman predictions per second.
-- KFCore benchmark on the M4F: prediction takes about 400–600 µs and update about 100–135 µs (`KFCore/README.md`).
+- KFCore benchmark on the M4F: prediction takes about 400–600 µs and update about 100–135 µs (the README of KFCore, https://github.com/jnz/KFCore; INSLIB carries the code in `src/` since v1.5.0).
 - The worst-case stack for `nav_suite_update()` is about 13 KB (readme, x86_64 figure). That's trivial against 520 KB of SRAM.
 
 Rough CPU budget, scaling the M4F figures to an M33 at 150 MHz:
@@ -38,7 +38,7 @@ Since 2026-11-18 the firmware runs the RP2350 at 266 MHz (an overclock, core vol
 4. **Execution from flash:** the RP2350 executes code from external QSPI flash through a cache (XIP). To get deterministic timing, put the filter's hot path in SRAM (`__not_in_flash_func` or RAM section placement). The demo firmware runs entirely from SRAM (`copy_to_ram`), but that won't fit once the CYW43439 Wi-Fi firmware and lwIP are linked in, so the image moves to flash with only the core 1 path and the timestamping ISRs in SRAM ([web-config-server.md](web-config-server.md), "Memory layout").
 
 ## Verification (when implementing)
-1. Cross-compile `src/*.c` and `KFCore/c/*.c` with the Pico SDK (arm-none-eabi-gcc, `-O2 -mcpu=cortex-m33 -mfloat-abi=hard`).
+1. Cross-compile `src/*.c` (with the KFCore backend, in `src/` since INSLIB v1.5.0) with the Pico SDK (arm-none-eabi-gcc, `-O2 -mcpu=cortex-m33 -mfloat-abi=hard`).
 2. Write a bench firmware that replays a recorded INSLIB dataset (`datasets/`) at 800/100/20 Hz through `nav_suite_update()`. It should measure per-call cycles with the core's SysTick (worst case and mean; the RP2350's M33 has no DWT cycle counter) and print the results over USB.
 3. Pass criterion: worst case per 1.25 ms IMU tick (with a GNSS update and covariance prediction in the same tick) stays well under 1.25 ms, and average load is below 30 % of one core.
 4. Check that the output matches a host build of `replay` on the same dataset.
@@ -47,7 +47,7 @@ Since 2026-11-18 the firmware runs the RP2350 at 266 MHz (an overclock, core vol
 A second RP2350 linked over SPI (I2C is too slow for streaming) would work. It does mean two firmwares, a framing protocol and a second chip to keep in sync. The same result is available on one chip:
 
 1. **RTCM3 comes from the phone over Bluetooth and goes into UM980 COM1, the same port as commands and logs.**
-   - The UM980 has three identical UARTs, COM1–COM3 (Unicore N4 manual §4). It sits on a ready-made module whose USB-C port is COM3, with COM1 and COM2 on pins. The Pico uses only COM1. COM3 (USB-C) is left for a PC, and the COM2 pins are not connected. All are set to 460800 and left unlocked.
+   - The UM980 has three identical UARTs, COM1–COM3 (Unicore N4 manual §4). It sits on a ready-made module whose USB-C port is COM3, with COM1 and COM2 on pins. (A second UM982 module has COM1 on USB-C and COM2 / COM3 on connectors.) The Pico uses only the port it is wired to, found at boot. COM3 (USB-C) is left for a PC, and the COM2 pins are not connected. All are set to 460800 and left unlocked.
    - SW Maps on Android runs the NTRIP client and sends RTCM over the same Bluetooth link that carries our NMEA. There is no correction radio.
    - The Pico checks each RTCM frame and writes it to UART1 TX through the receiver driver's TX arbiter (`gnss_rx_send_rtcm()`, then `um980_send_rtcm()` or the F9P's). The arbiter writes only whole frames and whole command lines, so they never interleave ([gnss-um98x-config.md](gnss-um98x-config.md)).
    - **No port is locked** (`CONFIG RXTYPE` is never sent, because of the risk of bricking). COM1 stays at `AUTO` and recognises RTCM by itself.
@@ -67,7 +67,7 @@ A second RP2350 linked over SPI (I2C is too slow for streaming) would work. It d
 | I2C1 (e.g. GP2/GP3) | BMP581 | — | — |
 
 Notes:
-- **Pins:** the GPIO numbers the firmware uses are all in `firmware/app/board_pins.h` (UART0 on GP0/GP1, or I2C0 there for the ISM330DHCX with its INT1 on GP26, I2C1 on GP2/GP3, UART1 on GP4/GP5, PPS on GP6, BMP581 INT on GP7). They are suggestions until the board is wired. Optical flow takes GP8 (PIO UART RX from the Pi), GP10 (camera trigger, PWM) and GP11 (camera strobe in); see [optical-flow-aiding.md](optical-flow-aiding.md). The wheel / ground-speed inputs take GP12 (input A: a Hall pickup, the ISO 11786 radar or wheel signal, or encoder channel A) and GP13 (input B: encoder channel B), each behind an opto-isolated 12 V input; see [wheel-odometry-aiding.md](wheel-odometry-aiding.md). The microSD card takes SPI1 on GP14/GP15/GP28 with CS on GP9 ([sd-card-logging.md](sd-card-logging.md)). GP27 is proposed (2026-12-11, not built) for the upload-mode switch ([remote-log-upload.md](remote-log-upload.md)), which would take the ADC input kept free for the wheel-angle idea. The Pico 2 W header pinout (physical pin numbers, GPIO alternate functions, power and ground pins) is `docs/pico2w-pinout.svg`.
+- **Pins:** the GPIO numbers the firmware uses are all in `firmware/app/board_pins.h` (UART0 on GP0/GP1, or I2C0 there for the ISM330DHCX with its INT1 on GP26, I2C1 on GP2/GP3, UART1 on GP4/GP5, PPS on GP6, BMP581 INT on GP7). They are suggestions until the board is wired. The optical-flow camera unit is on the network and takes no pins (GP8, GP10 and GP11 are free since 2026-12-25); see [optical-flow-aiding.md](optical-flow-aiding.md). The wheel / ground-speed inputs take GP12 (input A: a Hall pickup, the ISO 11786 radar or wheel signal, or encoder channel A) and GP13 (input B: encoder channel B), each behind an opto-isolated 12 V input; see [wheel-odometry-aiding.md](wheel-odometry-aiding.md). The microSD card takes SPI1 on GP14/GP15/GP28 with CS on GP9 ([sd-card-logging.md](sd-card-logging.md)). GP27 is proposed (2026-12-11, not built) for the upload-mode switch ([remote-log-upload.md](remote-log-upload.md)), which would take the ADC input kept free for the wheel-angle idea. The Pico 2 W header pinout (physical pin numbers, GPIO alternate functions, power and ground pins) is `docs/pico2w-pinout.svg`.
 - **GNSS module:** the UM980 or UM982 is a ready-made module with USB-C (COM3), COM1 RX/TX and COM2 RX/TX on pins, PPS, 5 V and GND. It takes 5 V, so it runs from the 5 V rail, not the Pico's 3V3. Check the module's UART and PPS logic level against the Pico's 3.3 V GPIO on the bench.
 - **Receiver firmware upgrades are out of scope for this project.** They are done with UPrecise on a Windows PC over the module's USB-C (COM3), so the firmware needs no passthrough for them.
 - UM980 COM2 is not connected to the MCU. It runs at 460800 and is unlocked, so a PC tool on its pins can use it.

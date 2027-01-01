@@ -19,6 +19,10 @@
  * free space would not hold it, the oldest LOG*.BIN is deleted first. Files
  * renamed to anything else are never deleted.
  *
+ * With APP_UPLOAD a 1 Hz summary SUMnnnnn.BIN is written beside each log
+ * (core/log_sum.h), its blocks between the log's; it is deleted with its log.
+ * Trouble with it never stops the log.
+ *
  * FatFs calls are one per main-loop pass and run only while the stream is
  * paused; the longest is in the status (fs_step_max_us).
  *
@@ -65,6 +69,8 @@ typedef struct {
     const char *last_error;   /* "" none                                  */
     uint32_t spi_hz;
     int32_t  minutes_left;    /* at the current rate, -1 unknown          */
+    uint32_t sum_kib;         /* APP_UPLOAD: written to this file's summary */
+    uint32_t sum_dropped;     /* its records dropped                       */
 } sd_log_status_t;
 
 /* Pins and SPI from board_pins.h; false if no DMA channel is free (the log
@@ -78,5 +84,42 @@ void sd_log_configure(const sd_log_config_t *c);
 bool sd_log_poll(uint64_t now);
 
 void sd_log_status(sd_log_status_t *out);
+
+/* ---- Files (APP_SD_FILES): the logs on the card, for a download ----------
+ * The requests may come from other tasks, each a client of its own; the
+ * answers come from sd_log_poll(), between the logger's own writes, or with
+ * the log off after finding the card. The bytes are then read from the card's
+ * blocks without FatFs, by the platform. */
+typedef enum { SD_LOG_WEB, SD_LOG_UPLOAD, SD_LOG_CLIENTS } sd_log_client_t;
+#define SD_LOG_LIST_MAX 512u /* the newest ones */
+
+typedef struct {
+    uint32_t num;       /* LOGnnnnn.BIN                                   */
+    uint32_t fat_time;  /* date << 16 | time, UTC                         */
+    uint64_t size;      /* 0: only its summary is there                   */
+    uint64_t sum_size;  /* SUMnnnnn.BIN, 0 = none                         */
+    bool     open;      /* the logger's own, now                          */
+} sd_log_file_t;
+
+typedef struct {
+    /* err NULL: n files in f (any order), of total on the card. */
+    void (*list)(const sd_log_file_t *f, uint32_t n, uint32_t total, uint32_t free_mib, const char *err);
+    /* err NULL: file num is the card's blocks from lba on, in one piece. */
+    void (*open)(uint32_t num, bool sum, uint32_t lba, uint64_t size, const char *err);
+    /* May be NULL. The summary being written: blocks from lba on are on the
+     * card and end with a MARK; closed: that is all of it. */
+    void (*sum)(uint32_t num, uint32_t nonce, uint32_t lba, uint32_t blocks, bool closed);
+} sd_log_files_cb_t;
+
+void sd_log_files_init(sd_log_client_t who, const sd_log_files_cb_t *cb);
+void sd_log_list_request(sd_log_client_t who);
+/* From here to sd_log_release() the full-card rule leaves the file alone.
+ * One at a time for each client; sum: its summary instead. */
+void sd_log_open_request(sd_log_client_t who, uint32_t num, bool sum);
+void sd_log_release(sd_log_client_t who);
+/* The card's volume serial number, 0 = no card seen. Another number after
+ * the files on the card changed: ask for the list again. */
+uint32_t sd_log_volume(void);
+uint32_t sd_log_files_seq(void);
 
 #endif /* SD_LOG_H */

@@ -1,11 +1,12 @@
-"""Generate docs/wiring.svg (Pico 2 W wiring) from the pin map in firmware/app/board_pins.h.
+"""Generate docs/wiring.svg: the earlier one-board unit (a Pico 2 W doing everything),
+from the pin map in firmware/app/board_pins.h. The two-board unit: wiring_coproc_svg.py.
 
 The pins are hard-coded below; update both when board_pins.h changes.
 Run from the repo root: python firmware/tools/wiring_svg.py docs/wiring.svg
 """
 import sys
 
-W, H = 1200, 1220
+W, H = 1200, 1260
 OX = 50
 P = 30                      # header pin pitch in the drawing
 Y0 = 190                    # y of pin 1 / pin 40
@@ -80,9 +81,11 @@ a(f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" he
   f'font-family="Segoe UI, Helvetica, Arial, sans-serif">')
 a(f'<rect width="{W}" height="{H}" fill="#ffffff"/>')
 a(f'<g transform="translate({OX},0)">')
-text(-20, 42, "OpenGINS: wiring to the Pico 2 W", 22, weight="bold")
+text(-20, 42, "OpenGINS: one-board unit (earlier build), wiring to the Pico 2 W", 22, weight="bold")
 text(-20, 64, "Pin map from firmware/app/board_pins.h (suggested assignments). Board viewed from the top, USB at the top. "
      "Physical header pin numbers in grey.", 12, fill=C["mute"])
+text(-20, 84, "For the two-board unit (Pico 2 + Pico 2 W) use docs/wiring-coproc.svg and docs/wiring-coproc-full.svg: "
+     "GP16–21 carry the link there, not the W5500.", 12, fill=C["v5"], weight="bold")
 
 # ---------------- Pico board ----------------
 BY0, BY1 = Y0 - 40, ly(20) + 60
@@ -98,7 +101,7 @@ left = {1: "GP0", 2: "GP1", 3: "GND", 4: "GP2", 5: "GP3", 6: "GP4", 7: "GP5", 8:
 right = {40: "VBUS", 39: "VSYS", 38: "GND", 37: "3V3_EN", 36: "3V3(OUT)", 35: "ADC_VREF", 34: "GP28",
          33: "GND", 32: "GP27", 31: "GP26", 30: "RUN", 29: "GP22", 28: "GND", 27: "GP21", 26: "GP20",
          25: "GP19", 24: "GP18", 23: "GND", 22: "GP17", 21: "GP16"}
-used_l = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20}
+used_l = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 16, 17, 18, 19, 20}
 used_r = {40, 38, 36, 34}
 reserved = {27, 26, 25, 24, 22, 21}
 
@@ -191,23 +194,9 @@ wire([(UX0, yv), (UX0 - 14, yv)], C["v5"])
 pinlabel(UX0 + 8, yv, "5V", "start")
 flag(UX0 - 14, yv, "5V", C["v5"])
 
-# ---------------- Optical flow: Pi + OV9281 camera ----------------
-# Pin 11 (GP8) jogs down one row so the box title clears the BMP581 INT label.
+# ---------------- Optical flow: the camera unit, network only ----------------
 FX0, FX1 = 230, 400
-box(FX0, ly(10) + 20, FX1, ly(15) + 12, "Pi flow + camera", None, C["flow"])
-wire([(FX1, ly(12)), (470, ly(12)), (470, ly(11)), (LPAD, ly(11))], C["flow"])
-pinlabel(FX1 - 8, ly(12), "Pi TXD (GPIO14)", "end")
-arrow(500, ly(11), C["flow"], "r")
-text(435, ly(12) - 7, "UART RX", 9.5, "middle", C["flow"])
-text(435, ly(12) + 14, "115200", 9.5, "middle", C["flow"])
-wire([(FX1, ly(13)), (LPAD, ly(13))], C["gnd"])
-pinlabel(FX1 - 8, ly(13), "GND", "end")
-for pin, lab, d, note in [(14, "TRIG+ (J3)", "l", "PWM trigger 100 Hz"), (15, "STROBE+ (J2)", "r", "GPIO in (strobe)")]:
-    y = ly(pin)
-    wire([(FX1, y), (LPAD, y)], C["flow"])
-    pinlabel(FX1 - 8, y, lab, "end")
-    arrow(500, y, C["flow"], d)
-    text(485, y - 7, note, 10, "middle", C["flow"])
+box(FX0, ly(10) + 20, FX1, ly(15) + 12, "Front camera unit", ["network only (UDP),", "no wires to the Pico"], C["flow"])
 
 # ---------------- Wheel / ground-speed sensor ----------------
 # Each wire jogs down one row (pins 16-18 to rows 17-19) under the box title.
@@ -225,7 +214,7 @@ text(480, ly(17) - 7, "B", 10, "middle", C["spd"])
 # ---------------- microSD card (optional, SD card log) ----------------
 # SCK (GP14) and MOSI (GP15) run left past the speed sensor's jogs and down
 # to the card module below it; CS (GP9) is a net label (a wire would cross the
-# flow and speed rows); MISO (GP28) is on the right header.
+# speed rows); MISO (GP28) is on the right header.
 SDX0, SDX1 = 40, 300
 SDY0 = ly(20) + 34
 box(SDX0, SDY0, SDX1, SDY0 + 120, "microSD card (optional)",
@@ -254,7 +243,7 @@ wire([(RPAD, y36), (BX1 + 50, y36)], C["v3"])
 flag(BX1 + 50, y36, "3V3", C["v3"], side="r")
 text(BX1 + 112, ry(40) + 4, "VBUS: 5 V from the Pico's USB → TM210, GNSS module", 11, fill=C["v5"])
 text(BX1 + 112, ry(38) + 4, "GND: any Pico GND pin (3, 8, 13, 18, 23, 28, 33, 38)", 11, fill=C["gnd"])
-text(BX1 + 112, ry(36) + 4, "3V3(OUT): 3.3 V regulator → BMP581 only", 11, fill=C["v3"])
+text(BX1 + 112, ry(36) + 4, "3V3(OUT): 3.3 V regulator → BMP581, microSD (optional)", 11, fill=C["v3"])
 
 # ---------------- GP22 web-mode switch (production build) ----------------
 y29, y28 = ry(29), ry(28)
@@ -301,12 +290,14 @@ notes = [
     "VBUS carries 5 V only while the Pico is powered from its USB port. Budget: GNSS module + antenna (not yet measured) + TM210 80 mA.",
     "Connect every ground: TM210 GND → pin 3, GNSS GND → pin 8, BMP581 GND → any GND pin. Keep the TM210 and UART wires short at 921600 baud.",
     "GNSS module: only COM1 goes to the Pico. COM2 stays unwired (reserved for the Zero 2 W companion); the USB-C port is COM3, free for a PC.",
-    "Camera trigger: J3 TRIG+ needs about 10 mA through its optocoupler; drive it with a small transistor from GP10. Strobe J2 is open collector "
-    "(GP11 pull-up, STROBE- to GND).",
+    "Front camera unit (optical flow): over the network only (UDP on Wi-Fi or Ethernet). No trigger, strobe or serial wire; GP8, GP10 and GP11 are free.",
     "Speed input: never wire a 12 V tractor signal straight to GP12/GP13. One Hall pickup or ISO 11786 signal (130 pulses/m) on A; "
     "a quadrature encoder on A and B.",
     "microSD: 3V3 and GND from the Pico (pin 36 / any GND), 10 µF + 100 nF at the socket, 10 kΩ pull-ups on DO, DAT1 and DAT2. "
     "Use a hinged or latching socket on a tractor.",
+    "TF-Luna lidar (optional, survey pole without a rod): on the BMP581's I2C1 bus, SDA → GP2, SCL → GP3, 5 V and GND; "
+    "its pin 5 to GND before power-on selects I2C (address 0x10).",
+    "The W5500, when fitted, also runs from 3.3 V and draws about 130 mA: check the Pico's 3V3 budget or give it its own regulator.",
     "Or, instead of the TM210, Adafruit's ISM330DHCX breakout on the same pins: SDA → GP0, SCL → GP1, INT1 → GP26 (pin 31), VIN 5 V, GND. "
     "Found at boot (plans/imu-ism330dhcx.md).",
 ]

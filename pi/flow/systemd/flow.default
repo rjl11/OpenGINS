@@ -5,6 +5,7 @@
 # --udp auto: the Pico is found by its beacon on UDP port 5800 (its settings,
 # broadcast once a second while it has no unit), on Wi-Fi or Ethernet, DHCP
 # or not. A fixed address instead: --udp 192.168.5.124 (the W5500's default).
+# --exposure-us is the longest exposure; exposure and gain follow the light.
 # Add --tm171 DEV and --lidar DEV (or --lidar-i2c DEV --lidar-drdy CHIP:LINE)
 # once those sensors are fitted; options in pi/flow/README.md, "Run".
 FLOW_ARGS=--udp auto --fps 100 --exposure-us 2000 --gain 4

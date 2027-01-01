@@ -10,6 +10,10 @@
 // doesn't look like the known layout.
 // Calibration commands are never sent.
 //
+// A port that goes away, or sends no raw sample for a second, is closed and
+// tried again every second, with the same checks as at start. Give the port
+// by its /dev/serial/by-id name: a ttyACM number may change on a replug.
+//
 // Sample times are CLOCK_MONOTONIC (the frames' clock), from the TM171's own
 // timestamps through ClockMap. Design: plans/front-camera-unit.md, "The
 // TM171's three jobs".
@@ -56,12 +60,25 @@ public:
     void start(const ReaderParams& p);
     void stop();
     bool running() const { return thread_.joinable(); }
+    // Lost at the moment; the thread is trying to get it back.
     bool gone() const { return gone_; }
 
-    uint16_t node_id() const { return node_; }
-    // What start() did: "matched", "written to RAM" or "saved to flash".
-    const std::string& setup() const { return setup_; }
-    const Setting&     setting() const { return setting_; }
+    uint16_t node_id() const
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return node_;
+    }
+    // What the last connect did: "matched", "written to RAM" or "saved to flash".
+    std::string setup() const
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return setup_;
+    }
+    Setting setting() const
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return setting_;
+    }
 
     // Rotation over (ta, tb] [rad, body FRD]; false if not covered.
     bool rotation(int64_t ta_ns, int64_t tb_ns, float dth[3]) const;
@@ -77,16 +94,20 @@ public:
     std::function<void(const flow_msg_imu_batch_t&)> on_batch;
 
 private:
-    Setting read_setting();
-    void    write_setting(const Setting& s);
-    void    loop();
+    void    connect();  // the port, its settings and raw output; throws
+    Setting read_setting(uint16_t& node);
+    void    write_setting(const Setting& s, uint16_t node);
+    void    check_stop() const;  // throws when stop() was called
+    void    loop();              // returns when the TM171 is lost or on stop()
+    void    run();               // loop() and reconnecting, until stop()
     void    handle(const Packet& pk);
 
     SerialPort        ser_;
     Parser            parser_;
-    uint16_t          node_ = 0;
-    Setting           setting_{};
-    std::string       setup_;
+    ReaderParams      p_;
+    uint16_t          node_ = 0;   // under mu_
+    Setting           setting_{};  // under mu_
+    std::string       setup_;      // under mu_
     std::thread       thread_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> gone_{false};

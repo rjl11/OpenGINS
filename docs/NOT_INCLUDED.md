@@ -44,7 +44,14 @@ the links in the plans to work. The bench records are not published.
 - `docs/receiver-configs/f9p-as-received-2026-12-04/ram.txt`
 - `docs/receiver-configs/um980-as-received-2026-11-12.md`
 - `docs/survey-pole/All-in-One_Initialization_of_MEMS-INS_for_Tilt-Compensated_GNSS_RTK_Receivers.pdf`
+- `docs/survey-pole/Chen2020_Article_RapidAndAccurateInitialAlignme.pdf`
+- `docs/survey-pole/IM19_Product_Integration_Guide_v1.4.1.pdf`
+- `docs/survey-pole/Lai_2023_navi.584_Low-Cost-Inertial-Aided-Positioning-Pole.pdf`
+- `docs/survey-pole/SBG_Robust-Single-Antenna-INS-Initialization-for-Low-Dynamic-Applications.pdf`
 - `docs/survey-pole/TS04E_luo_schaufler_et_al_9407.pdf`
+- `docs/survey-pole/US10788591B2_Trimble_heading-of-an-axis.pdf`
+- `docs/survey-pole/US20210199438A1_Wuhan_heading-initialization-tilt-RTK.pdf`
+- `docs/survey-pole/Zechner_2024_Practical-Evaluation-of-the-Leica-AP20-AutoPole.pdf`
 - `docs/ublox/F9-Galileo-Configuration_AppNote_UBX-21000979.pdf`
 - `docs/ublox/ZED-F9P-FW100HPG151_RN_UBXDOC-963802114-13110.pdf`
 - `docs/ublox/ZED-F9P-MovingBase_AppNote_UBX-19009093.pdf`

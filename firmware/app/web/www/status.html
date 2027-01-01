@@ -18,7 +18,7 @@ button.on{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
 </head>
 <body>
 <header><h1>OpenGINS</h1><span id="top" class="note"></span><span id="age">connecting…</span></header>
-<nav class="tabs"><a href="/">Status</a><a href="/status.html" aria-current="page">Details</a><a href="/config.html">Config</a><a href="/calib.html">Calibration</a></nav>
+<nav class="tabs"><a href="/">Status</a><a href="/status.html" aria-current="page">Details</a><a href="/config.html">Config</a><a href="/calib.html">Calibration</a><!--logs--></nav>
 <div class="tools">
 <button type="button" id="pause">Pause</button>
 <button type="button" id="dl">Download JSON</button>
@@ -32,8 +32,8 @@ button.on{background:var(--warnb);border-color:var(--warn);color:var(--warn)}
 "use strict";
 /* Every object in /status.json becomes a card, in this order, the unknown
  * ones after; its scalars are rows, nested objects indented rows. */
-const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","ntrip","eth","bt","usb","front","ntp","flow","speed","pole","lidar","calib","wifi","cpu","usb_log","sd","rx_overflows"];
-const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",ntrip:"NTRIP client",imu:"IMU",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",sd:"SD card log",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit",ntp:"NTP server"};
+const ORDER=["gnss","heading","nav","position","imu","mag","baro","corrections","ntrip","eth","bt","usb","front","ntp","flow","speed","pole","lidar","calib","wifi","cpu","usb_log","sd","upload","rx_overflows"];
+const TITLES={wifi:"Wi-Fi",eth:"Ethernet (W5500)",corrections:"Corrections (RTCM)",ntrip:"NTRIP client",imu:"IMU",gnss:"GNSS",heading:"GNSS heading",baro:"Barometer (BMP581)",cpu:"CPU load",nav:"Filter (INSLIB)",mag:"Magnetometer (AHRS)",calib:"IMU calibration",rx_overflows:"UART ring overflows",position:"Position (outputs)",flow:"Optical flow",speed:"Wheel speed",pole:"Survey pole",lidar:"Lidar (TF-Luna)",usb_log:"USB log",sd:"SD card log",upload:"Log upload",bt:"Bluetooth",usb:"USB (NMEA / RTCM)",front:"Front camera unit",ntp:"NTP server"};
 /* What is off, not fitted or not used on this platform is left out unless
  * "Show inactive" is ticked; the downloaded JSON always has everything.
  * CARD_ON: whether a whole card is shown. SUB_ON: whether a row or nested
@@ -46,14 +46,15 @@ const CARD_ON={
   usb:(o)=>!!o.nmea_on||o.rtcm_frames>0,
   usb_log:(o)=>!!o.on,
   sd:(o)=>o.state!=="off"||o.errors>0,
+  upload:(o)=>o.state!=="off",
   front:(o,d)=>d.platform!=="pole"&&(ON(o.age_ms)||o.datagrams>0),
-  flow:(o,d)=>d.platform!=="pole"&&(!!o.enabled||!!o.link),
+  flow:(o,d)=>d.platform!=="pole"&&!!o.enabled,
   speed:(o,d)=>d.platform!=="pole"&&!!o.enabled,
   lidar:(o)=>!!o.rodless,
   baro:(o)=>!!o.enabled,
   ntrip:(o)=>o.state!=="off"&&o.state!=="not running",
 };
-function flowOn(d){return d.platform!=="pole"&&!!(d.flow&&(d.flow.enabled||d.flow.link));}
+function flowOn(d){return d.platform!=="pole"&&!!(d.flow&&d.flow.enabled);}
 function wheelOn(d){return d.platform!=="pole"&&!!(d.speed&&d.speed.enabled);}
 function srcOn(o,src,d){
   const s=o[src];

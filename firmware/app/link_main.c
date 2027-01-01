@@ -55,6 +55,9 @@ bool link_main_init(void (*on_msg)(void *, const link_msg_t *),
     };
     link_init(&s_link, &cfg);
 
+    /* No pull: the default pull-down would work against RUN's weak pull-up
+     * and leave it between low and high while the line is released. */
+    gpio_disable_pulls(PIN_LINK_CO_RESET);
     gpio_init(PIN_LINK_CO_RESET);
     gpio_set_dir(PIN_LINK_CO_RESET, GPIO_IN);
     gpio_init(PIN_LINK_SYNC);

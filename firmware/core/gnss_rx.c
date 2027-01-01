@@ -206,6 +206,8 @@ const char *gnss_rx_firmware(char *buf, size_t size)
     return buf;
 }
 
+unsigned gnss_rx_port(void) { return s_kind == GNSS_RX_UM98X ? um980_port(&s_um) : 0u; }
+
 const char *gnss_rx_state_name(void)
 {
     if (s_kind == GNSS_RX_F9P) return f9p_state_name(f9p_state(&s_f9p));

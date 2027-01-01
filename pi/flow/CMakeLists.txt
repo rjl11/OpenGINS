@@ -2,7 +2,7 @@
 # OS packages (libopencv-dev, libcamera-dev); see README.md.
 #
 #   cmake -S pi/flow -B pi/flow/build -G Ninja && ninja -C pi/flow/build
-#   pi/flow/build/test_flow && pi/flow/build/test_tfluna && pi/flow/build/test_tm171
+#   pi/flow/build/test_flow && pi/flow/build/test_tfluna && pi/flow/build/test_tm171 && pi/flow/build/test_auto_exposure
 cmake_minimum_required(VERSION 3.16)
 project(opengins_flow CXX)
 
@@ -87,7 +87,11 @@ target_link_libraries(test_tfluna PRIVATE tfluna_core)
 add_executable(test_tm171 tests/test_tm171.cpp)
 target_link_libraries(test_tm171 PRIVATE tm171_core)
 
+add_executable(test_auto_exposure tests/test_auto_exposure.cpp)
+target_include_directories(test_auto_exposure PRIVATE src)
+
 enable_testing()
 add_test(NAME test_flow COMMAND test_flow)
 add_test(NAME test_tfluna COMMAND test_tfluna)
 add_test(NAME test_tm171 COMMAND test_tm171)
+add_test(NAME test_auto_exposure COMMAND test_auto_exposure)

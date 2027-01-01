@@ -89,7 +89,6 @@ add_subdirectory(drivers/ism330dhcx)
 add_subdirectory(drivers/tfluna)
 add_subdirectory(drivers/inslib)
 add_subdirectory(drivers/pulse_in)
-add_subdirectory(drivers/flow_io)
 add_subdirectory(drivers/w5500)
 add_subdirectory(drivers/sd_card)
 
@@ -158,6 +157,7 @@ target_include_directories(app PRIVATE
     core/drivers/tm210
     core/drivers/um980
     core/drivers/ublox_f9p
+    ../common # flow_link.h
 )
 
 # Firmware version for /status.json and the USB banner: git describe and the
@@ -442,7 +442,6 @@ target_link_libraries(app PRIVATE
     tfluna
     inslib
     pulse_in
-    flow_io
     sd_card
     pico_rand
     pico_unique_id
@@ -464,7 +463,7 @@ pico_add_linker_script_override_path(app ${CMAKE_CURRENT_LIST_DIR}/link
 # faster from flash; -Os is smaller still (118 KB) but much slower. The core 1
 # filter path stays at -O3 (it runs from SRAM; INSLIB itself is -O2,
 # drivers/inslib), and so do the drivers with DMA or timestamping ISRs
-# (uart_dma, pulse_in, flow_io, port, bmp581: at -Os bmp581_irq0() called
+# (uart_dma, pulse_in, port, bmp581: at -Os bmp581_irq0() called
 # gpio_get_irq_event_mask() out of line, from flash, which
 # tools/check_ram_path.py caught). The SDK, lwIP, BTstack and CYW43 code keep
 # the build type's flags. A source file's options come after the target's on
@@ -503,8 +502,8 @@ target_compile_definitions(app PRIVATE CFG_TUD_CDC_TX_BUFSIZE=4096)
 target_compile_definitions(app PRIVATE PICO_STDIO_USB_STDOUT_TIMEOUT_US=1000)
 
 # Shared IRQ handler slots: the SDK default (6 with stdio_usb) is used up by
-# USB, CYW43 and the GPIO raw handlers (PPS, BMP581 INT, the speed inputs,
-# the camera strobe); a hard assert at boot otherwise.
+# USB, CYW43 and the GPIO raw handlers (PPS, BMP581 INT, the speed inputs);
+# a hard assert at boot otherwise.
 target_compile_definitions(app PRIVATE PICO_MAX_SHARED_IRQ_HANDLERS=12)
 
 pico_add_extra_outputs(app)

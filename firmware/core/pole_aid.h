@@ -13,17 +13,19 @@
  *     GNSS antenna then moves on a sphere around a fixed point, which makes
  *     roll, pitch, the gyro bias and, with RTK, the yaw observable.
  *  3. A yaw fix per planted episode: the antenna fixes against the antenna
- *     offsets from the tip that the INS attitude predicts, p_i = t + Rz(dpsi)
- *     a_i, solved linearly for (t, cos dpsi, sin dpsi). Works from any yaw
- *     error, unlike the filter's small-angle update (track matching after
- *     Chen et al., GPS Solutions 2020).
+ *     offsets from the tip, p_i = t + Rz(dpsi) a_i, solved linearly for
+ *     (t, cos dpsi, sin dpsi). a_i comes from the attitude integrated from
+ *     the gyro alone since the episode began, so the filter turning its yaw
+ *     meanwhile can't distort it; the result is then referred to the INS yaw
+ *     at the end. Works from any yaw error, unlike the filter's small-angle
+ *     update (track matching after Chen et al., GPS Solutions 2020).
  *  4. A magnetometer trust gate: field strength and dip against the WMM while
  *     the attitude varies, and the heading against the INS once its yaw is
  *     known. The magnetometer reaches INSLIB only while trusted.
  *  5. Per planted episode, the sums for learning the pole axis in the IMU
- *     frame (pole_mount_fit.h, on core 0): the same RTK fixes against an
- *     attitude integrated from the gyro alone since the episode began, so
- *     the tip constraint (fed with the axis in use) can't bend it.
+ *     frame (pole_mount_fit.h, on core 0): the same RTK fixes against the
+ *     same gyro-only attitude, so the tip constraint (fed with the axis in
+ *     use) can't bend it.
  *
  * Plain C for core 1 (placed in SRAM by firmware/link/default_text_excludes.incl);
  * host test firmware/tools/test_pole_aid.c. Rotation matrices are body to NED,
@@ -48,7 +50,7 @@
 typedef struct {
     uint16_t n;            /* fixes                                         */
     uint16_t pad;
-    float    dpsi;         /* the episode's yaw fit (true = INS + dpsi) [rad] */
+    float    dpsi;         /* the episode's yaw fit (true = gyro-only + dpsi) [rad] */
     float    twist_deg;    /* rotation about the pole axis, max - min       */
     float    sp[2];        /* sum p_i                                       */
     float    sg[2][3];     /* sum G_i                                       */
@@ -111,6 +113,7 @@ typedef struct {
     float fit_max_rms_m;
     float fit_max_scale_err;
     float fit_min_sd_deg;
+    float fit_corr;        /* variance inflation for correlated RTK errors  */
     float mag_norm_tol;    /* fraction                                      */
     float mag_dip_tol_deg;
     float mag_tilt_range_deg, mag_yaw_range_deg;
@@ -145,7 +148,8 @@ typedef struct {
 
     /* Attitude ring for the fit (time of validity of the GNSS fixes). */
     uint64_t att_t[POLE_ATT_N];
-    float    att_R[POLE_ATT_N][9];
+    float    att_q[POLE_ATT_N][4]; /* gyro-only while planted (qg)          */
+    float    ins_R[9];          /* the INS's at the newest entry            */
     uint8_t  att_i, att_n;
     uint64_t att_next_us;
 
@@ -159,12 +163,11 @@ typedef struct {
     bool     yaw_ready;
     float    yaw_dpsi, yaw_sd;
 
-    /* Pole-axis sums (item 5): attitude from the gyro alone while planted,
-     * re-synced to the INS between episodes. */
+    /* Attitude from the gyro alone while planted, re-synced to the INS
+     * between episodes; and the pole-axis sums (item 5). */
     float    qg[4];             /* body to NED, w x y z                     */
     bool     qg_ok;
     bool     qg_resync;         /* take the INS attitude at the next pole_aid_att() */
-    float    att_q[POLE_ATT_N][4];
     float    twist, twist_min, twist_max;
     pole_episode_t ep;
     pole_episode_t ep_out;
@@ -195,12 +198,12 @@ void pole_aid_set_geometry(pole_aid_t *p, bool active, const float tip_b[3], con
 
 /* One IMU sample: specific force and rate (body FRD; the rate with the
  * calibration and the INS bias applied when known: it is also integrated
- * for item 5), dt, and the INS's predicted tip velocity (NED) or NULL while
+ * for the fits), dt, and the INS's predicted tip velocity (NED) or NULL while
  * the INS isn't ready. Returns whether the tip counts as planted. */
 bool pole_aid_imu(pole_aid_t *p, float dt, const float f[3], const float w[3], const float *v_tip_n);
 
-/* The INS attitude at t (kept at 100 Hz for the fit). Also the start of the
- * gyro-only attitude of item 5 while not planted. */
+/* The INS attitude at t (100 Hz): the start of the gyro-only attitude while
+ * not planted, and what the yaw fix is referred to at the end. */
 void pole_aid_att(pole_aid_t *p, uint64_t t_us, const float R[9]);
 
 /* True once per latch: the caller latches the tip (its INS position + R l)

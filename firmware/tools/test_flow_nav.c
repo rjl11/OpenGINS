@@ -5,7 +5,7 @@
  * the signs of the rotation correction are checked against geometry, not
  * against flow_nav's own equations. Build and run on any host with a C
  * compiler:
- *   gcc -O2 -Wall -Wextra -I firmware/app -I firmware/drivers/flow_io -I common \
+ *   gcc -O2 -Wall -Wextra -I firmware/app -I common \
  *       firmware/core/flow_nav.c firmware/tools/test_flow_nav.c -o /tmp/t -lm && /tmp/t
  */
 #include <math.h>

@@ -25,10 +25,12 @@ All in [`firmware/app/board_pins.h`](../firmware/app/board_pins.h):
 
 | Pico | UM980 / UM982 module | simpleRTK2B Budget |
 |---|---|---|
-| GP4, UART1 TX | COM1 RX | UART1 RX (RX1) |
-| GP5, UART1 RX | COM1 TX | UART1 TX (TX1) |
+| GP4, UART1 TX | COM1 RX (or COM2 / COM3) | UART1 RX (RX1) |
+| GP5, UART1 RX | COM1 TX (the same port) | UART1 TX (TX1) |
 | GP6, GPIO in | PPS | TIMEPULSE (TPS) |
 | GND | GND | GND |
+
+Unicore modules bring out different ports: on some the USB-C is COM3 and the pins are COM1 and COM2, on others the USB-C is COM1 and the connectors are COM2 and COM3. The firmware finds the port it is wired to at boot and puts its logs there; the console's `GNSS` line shows it ("on its COM3").
 
 The receiver's own USB stays free for a PC (COM3 on the UM98x module). Check that the receiver's TX and time pulse swing 3.3 V, not 5 V, before wiring them to the Pico (on the simpleRTK2B, IOREF at 3.3 V).
 
@@ -49,7 +51,7 @@ No receiver port is ever locked (`CONFIG RXTYPE` on the UM98x is never sent: it 
 | Mode | `MODE ROVER SURVEY`, `PVTALG MULTI`, `PSRVELDRPOS DISABLE`, `RTK MMPL 1` |
 | Heading (UM982 dual) | `HEADING VARIABLELENGTH`, `UNIHEADINGB` at 20 Hz |
 | Ports | COM1, COM2, COM3 at 460800 |
-| Logs on COM1 | `BESTNAVB` 20 Hz (the filter's input), `STADOPB` 1 Hz (HDOP), `GPGSA` / `GPGSV` 1 Hz (passed on to SW Maps) |
+| Logs on the port the Pico is on | `BESTNAVB` 20 Hz (the filter's input), `STADOPB` 1 Hz (HDOP), `GPGSA` / `GPGSV` 1 Hz (passed on to SW Maps) |
 | PPS | 1 Hz, rising edge, 100 ms, only once time is valid |
 
 The reasons for each are in [plans/gnss-um98x-config.md](../plans/gnss-um98x-config.md), "Target configuration".

@@ -4,16 +4,39 @@
 
 On a survey pole the output is the pole tip, not the antenna: the ground point `ant_height_m` below the antenna along the body down axis (`firmware/core/ground_point.c`, [web-config-server.md](web-config-server.md), version 5 settings). It follows the tilt only while the INS attitude is good, a 2° gate on the down axis's 1-sigma ([inslib-nav-suite.md](inslib-nav-suite.md), output table). With one antenna the pole has no heading source of its own: the course over ground is not its heading, so INSLIB's `automotive_mode` is off on the pole platform ([gnss-um98x-config.md](gnss-um98x-config.md)). Without help the yaw converges only slowly while walking, and the ground point stays "straight down" until it does.
 
-Two papers in `docs/survey-pole/` show how commercial and research tilt-RTK poles solve this:
+The sources are in `docs/survey-pole/` (private repo only). Three papers show how commercial and research tilt-RTK poles solve this:
 
 - Luo, Schaufler, Carrera, Celebi, *High-Precision RTK Positioning with Calibration-Free Tilt Compensation*, FIG 2018 (`docs/survey-pole/TS04E_luo_schaufler_et_al_9407.pdf`): the Leica GS18 T. INS with GNSS position and velocity, no magnetometer, tilt compensation switched on and off by a 2° attitude-uncertainty gate, about 10 s to get there "under normal conditions with sufficient movements".
-- Ai, Chen, Niu, *All-in-One Initialization of MEMS-INS for Tilt-Compensated GNSS RTK Receivers*, IEEE TIM 2026 (`docs/survey-pole/All-in-One_Initialization_of_MEMS-INS_for_Tilt-Compensated_GNSS_RTK_Receivers.pdf`): swing the pole with its tip on a fixed point. The tip doesn't move, so its specific force is gravity (eq. 14) and its velocity is zero (eq. 3); in an EKF that gives roll, pitch, gyro and accelerometer errors and the velocity in about 80 s of a set swing. Heading comes from GNSS by matching the INS and GNSS tracks (Chen et al., GPS Solutions 2020).
+- Ai, Chen, Niu, *All-in-One Initialization of MEMS-INS for Tilt-Compensated GNSS RTK Receivers*, IEEE TIM 2026 (`docs/survey-pole/All-in-One_Initialization_of_MEMS-INS_for_Tilt-Compensated_GNSS_RTK_Receivers.pdf`): swing the pole with its tip on a fixed point. The tip doesn't move, so its specific force is gravity (eq. 14) and its velocity is zero (eq. 3); in an EKF that gives roll, pitch, gyro and accelerometer errors and the velocity in about 80 s of a set swing. Heading comes from GNSS by matching the INS and GNSS tracks (the next paper).
+- Chen, Lin, Guo, Niu, *Rapid and accurate initial alignment of the low-cost MEMS IMU chip dedicated for tilted RTK receiver*, GPS Solutions 24:119, 2020 (`docs/survey-pole/Chen2020_Article_RapidAndAccurateInitialAlignme.pdf`): the basis of item 3. Tip fixed, the antenna track from the gyro attitude and the pole length alone, heading from the angle to the RTK track. Details under "What the literature says".
 
 Without a rod, a lidar can set the pole length instead; the aiding below is then off ([rodless-pole.md](rodless-pole.md)).
 
 The user doesn't want a set swing at every start (decision 2026-11-16). The firmware uses the small sways that happen anyway while a point is observed, walking, and the magnetometer only when its readings look right. A deliberate swing still works and only makes it faster.
 
 Status: built and host-tested 2026-11-16 (the learned pole axis, item 5, too), not yet run on a pole. Every threshold below is an estimate, not yet measured.
+
+## What the literature says about heading
+
+Added 2026-12-25. **No source found tests a heading from small natural sways alone**, which is what this design relies on; all of them use a deliberate motion or walking.
+
+| Source (`docs/survey-pole/`) | Motion | Result |
+|---|---|---|
+| Chen et al. 2020 (above) | 3 s still, then one swing in 2–3 s, tip fixed, nominal tilt 15°, 30° or 45°, 2.1 m pole, dollar-level IMU | measured, about 2400 alignments under open sky: 0.49° RMS, 98.2 % within 1.15° |
+| Wuhan University, US 2021/0199438 A1 (`US20210199438A1_Wuhan_heading-initialization-tilt-RTK.pdf`) | pole laid flat to get the gyro bias, then the top shaken with the tip fixed | the same principle as a least-squares fit of rotation and shift; claims 1° in 2 s |
+| Trimble, US 10,788,591 B2 (`US10788591B2_Trimble_heading-of-an-axis.pdf`; continuation US 11,428,823 B2) | antenna moved with the tip fixed | matches the sensor-based **velocity** of the antenna with the GNSS signals |
+| SBG Systems (`SBG_Robust-Single-Antenna-INS-Initialization-for-Low-Dynamic-Applications.pdf`) | ordinary walking, about 1 m/s | Gauss-Newton fit of start attitude, velocity and IMU biases over a 20 s window; with RTK available for 66 % of the samples, mean estimated heading 1-sigma 2.3° |
+| Zechner, TU Wien 2024 (`Zechner_2024_Practical-Evaluation-of-the-Leica-AP20-AutoPole.pdf`), a total-station pole | several patterns at 15–20° tilt | figure eight and circling a tilted pole best; up-down and fast spinning about the pole axis fail; larger tilt (to about 45°) no better |
+| IM19 module guide (`IM19_Product_Integration_Guide_v1.4.1.pdf`) | tip on the ground, 1–2 shakes; once more after a 90° turn when the mounting angle isn't calibrated | specified, not verified: heading 0.5°, start in 1 s (95 %) |
+| Lai et al., NAVIGATION 70(3) (`Lai_2023_navi.584_Low-Cost-Inertial-Aided-Positioning-Pole.pdf`) | walking with zero-velocity updates at the tip | the tip constraint alone doesn't help the heading; it takes GNSS and manoeuvring |
+
+What follows from it:
+
+- **Heading needed** (Chen, appendix): the tip error is `L·sin(tilt)·δψ`. For 2 cm at 2 m: 2.0° at 17° of tilt, 1.15° at 30°. The 2° floor of a single yaw fix (item 3) is therefore not enough alone at 30°.
+- **RTK errors are correlated.** Going from 1 Hz to 10 Hz gave Chen no notable gain in accuracy, only fewer outliers.
+- **Yaw decays while the pole is still**, since only horizontal acceleration makes it observable. On the AP20 a short figure eight before each point cut the stake-out error from about 7 mm to 1–3 mm.
+- **Nothing here gives a direct heading while the pole is carried**; the filter only converges slowly. A windowed fit as SBG's would fill that gap.
+- **Patents:** Google Patents lists the two Trimble patents as active and the Wuhan application as abandoned (looked up 2026-12-25); SBG calls its method patent pending. To be checked by someone qualified before a unit is sold, item 3 included.
 
 ## Design
 
@@ -38,12 +61,12 @@ Side effect, accepted: while the tip is held, INSLIB counts the local position a
 
 ### 3. Yaw fix per planted episode (track matching)
 
-The filter's yaw update is small-angle; with no heading source at all the start yaw can be anything. So each planted episode also gives a direct, linear yaw fix. For every GNSS fix with a horizontal 1-sigma of at most `APP_POLE_FIT_GNSS_SD_MAX_M` (3 cm: RTK), the antenna's offset from the tip as the INS sees it, `a_i = R(t_valid) (l_ant - l_tip)` (attitude from a 100 Hz ring at the fix's time of validity), is paired with the fix. The model `p_i = t + Rz(dpsi) a_i` is linear in `(t_N, t_E, cos dpsi, sin dpsi)`: a 4x4 least-squares solve. At the end of the episode (the pole lifted, or 5 s held) the fit is used when
+The filter's yaw update is small-angle; with no heading source at all the start yaw can be anything. So each planted episode also gives a direct, linear yaw fix. For every GNSS fix with a horizontal 1-sigma of at most `APP_POLE_FIT_GNSS_SD_MAX_M` (3 cm: RTK), the antenna's offset from the tip, `a_i = R(t_valid) (l_ant - l_tip)`, is paired with the fix. The model `p_i = t + Rz(dpsi) a_i` is linear in `(t_N, t_E, cos dpsi, sin dpsi)`: a 4x4 least-squares solve. `R` is integrated from the gyro alone since the start of the episode (100 Hz ring, taken at the fix's time of validity; the same attitude as item 5), so the filter turning its yaw meanwhile can't distort the fit; at the end `dpsi` is referred to the INS yaw of that moment. At the end of the episode (the pole lifted, or 5 s held) the fit is used when
 
 - it has at least 10 fixes and the offsets spread at least 8 cm (else there was too little sway; not counted as a rejection),
 - the residual RMS is at most 2 cm, and `|sqrt(c² + s²) - 1|` at most 0.1 (the tip really stayed put).
 
-Then INSLIB gets one yaw measurement, the INS yaw plus `dpsi`, with the fit's 1-sigma (at least 2°), counted in `n_yaw`. One per episode, so the same data is never fused twice; INSLIB's chi2 gate still judges it. Host test: from 0°, 90°, 170° and -45° of yaw error it returns the error to within 1° (1.7 cm noise, 4° sway); a tip drifting 5 cm/s is rejected.
+Then INSLIB gets one yaw measurement, the INS yaw plus `dpsi`, with the fit's 1-sigma (at least 2°; the variance inflated 10× for correlated RTK errors, `APP_POLE_RTK_CORR`, shared with item 5), counted in `n_yaw`. One per episode, so the same data is never fused twice; INSLIB's chi2 gate still judges it. Host test: from 0°, 90°, 170° and -45° of yaw error it returns the error to within 1° (1.7 cm noise, 4° sway); a tip drifting 5 cm/s is rejected.
 
 ### 4. Magnetometer trust gate
 
@@ -94,6 +117,17 @@ Host test (`test_pole_mount.c`, the whole path through `pole_aid` with an exact 
 
 The INS yaw was off by −60° to +90°.
 
+### Yaw fix: changed 2026-12-25
+
+After comparing `pole_aid.c` with Chen et al. Host-tested (`test_pole_aid.c`), not yet run on a pole.
+
+| Weakness | Host test, before | After |
+|---|---|---|
+| The 1-sigma counted every RTK fix as independent | noise of 1.2 cm correlated over 0.5 s, 100 episodes per sway size, without the 2° floor: the yaw error was 3.5 to 4.0 times the 1-sigma (RMS) | 1.1 to 1.2 times |
+| The fit used the INS attitude, which the filter can turn during the episode | INS yaw moving by 15° in 4.5 s: the fix was 7.7° off and accepted | 1.2° off, as with a steady INS yaw |
+
+In the same test the yaw error itself was 2.5° RMS at 3° x 2.3° of sway, 1.9° at 4° x 3° and 0.9° at 10° x 7.5°: small sways give a usable but rough heading (simulated, the noise model is an assumption). The 0.5 s and the factor 10 are estimates, to be checked against logged RTK fixes of a pole held still.
+
 ### Not done
 
 The gyro and accelerometer scale factors (the other states in the Wuhan EKF): INSLIB has no scale states. The background calibration (`firmware/core/imu_calib*.c`, [imu-auto-calibration.md](imu-auto-calibration.md)) already learns them on the pole from poses and rotations and applies them at boot, so nothing has to be redone at each start.
@@ -110,5 +144,8 @@ The USB status report has a `POLE` line (planted / tip held / moving, the tip fo
 4. Magnetometer: next to a car or a steel facade it should be withheld; in the open, after walking and tilting a while, trusted, with the residual against the INS small.
 5. Ground-point accuracy: the same point measured at 0°, 15° and 30° tilt and from four directions; compare the spread with the Leica figure (about 8 mm at 1° to 2 cm at 30° from attitude alone, at 1.8 m).
 6. Pole axis (item 5): shim the TM210 by a known 2° on the pole. Measure points as usual for a while, then turn the pole once slowly on a point. `CALIB pole` should show a learned tilt of 2° ± 0.3°, and the length within a few centimetres of `ant_height_m`. After a reboot (auto mode) or accept, repeat step 5: the spread over the four directions should drop from about 7 cm to under 1 cm.
+
+7. Natural sway against a deliberate motion (the open question above): from a restart each time, 10 times each, (a) hold the pole as for a measurement, (b) one swing of 15–30° with the tip on the point, (c) a figure eight. Compare the time to the first yaw fit, its spread and 1-sigma, and the yaw it gives against a reference (the bearing between two surveyed points).
+8. Yaw decay: after a good start, hold the pole still on a bipod and note how long `axis_sd_deg` stays under 2; then a short figure eight, and see it recover.
 
 Record with `log on` and `firmware/tools/field_log.py` for replay.

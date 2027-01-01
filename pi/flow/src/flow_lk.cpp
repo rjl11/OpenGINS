@@ -71,7 +71,34 @@ void FlowEstimator::detect(const cv::Mat& img, std::vector<cv::Point2f>& pts)
     cv::goodFeaturesToTrack(img, pts, p_.max_corners, 0.01, 8, cv::noArray(), 7);
 }
 
-bool FlowEstimator::update(const cv::Mat& cur, FlowResult& r)
+// The ray a normalised point of the current frame had in the previous
+// frame's axes.
+static cv::Point2d turn_back(const cv::Matx33d& r, const cv::Point2d& p)
+{
+    const cv::Vec3d q = r * cv::Vec3d(p.x, p.y, 1.0);
+    return {q[0] / q[2], q[1] / q[2]};
+}
+
+// One frame pair: tracking, then the rotation (RotationFn says why in that
+// order), then the displacement, by phase correlation if that fails.
+FlowResult FlowEstimator::pair(const cv::Mat& prev, const cv::Mat& cur, const std::vector<cv::Point2f>& p0,
+                               std::vector<cv::Point2f>* keep, const RotationFn& rotation)
+{
+    track_lk(prev, cur, p0);
+    cv::Matx33d        r_back;
+    const cv::Matx33d* rb = nullptr;
+    cv::Vec3d          dth;
+    if (rotation && rotation(dth.val)) {
+        cv::Rodrigues(dth, r_back);
+        rb = &r_back;
+    }
+    FlowResult r = solve(cur.size(), p0, keep, rb);
+    if (!r.valid && p_.phase_fallback) r = phase(prev, cur, rb);
+    r.derotated = rb != nullptr;
+    return r;
+}
+
+bool FlowEstimator::update(const cv::Mat& cur, FlowResult& r, const RotationFn& rotation)
 {
     cv::Mat prev = prev_;
     prev_ = cur;
@@ -81,22 +108,19 @@ bool FlowEstimator::update(const cv::Mat& cur, FlowResult& r)
     }
     if (static_cast<int>(pts_.size()) < p_.min_keep) detect(prev, pts_);
     std::vector<cv::Point2f> keep;
-    r = track(prev, cur, pts_, &keep);
+    r = pair(prev, cur, pts_, &keep, rotation);
     pts_.swap(keep);
-    if (!r.valid && p_.phase_fallback) r = phase(prev, cur);
     return true;
 }
 
-FlowResult FlowEstimator::estimate(const cv::Mat& prev, const cv::Mat& cur)
+FlowResult FlowEstimator::estimate(const cv::Mat& prev, const cv::Mat& cur, const RotationFn& rotation)
 {
     std::vector<cv::Point2f> p0;
     detect(prev, p0);
-    FlowResult r = track(prev, cur, p0, nullptr);
-    if (!r.valid && p_.phase_fallback) r = phase(prev, cur);
-    return r;
+    return pair(prev, cur, p0, nullptr, rotation);
 }
 
-FlowResult FlowEstimator::phase(const cv::Mat& prev, const cv::Mat& cur)
+FlowResult FlowEstimator::phase(const cv::Mat& prev, const cv::Mat& cur, const cv::Matx33d* r_back)
 {
     FlowResult r;
     r.phase = true;
@@ -137,6 +161,7 @@ FlowResult FlowEstimator::phase(const cv::Mat& prev, const cv::Mat& cur)
     const std::vector<cv::Point2f> px = {c, c + cv::Point2f(static_cast<float>(s.x), static_cast<float>(s.y))};
     std::vector<cv::Point2d>       nm;
     intr_.to_normalised(px, nm);
+    if (r_back) nm[1] = turn_back(*r_back, nm[1]);
     r.disp_x = nm[1].x - nm[0].x;
     r.disp_y = nm[1].y - nm[0].y;
     r.stddev = p_.phase_sd_px / resp / std::min(intr_.fx, intr_.fy);
@@ -153,41 +178,41 @@ static double median_inplace(std::vector<double>& v)
     return m;
 }
 
-FlowResult FlowEstimator::track(const cv::Mat& prev, const cv::Mat& cur, const std::vector<cv::Point2f>& p0,
-                                std::vector<cv::Point2f>* keep)
+// p1_ and st_: where each of p0 went in cur. Empty with no features.
+void FlowEstimator::track_lk(const cv::Mat& prev, const cv::Mat& cur, const std::vector<cv::Point2f>& p0)
+{
+    p1_.clear();
+    st_.clear();
+    if (static_cast<int>(p0.size()) < p_.min_tracked) return;
+    // Scaled the darker way, so that nothing is clipped at white.
+    const double   ma = cv::mean(prev)[0], mb = cv::mean(cur)[0];
+    const cv::Mat *a = &prev, *b = &cur;
+    if (ma > 1 && mb > 1 && std::fabs(mb / ma - 1.0) > 0.03) {
+        if (mb < ma) {
+            prev.convertTo(scaled_, CV_8U, mb / ma);
+            a = &scaled_;
+        } else {
+            cur.convertTo(scaled_, CV_8U, ma / mb);
+            b = &scaled_;
+        }
+    }
+    cv::calcOpticalFlowPyrLK(*a, *b, p0, p1_, st_, err_, cv::Size(p_.win, p_.win), p_.levels,
+                             cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 10, 0.03));
+}
+
+FlowResult FlowEstimator::solve(const cv::Size& size, const std::vector<cv::Point2f>& p0,
+                                std::vector<cv::Point2f>* keep, const cv::Matx33d* r_back) const
 {
     FlowResult r;
     if (keep) keep->clear();
-    r.n_tracked = static_cast<int>(p0.size());
-    if (r.n_tracked < p_.min_tracked) return r;
-
-    cv::calcOpticalFlowPyrLK(prev, cur, p0, p1_, st_, err_, cv::Size(p_.win, p_.win), p_.levels,
-                             cv::TermCriteria(cv::TermCriteria::COUNT | cv::TermCriteria::EPS, 10, 0.03));
-
     const float b = static_cast<float>(p_.border_px);
-    const float w = static_cast<float>(cur.cols) - b, h = static_cast<float>(cur.rows) - b;
-    std::vector<int>    idx;
-    std::vector<double> dx, dy;
-    idx.reserve(p0.size());
-    for (size_t i = 0; i < p0.size(); i++) {
+    const float w = static_cast<float>(size.width) - b, h = static_cast<float>(size.height) - b;
+    std::vector<cv::Point2f> a, c;
+    for (size_t i = 0; i < p1_.size(); i++) {
         const cv::Point2f& q = p1_[i];
         if (st_[i] && q.x >= b && q.x < w && q.y >= b && q.y < h) {
-            idx.push_back(static_cast<int>(i));
-            dx.push_back(q.x - p0[i].x);
-            dy.push_back(q.y - p0[i].y);
-        }
-    }
-    r.n_tracked = static_cast<int>(idx.size());
-    if (r.n_tracked < p_.min_tracked) return r;
-
-    // Outliers against the median shift, in pixels (cheap, before undistortion).
-    std::vector<double> sx(dx), sy(dy);
-    const double        mx = median_inplace(sx), my = median_inplace(sy);
-    std::vector<cv::Point2f> a, c;
-    for (size_t k = 0; k < idx.size(); k++) {
-        if (std::max(std::fabs(dx[k] - mx), std::fabs(dy[k] - my)) < p_.outlier_px) {
-            a.push_back(p0[static_cast<size_t>(idx[k])]);
-            c.push_back(p1_[static_cast<size_t>(idx[k])]);
+            a.push_back(p0[i]);
+            c.push_back(q);
         }
     }
     r.n_tracked = static_cast<int>(a.size());
@@ -196,15 +221,38 @@ FlowResult FlowEstimator::track(const cv::Mat& prev, const cv::Mat& cur, const s
     // Displacement in normalised image coordinates. Over flat ground facing
     // the camera, a translation moves every point by the same v*dt/h here,
     // wherever it is in the image (an angle would shrink towards the edges).
+    // A rotation doesn't, so it comes out of each point first.
     std::vector<cv::Point2d> na, nc;
     intr_.to_normalised(a, na);
     intr_.to_normalised(c, nc);
-    std::vector<double> ex(na.size()), ey(na.size());
-    for (size_t k = 0; k < na.size(); k++) {
-        ex[k] = nc[k].x - na[k].x;
-        ey[k] = nc[k].y - na[k].y;
+    if (r_back) {
+        for (cv::Point2d& p : nc) p = turn_back(*r_back, p);
     }
-    std::vector<double> tx(ex), ty(ey);
+    std::vector<double> dx(na.size()), dy(na.size());
+    for (size_t k = 0; k < na.size(); k++) {
+        dx[k] = nc[k].x - na[k].x;
+        dy[k] = nc[k].y - na[k].y;
+    }
+
+    // Outliers against the median. A pixel spans more of the normalised plane
+    // towards the edge of a fisheye (1 + r^2 along the radius).
+    std::vector<double> tx(dx), ty(dy), ex, ey;
+    const double        mx = median_inplace(tx), my = median_inplace(ty);
+    const double        px = p_.outlier_px / std::min(intr_.fx, intr_.fy);
+    std::vector<cv::Point2f> in;
+    for (size_t k = 0; k < na.size(); k++) {
+        const double lim = intr_.fisheye ? px * (1.0 + na[k].dot(na[k])) : px;
+        if (std::max(std::fabs(dx[k] - mx), std::fabs(dy[k] - my)) < lim) {
+            ex.push_back(dx[k]);
+            ey.push_back(dy[k]);
+            in.push_back(c[k]);
+        }
+    }
+    r.n_tracked = static_cast<int>(ex.size());
+    if (r.n_tracked < p_.min_tracked) return r;
+
+    tx = ex;
+    ty = ey;
     r.disp_x = median_inplace(tx);
     r.disp_y = median_inplace(ty);
     // Robust spread (MAD), then the error of the median of n samples.
@@ -215,7 +263,7 @@ FlowResult FlowEstimator::track(const cv::Mat& prev, const cv::Mat& cur, const s
     const double mad = std::max(median_inplace(tx), median_inplace(ty)) * 1.4826;
     r.stddev = mad * 1.2533 / std::sqrt(static_cast<double>(ex.size()));
     r.valid = true;
-    if (keep) *keep = c;
+    if (keep) keep->swap(in);
     return r;
 }
 

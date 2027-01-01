@@ -15,7 +15,7 @@ bitloop:
     out pins, 1            ; one data bit
     jmp x-- bitloop   [6]  ; 8 cycles per bit
 
-; Receive: as drivers/flow_io's flow_uart_rx. A bad stop bit drops the byte
+; Receive: 8N1. A bad stop bit drops the byte
 ; (the link's CRC catches it). The byte is pushed into the top 8 bits of
 ; the FIFO word, so DMA reads it at the FIFO address + 3.
 .program link_uart_rx

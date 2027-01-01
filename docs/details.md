@@ -19,7 +19,7 @@ The top level also carries `board` (the main unit's board: `pico2` in the pair, 
 
 ## GNSS
 
-The receiver on UART1: a UM980 / UM982 (on its COM1) or a ZED-F9P ([gnss.md](gnss.md)).
+The receiver on UART1: a UM980 / UM982 (on its COM1, COM2 or COM3, found at boot) or a ZED-F9P ([gnss.md](gnss.md)).
 
 | Field | Meaning |
 |---|---|

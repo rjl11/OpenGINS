@@ -14,9 +14,10 @@ a{color:var(--acc)}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin-bottom:10px}
 header h1{font-size:18px;margin:0;flex:1}
 .note{color:var(--dim);font-size:12px}
-/* One nav bar on every page; the current page has aria-current. */
-nav.tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:0 0 12px}
-nav.tabs a{display:flex;align-items:center;justify-content:center;min-height:40px;padding:0 4px;border-radius:8px;
+/* One nav bar on every page; the current page has aria-current. A build with
+ * APP_SD_FILES puts the Logs tab where the pages have the "logs" comment. */
+nav.tabs{display:flex;gap:6px;margin:0 0 12px}
+nav.tabs a{flex:1 1 auto;display:flex;align-items:center;justify-content:center;min-height:40px;padding:0 4px;border-radius:8px;
 background:var(--card);border:1px solid var(--line);color:var(--fg);text-decoration:none;font-weight:600;font-size:14px;text-align:center}
 nav.tabs a[aria-current=page]{background:var(--acc);border-color:var(--acc);color:var(--card)}
 main.cards{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(300px,1fr))}

@@ -9,10 +9,12 @@
 #include <string>
 #include <vector>
 
+#include <opencv2/calib3d.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include "flow_link.h"
 #include "flow_lk.hpp"
+#include "frame_source.hpp"
 #include "interval_watch.hpp"
 #include "peer_pick.hpp"
 #include "preview_metrics.hpp"
@@ -86,6 +88,122 @@ static void test_sequence()
         CHECK_NEAR(r.disp_y, dy / k.fy, 2e-4);
     }
     CHECK(est.n_detect() < 15);
+}
+
+// What a fisheye camera over flat ground sees: camera at (x, y) 1 m above it,
+// turned by r (camera axes -> ground axes, both x right, y down, z to the
+// ground). half: texture on the image's right half only.
+static cv::Mat ground_view(const cv::Mat& tex, const flow::Intrinsics& k, int w, int h, double x, double y,
+                           const cv::Matx33d& r, bool half = false)
+{
+    const double         px_m = 300;  // texture pixels per metre
+    static std::vector<cv::Point2d> rays;
+    static double        rays_f = 0;
+    if (rays_f != k.fx || rays.size() != static_cast<size_t>(w * h)) {
+        std::vector<cv::Point2f> px;
+        for (int v = 0; v < h; v++)
+            for (int u = 0; u < w; u++) px.emplace_back(static_cast<float>(u), static_cast<float>(v));
+        k.to_normalised(px, rays);
+        rays_f = k.fx;
+    }
+    cv::Mat map(h, w, CV_32FC2), img;
+    for (int v = 0; v < h; v++) {
+        for (int u = 0; u < w; u++) {
+            const cv::Point2d& p = rays[static_cast<size_t>(v * w + u)];
+            const cv::Vec3d    g = r * cv::Vec3d(p.x, p.y, 1.0);
+            map.at<cv::Point2f>(v, u) = {static_cast<float>(tex.cols / 2 + px_m * (x + g[0] / g[2])),
+                                         static_cast<float>(tex.rows / 2 + px_m * (y + g[1] / g[2]))};
+        }
+    }
+    cv::remap(tex, img, map, cv::noArray(), cv::INTER_CUBIC, cv::BORDER_REFLECT);
+    if (half) img(cv::Rect(0, 0, w / 2, h)).setTo(128);
+    return img;
+}
+
+// A camera moving at v [m/s] and turning at w [rad/s] (camera axes) over flat
+// ground, 100 fps at 320x200: the mean speed error over 20 frame pairs, each
+// seen from a level camera. With and without the rotation given.
+static void turn_error(const cv::Vec2d& v, const cv::Vec3d& w, bool half, bool give, bool phase_only, double err[2])
+{
+    static const cv::Mat tex = texture(2400, 2000, 11);
+    flow::Intrinsics     k = flow::Intrinsics::nominal(320, 200);
+    k.dist = {0, 0, 0, 0};
+    k.fisheye = true;
+    flow::FlowParams fp;
+    if (phase_only) fp.min_tracked = 1000;
+    flow::FlowEstimator est(k, fp);
+    const double        dt = 0.01;
+    double              sum[2] = {0, 0};
+    const int           n = 20;
+    for (int i = 0; i < n; i++) {
+        // Level at the first frame of each pair, so that the truth is exact.
+        cv::Matx33d r1;
+        cv::Rodrigues(w * dt, r1);
+        const double     x = 0.013 * i, y = -0.007 * i;
+        const cv::Mat    a = ground_view(tex, k, 320, 200, x, y, cv::Matx33d::eye(), half);
+        const cv::Mat    b = ground_view(tex, k, 320, 200, x + v[0] * dt, y + v[1] * dt, r1, half);
+        flow::FlowResult r = est.estimate(a, b, [&](double d[3]) {
+            for (int j = 0; j < 3; j++) d[j] = w[j] * dt;
+            return give;
+        });
+        CHECK(r.valid && r.derotated == give && r.phase == phase_only);
+        sum[0] += -r.disp_x / dt;
+        sum[1] += -r.disp_y / dt;
+    }
+    err[0] = sum[0] / n - v[0];
+    err[1] = sum[1] / n - v[1];
+}
+
+static void test_rotation()
+{
+    struct Case {
+        cv::Vec2d v;
+        cv::Vec3d w;
+        bool      half;
+    };
+    const Case cases[] = {
+        {{0, 0}, {0, 0, 0.4}, false},      {{0, 0}, {0, 0, 0.4}, true},  {{0, 0}, {0.3, 0, 0}, false},
+        {{0, 0}, {0, 0.3, 0}, false},      {{0, 0}, {0, -0.3, 0}, true}, {{1.0, -3.0}, {0, 0, 0.4}, false},
+        {{1.0, -3.0}, {0.2, -0.1, 0.4}, true}, {{0, -5.0}, {0, 0, 0}, false},
+    };
+    for (const Case& c : cases) {
+        double e[2];
+        turn_error(c.v, c.w, c.half, true, false, e);
+        std::printf("turning %.1f %.1f %.1f rad/s at %.1f %.1f m/s%s: error %+.4f %+.4f m/s\n", c.w[0], c.w[1],
+                    c.w[2], c.v[0], c.v[1], c.half ? ", half the image" : "", e[0], e[1]);
+        CHECK(std::hypot(e[0], e[1]) < 0.02);
+    }
+    // The case is a real one: without the rotation the same yaw reads as speed.
+    double e[2];
+    turn_error({0, 0}, {0, 0, 0.4}, true, false, false, e);
+    CHECK(std::hypot(e[0], e[1]) > 0.08);
+    // Phase correlation takes the rotation too (roll and pitch; it sees only
+    // the image centre).
+    turn_error({0.5, 0}, {0.3, 0.2, 0}, false, true, true, e);
+    std::printf("turning, phase correlation: error %+.4f %+.4f m/s\n", e[0], e[1]);
+    CHECK(std::hypot(e[0], e[1]) < 0.05);
+}
+
+// The exposure changed between two frames: the flow stays.
+static void test_brightness()
+{
+    const cv::Mat          tex = texture(800, 560);
+    const flow::Intrinsics k = flow::Intrinsics::nominal(640, 400);
+    flow::FlowEstimator    est(k);
+    for (double gain : {0.5, 0.8, 1.25}) {
+        cv::Mat a = moved(tex, 0, 0), b;
+        a.convertTo(a, CV_8U, 0.7);
+        moved(tex, 3.0, -2.0).convertTo(b, CV_8U, 0.7 * gain);
+        const flow::FlowResult r = est.estimate(a, b);
+        CHECK(r.valid && !r.phase);
+        CHECK_NEAR(r.disp_x, 3.0 / k.fx, 2e-4);
+        CHECK_NEAR(r.disp_y, -2.0 / k.fy, 2e-4);
+    }
+}
+
+static void test_mid_exposure()
+{
+    CHECK(flow::mid_exposure_ns(1'000'000'000, 0.002) == 999'000'000);
 }
 
 static void test_flat()
@@ -360,6 +478,9 @@ int main()
     test_shift(0.4, -0.3);
     test_shift(12.0, 7.0);
     test_sequence();
+    test_rotation();
+    test_brightness();
+    test_mid_exposure();
     test_flat();
     test_phase(0.0, 0.0);
     test_phase(0.4, -0.3);

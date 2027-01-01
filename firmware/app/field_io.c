@@ -4,7 +4,6 @@
 #include <string.h>
 
 #include "board_pins.h"
-#include "flow_io.h"
 #include "flow_nav.h"
 #include "nav_api.h"
 #include "pulse_in.h"
@@ -87,18 +86,15 @@ void field_io_gnss(const um980_nav_t *g)
 /* ---- flow link ---------------------------------------------------------- */
 
 static struct {
-    uint32_t triggers, gaps, strobes, frames;
+    uint32_t frames;
 } s_fw;
 static struct {
-    float triggers_hz, strobes_hz, frames_hz;
-    uint32_t gaps;
+    float frames_hz;
     bool have_last;
     flow_msg_flow_t last;
     bool have_last_cv;
     flow_msg_cam_vel_t last_cv; /* front camera unit (FLOW_MSG_CAM_VEL) */
 } s_fl;
-static flow_io_stats_t s_fst;
-static bool s_link_ok;
 /* Frames that came on USB (field_io_usb_flow), for bench tests. While they
  * come, the unit's settings and heartbeat go back as a "flowcfg <hex>" line
  * once a second (the flow program's --usb mode reads the Pico's output). */
@@ -133,7 +129,7 @@ static void push_flow(const flow_nav_speed_t *sp)
     if (!nav_push_speed(&ns)) s_fs.push_drops++;
 }
 
-/* A good link frame, from the PIO UART, USB or UDP. FLOW_MSG_FLOW is the
+/* A good link frame, from USB or UDP. FLOW_MSG_FLOW is the
  * raw displacement (de-rotated and scaled here), FLOW_MSG_CAM_VEL the front
  * camera unit's own velocity. */
 static field_io_imu_batch_fn s_imu_batch_fn;
@@ -171,12 +167,6 @@ void field_io_init(void)
     };
     speed_ppm_init(&s_ppm, &sc);
 
-    const flow_io_config_t fc = {
-        .rx_pin = PIN_FLOW_RX, .trigger_pin = PIN_FLOW_TRIGGER, .strobe_pin = PIN_FLOW_STROBE,
-        .trigger_hz = APP_FLOW_TRIGGER_HZ, .trigger_us = APP_FLOW_TRIGGER_US, .baud = FLOW_LINK_BAUD,
-    };
-    s_link_ok = flow_io_init(&fc);
-
     const flow_nav_config_t nc = {
         .height_m = APP_FLOW_HEIGHT_M,
         .height_rel_sd = APP_FLOW_HEIGHT_REL_SD,
@@ -194,9 +184,7 @@ void field_io_init(void)
     };
     flow_nav_init(&s_fn, &nc);
     flow_nav_set_clock(&s_fn, s_clock_fn, s_clock_ctx);
-    printf("[field] speed inputs GP%d/GP%d, flow link GP%d %s, trigger GP%d at %u Hz, strobe GP%d\n",
-           PIN_SPEED_A, PIN_SPEED_B, PIN_FLOW_RX, s_link_ok ? "on" : "FAILED (no PIO/DMA free)",
-           PIN_FLOW_TRIGGER, (unsigned)APP_FLOW_TRIGGER_HZ, PIN_FLOW_STROBE);
+    printf("[field] speed inputs GP%d/GP%d\n", PIN_SPEED_A, PIN_SPEED_B);
 }
 
 void field_io_set_clock(flow_nav_clock_fn fn, void *ctx)
@@ -211,7 +199,6 @@ void field_io_apply_settings(const settings_t *s)
     settings_unit_cfg(s, 0, &s_ucfg);
     const bool flow = s->sensor_flow != 0, wheel = s->sensor_wheel != 0;
     if (flow != s_flow_on) {
-        flow_io_set_enabled(flow);
         if (flow) {
             /* Matching and the rings start over: everything in them is from
              * before the switch. */
@@ -256,26 +243,11 @@ bool field_io_poll(uint64_t now)
         s_fs.skipped = o.n_speed_skipped;
     }
 
-    /* While an input is off, whatever is still queued from before the switch
-     * (or a Pi still sending) is dropped. */
+    /* While the input is off, whatever is still queued from before the switch
+     * is dropped. */
     pulse_edge_t e;
     while (pulse_in_pop(&e)) {
         if (s_wheel_on) speed_edge(&e);
-        worked = true;
-    }
-    flow_event_t ev;
-    while (flow_io_pop_event(&ev)) {
-        if (!s_flow_on) continue;
-        if (ev.kind == FLOW_EV_TRIGGER) s_fw.triggers++;
-        else if (ev.kind == FLOW_EV_GAP) s_fw.gaps++;
-        else if (ev.level == 0) s_fw.strobes++; /* falling = exposure start */
-        flow_nav_event(&s_fn, &ev);
-        log_rec_flow_event(&ev);
-        worked = true;
-    }
-    flow_frame_t f;
-    while (flow_io_poll_frame(&f)) {
-        flow_frame(&f);
         worked = true;
     }
     return worked;
@@ -327,14 +299,10 @@ void field_io_roll(uint64_t now)
     s_sp.overflows = ps.overflows;
     memset(&s_sw, 0, sizeof s_sw);
 
-    s_fl.triggers_hz = (float)s_fw.triggers / dt;
-    s_fl.strobes_hz = (float)s_fw.strobes / dt;
     s_fl.frames_hz = (float)s_fw.frames / dt;
-    s_fl.gaps = s_fw.gaps;
     memset(&s_fw, 0, sizeof s_fw);
     s_fs.pushed_hz = (float)s_pushed_win / dt;
     s_pushed_win = 0;
-    flow_io_stats(&s_fst);
 
     if (s_fu.t_last != 0 && now - s_fu.t_last < 3000000u) {
         uint8_t f[FLOW_LINK_UNIT_CFG_FRAME_LEN];
@@ -377,18 +345,14 @@ static void print_speed(void)
 static void print_flow(void)
 {
     if (!s_flow_on) {
-        printf("FLOW  off (settings): no trigger, nothing to INSLIB\n");
+        printf("FLOW  off (settings): nothing to INSLIB\n");
         return;
     }
-    printf("FLOW  trigger %.0f Hz  strobe %.0f Hz  frames %.0f Hz  crc %lu  link %s  camera %.2f m, top %.0f deg,"
+    printf("FLOW  frames %.0f Hz  camera %.2f m, top %.0f deg,"
            " lever %.2f %.2f %.2f m",
-           (double)s_fl.triggers_hz, (double)s_fl.strobes_hz, (double)s_fl.frames_hz,
-           (unsigned long)s_fst.crc_errors, s_link_ok ? "on" : "off", (double)s_fn.cfg.height_m,
+           (double)s_fl.frames_hz, (double)s_fn.cfg.height_m,
            (double)s_fn.cfg.cam_yaw_rad * 57.29578, (double)s_fn.cfg.leverarm_m[0], (double)s_fn.cfg.leverarm_m[1],
            (double)s_fn.cfg.leverarm_m[2]);
-    if (s_fst.rx_overflows || s_fst.event_overflows) {
-        printf("  overflows rx %lu ev %lu", (unsigned long)s_fst.rx_overflows, (unsigned long)s_fst.event_overflows);
-    }
     printf("\n");
     if (s_fl.have_last) {
         const flow_msg_flow_t *m = &s_fl.last;
@@ -414,9 +378,9 @@ static void print_flow(void)
         } else {
             printf(" none yet");
         }
-        printf("  %.0f Hz to INSLIB  %s  used %lu/%lu  timing strobe %lu", (double)s_fs.pushed_hz,
+        printf("  %.0f Hz to INSLIB  %s  used %lu/%lu", (double)s_fs.pushed_hz,
                s_fn.anchored ? "anchored" : ns->untriggered == ns->msgs ? "free-running" : "NOT anchored",
-               (unsigned long)ns->used, (unsigned long)ns->msgs, (unsigned long)ns->strobe_timed);
+               (unsigned long)ns->used, (unsigned long)ns->msgs);
         if (ns->phase) printf("  phase corr %lu", (unsigned long)ns->phase);
         if (ns->untriggered) {
             printf("  free-running %lu (Pi clock", (unsigned long)ns->untriggered);
@@ -476,11 +440,7 @@ void field_io_json(jw_t *w)
 
     jw_obj(w, "flow");
     jw_bool(w, "enabled", s_flow_on);
-    jw_bool(w, "link", s_link_ok);
-    jw_num(w, "trigger_hz", (double)s_fl.triggers_hz, 0);
-    jw_num(w, "strobe_hz", (double)s_fl.strobes_hz, 0);
     jw_num(w, "frames_hz", (double)s_fl.frames_hz, 0);
-    jw_int(w, "crc_errors", s_fst.crc_errors);
     if (s_fl.have_last) {
         jw_int(w, "features", s_fl.last.n_tracked);
         jw_int(w, "flags", s_fl.last.flags);
@@ -509,7 +469,6 @@ void field_io_json(jw_t *w)
     jw_num(w, "speed_hz", (double)s_fs.pushed_hz, 1);
     jw_int(w, "msgs", ns->msgs);
     jw_int(w, "used", ns->used);
-    jw_int(w, "strobe_timed", ns->strobe_timed);
     jw_int(w, "phase", ns->phase);
     jw_int(w, "not_anchored", ns->not_anchored);
     jw_int(w, "untriggered", ns->untriggered);

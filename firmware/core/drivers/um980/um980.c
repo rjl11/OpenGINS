@@ -255,6 +255,7 @@ const char *um980_state_name(um980_state_t s)
 {
     switch (s) {
     case UM980_ST_DETECT:     return "detect";
+    case UM980_ST_PORT:       return "port";
     case UM980_ST_CHECK:      return "check";
     case UM980_ST_PROVISION:  return "provision";
     case UM980_ST_PROVE_RATE: return "prove-rate";
@@ -274,6 +275,7 @@ const char *um980_strerror(int err)
     case UM980_E_SIGNALGROUP: return "CONFIG does not show the target signal group";
     case UM980_E_NOT_SAVED:   return "configuration check failed after SAVECONFIG and RESET";
     case UM980_E_RATE:        return "BESTNAVB is not at 20 Hz";
+    case UM980_E_PORT:        return "could not tell which receiver port this is";
     default:                  return "unknown error";
     }
 }

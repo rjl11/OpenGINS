@@ -31,14 +31,14 @@ GitHub Actions, on each push to `main` and each pull request:
 |---|---|---|
 | Raspberry Pi Pico 2 | Main unit: sensors, filter, SD log, USB | — |
 | Raspberry Pi Pico 2 W | Network coprocessor: Wi-Fi, Bluetooth LE, web page, W5500 | Link to the main unit: UART with RTS/CTS on main GP16–19 (coprocessor GP0–3), a sync line (GP21 → GP4) and its reset (GP20 → `RUN`) |
-| Unicore UM980 or UM982 | GNSS receiver, 20 Hz logs, PPS (to both boards: main GP6, coprocessor GP5 for the NTP server) | UART1 to COM1 (commands, logs and RTCM); USB-C is COM3 for a PC |
+| Unicore UM980 or UM982 | GNSS receiver, 20 Hz logs, PPS (to both boards: main GP6, coprocessor GP5 for the NTP server) | UART1 to COM1, COM2 or COM3, found at boot (commands, logs and RTCM); USB-C for a PC |
 | or u-blox ZED-F9P (simpleRTK2B Budget) | GNSS receiver, single antenna, 10 Hz, time pulse | UART1 to the board's UART1; its USB is left for a PC |
 | TM210 | IMU, 800 Hz raw data (a TM171 takes the same configuration; checked over USB on the bench only, [plans/imu-tm210-config.md](plans/imu-tm210-config.md)) | UART0 at 921600 |
 | or ISM330DHCX (Adafruit breakout) | IMU, 833 Hz, no magnetometer; a cheaper roof IMU, found at boot on the TM210's pins. Written and host-tested, not yet run on hardware ([plans/imu-ism330dhcx.md](plans/imu-ism330dhcx.md)) | I2C0, FIFO interrupt on INT1 |
 | BMP581 | Barometer, 100 Hz | I2C1 |
 | TF-Luna lidar | Survey pole without a rod: measures the pole length (optional) | I2C1 |
 | W5500 Ethernet module | `$PAOGI` and RTCM for AgOpenWeb, the web page, the NTRIP client, the NTP server and the network console (optional) | On the coprocessor: SPI1, GP10–15 |
-| Front camera unit: Raspberry Pi with OV9281 camera, TM171 IMU, TF-Luna | Optical flow and a second IMU (optional) | UDP over Ethernet or Wi-Fi, or USB (a PIO UART input is written but untested) |
+| Front camera unit: Raspberry Pi with OV9281 camera, TM171 IMU, TF-Luna | Optical flow and a second IMU (optional) | UDP over Ethernet or Wi-Fi (USB for bench tests) |
 | Wheel or radar pulse input | Ground speed (optional) | Two speed inputs |
 | microSD card module | Field log without a host (optional; written, not yet run on a card) | On the main unit: SPI1 |
 

@@ -6,7 +6,8 @@
  *
  * Inputs, all with Pico timestamps:
  *  - every IMU sample's gyro (body FRD, calibrated), for the rotation;
- *  - the trigger, gap and strobe events from flow_io;
+ *  - the trigger, gap and strobe events (no source since 2026-12-25: the
+ *    camera unit is on the network only and runs free);
  *  - the attitude from core 1 (roll and pitch tilt the line of sight);
  *  - each FLOW_MSG_FLOW message from the Pi.
  *
@@ -189,7 +190,7 @@ void flow_nav_set_geometry(flow_nav_t *s, float height_m, float cam_yaw_rad, con
 /* Every IMU sample: its time and the calibrated gyro in body FRD [rad/s]. */
 void flow_nav_gyro(flow_nav_t *s, uint64_t t_us, const float gyr_b[3]);
 
-/* Every trigger, gap and strobe event from flow_io. */
+/* Every trigger, gap and strobe event (triggered camera only). */
 void flow_nav_event(flow_nav_t *s, const flow_event_t *e);
 
 /* The latest attitude (core 1 publishes it at 10 Hz). */

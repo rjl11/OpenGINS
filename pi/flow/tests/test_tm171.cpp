@@ -159,6 +159,12 @@ static void test_clock()
     CHECK(n > 2000 && c.jumps() == 0);
     c.map(ts + 5000000u, off_ns);  // a restart
     CHECK(c.jumps() == 1);
+    // A reopened port: over at once, whatever the next timestamp is.
+    CHECK(c.map(ts + 5001250u, off_ns + 1250000) != 0);
+    c.restart();
+    CHECK(c.jumps() == 2);
+    CHECK(c.map(ts + 5002500u, off_ns + 9000000000LL) == 0);
+    CHECK(c.map(ts + 5003750u, off_ns + 9001250000LL) == off_ns + 9001250000LL);
 }
 
 static void test_gyro()
@@ -182,7 +188,7 @@ static void test_gyro()
     CHECK(!h.integral(1000000, 41000000, d));
 }
 
-static void test_derotate()
+static void test_camera_axes()
 {
     // Camera -> body at yaw 0: camera x = body y, camera y = body -x.
     float r[9];
@@ -192,23 +198,27 @@ static void test_derotate()
     CHECK_NEAR(r[0 * 3 + 1], -1, 1e-7);
     CHECK_NEAR(r[2 * 3 + 2], 1, 1e-7);
 
-    // A pure rotation in place: the image moves by the rotation alone
-    // (dx = -dth_c,y, dy = dth_c,x), and the velocity must read zero.
-    const float dt = 0.01f, z = 1.2f;
-    const float rots[3][3] = {{0.004f, 0, 0}, {0, 0.004f, 0}, {0.002f, -0.003f, 0.001f}};
-    for (const auto& dth : rots) {
-        float dc[3];
-        for (int i = 0; i < 3; i++) dc[i] = r[0 * 3 + i] * dth[0] + r[1 * 3 + i] * dth[1] + r[2 * 3 + i] * dth[2];
-        float v[2];
-        derotate(r, -dc[1], dc[0], dth, z, dt, v);
-        CHECK_NEAR(v[0], 0, 1e-6);
-        CHECK_NEAR(v[1], 0, 1e-6);
-    }
+    // A body rotation in camera axes: roll (body x, forward) is about minus
+    // camera y, pitch (body y, right) about camera x, yaw about the optical
+    // axis. What the flow does with it is tested in test_flow.cpp.
+    const float  dt = 0.01f, z = 1.2f;
+    const float  dth[3] = {0.002f, -0.003f, 0.001f};
+    double       dc[3];
+    body_to_cam(r, dth, dc);
+    CHECK_NEAR(dc[0], -0.003, 1e-8);
+    CHECK_NEAR(dc[1], -0.002, 1e-8);
+    CHECK_NEAR(dc[2], 0.001, 1e-8);
+    // The image turned 90 deg: its top looks right, so camera x is body -x.
+    float r90[9];
+    cam_to_body(1.5707963f, r90);
+    body_to_cam(r90, dth, dc);
+    CHECK_NEAR(dc[0], -0.002, 1e-8);
+    CHECK_NEAR(dc[1], 0.003, 1e-8);
+    CHECK_NEAR(dc[2], 0.001, 1e-8);
     // Forward at 2 m/s, no rotation: the ground moves down the image
     // (camera +y), so disp_y = +v dt / z, and camera y velocity is -2.
     float v[2];
-    const float none[3] = {0, 0, 0};
-    derotate(r, 0, 2.0f * dt / z, none, z, dt, v);
+    cam_velocity(0, 2.0f * dt / z, z, dt, v);
     CHECK_NEAR(v[0], 0, 1e-6);
     CHECK_NEAR(v[1], -2.0, 1e-5);
     // Back in body axes that is +2 forward: v_b = r_cb v_cam.
@@ -247,7 +257,7 @@ int main()
     test_objects();
     test_clock();
     test_gyro();
-    test_derotate();
+    test_camera_axes();
     std::printf(fails ? "test_tm171: %d FAILED\n" : "test_tm171: OK\n", fails);
     return fails ? 1 : 0;
 }

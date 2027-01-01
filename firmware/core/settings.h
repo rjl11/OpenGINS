@@ -40,10 +40,13 @@
  * up to the NTP server; the SD log fields took its tail padding) and
  * version 17 (260 bytes, up to the SD file size) and version 18 (264 bytes,
  * up to the raw observation rate; the NTRIP switches took its tail padding)
- * and version 19 (480 bytes, up to the NTRIP password) are read with the
- * newer fields at their defaults.
+ * and version 19 (480 bytes, up to the NTRIP password) and version 20 (484
+ * bytes, up to the network console's port) and version 21 (504 bytes, up to
+ * the Wi-Fi addresses; the upload's switches took its tail padding) and
+ * version 22 (608 bytes, up to the upload's key) are read with the newer
+ * fields at their defaults.
  * (platform_p1 was added without a bump: see there.) */
-#define SETTINGS_VERSION    20
+#define SETTINGS_VERSION    23
 #define SETTINGS_V1_SIZE    140u
 #define SETTINGS_V2_SIZE    160u
 #define SETTINGS_V3_SIZE    164u
@@ -67,6 +70,10 @@
 #define SETTINGS_V18_SIZE   264u
 #define SETTINGS_V18_FIELDS 261u /* where ntrip_on starts: v18's bytes past it are padding */
 #define SETTINGS_V19_SIZE   480u
+#define SETTINGS_V20_SIZE   484u
+#define SETTINGS_V21_SIZE   504u
+#define SETTINGS_V21_FIELDS 502u /* where upl_on starts: v21's bytes past it are padding */
+#define SETTINGS_V22_SIZE   608u
 
 /* settings_t.nmea_rate_hz: the rates allowed, each a divisor of core 1's
  * 10 Hz publish or a multiple of it whose period divides 100 ms
@@ -82,6 +89,16 @@
 #define SETTINGS_NTRIP_MODE_TCP   1 /* a plain TCP stream of RTCM (RTKBase / str2str TCP server) */
 #define SETTINGS_NTRIP_HOST_MAX   63
 #define SETTINGS_NTRIP_STR_MAX    47 /* mount point, user, password */
+
+/* settings_t.upl_* */
+#define SETTINGS_UPL_HOST_MAX 63
+#define SETTINGS_UPL_KEY_LEN  32
+#define SETTINGS_UPL_ASKED    0 /* summaries, and the logs the server asks for */
+#define SETTINGS_UPL_ALL      1 /* every log */
+
+/* settings_t.eth_addr, wifi_addr: where a network's IPv4 address comes from */
+#define SETTINGS_ADDR_STATIC 0
+#define SETTINGS_ADDR_DHCP   1
 
 /* settings_t.height_src: where the INS takes its height from. */
 #define SETTINGS_HEIGHT_AUTO 0 /* by platform: GNSS on a survey pole, else the barometer */
@@ -121,7 +138,7 @@ typedef struct {
      * Applied live; the barometer and the magnetometer restart the filter. */
     uint8_t sensor_baro;         /* BMP581: polled and fed to INSLIB */
     uint8_t sensor_mag;          /* TM210 magnetometer fed to INSLIB */
-    uint8_t sensor_flow;         /* camera trigger, strobe, flow into INSLIB */
+    uint8_t sensor_flow;         /* optical flow into INSLIB */
     uint8_t sensor_wheel;        /* wheel / ground-speed pulse inputs */
 
     /* Version 4. Longest dead reckoning after the last GNSS position, s,
@@ -278,7 +295,49 @@ typedef struct {
      * APP_NET_CONSOLE_PORT. */
     uint8_t net_console;
     uint16_t net_console_port;
+    /* Version 21. Where Ethernet and the Wi-Fi station get their IPv4
+     * address, SETTINGS_ADDR_*: by DHCP, or set here. Ethernet's static ones
+     * are eth_ip .. eth_gw (and eth_dns); with DHCP they are used when nobody
+     * answers. Wi-Fi's are wifi_ip .. wifi_dns (gateway and DNS server
+     * 0.0.0.0 = none). Applied live. Not every unit can do both: use
+     * settings_eth_dhcp() and settings_wifi_static(), which follow
+     * APP_ETH_DHCP and APP_WIFI_STATIC (app_config.h); the page shows only
+     * what the unit can. */
+    uint8_t eth_addr;
+    uint8_t wifi_addr;
+    uint8_t wifi_ip[4];
+    uint8_t wifi_mask[4];
+    uint8_t wifi_gw[4];
+    uint8_t wifi_dns[4];
+    /* Version 22. The upload of the SD logs to the log server (core/upl/,
+     * plans/remote-log-upload.md; only on units with APP_UPLOAD): on (1) or
+     * off; which logs (SETTINGS_UPL_*); the network (as ntrip_net); the
+     * server's port; the rate while logging [kB/s, 0 = no limit]; the status
+     * every this many seconds, 0 = never; the server's name or address; this
+     * unit's key from the server's `admin unit-add`, all zero = none (never
+     * sent back by /config.json). Applied live. upl_on and upl_logs sit in
+     * version 21's tail padding. */
+    uint8_t upl_on;
+    uint8_t upl_logs;
+    uint8_t upl_net;
+    uint16_t upl_port;
+    uint16_t upl_rate_kbs;
+    uint16_t upl_status_s;
+    char upl_host[SETTINGS_UPL_HOST_MAX + 1];
+    uint8_t upl_key[SETTINGS_UPL_KEY_LEN];
+    /* Version 23. The log server over HTTPS (1) or plain HTTP (0). */
+    uint8_t upl_tls;
 } settings_t;
+
+/* A copy without the passwords and the upload key: what may leave the unit,
+ * as the CONFIG record of a log does. New secrets go here too. */
+void settings_public(const settings_t *s, settings_t *out);
+bool settings_upl_key_set(const settings_t *s);
+
+/* True when this unit should ask for its Ethernet address by DHCP / use the
+ * static Wi-Fi address. */
+bool settings_eth_dhcp(const settings_t *s);
+bool settings_wifi_static(const settings_t *s);
 
 /* True when rate_hz is one of SETTINGS_NMEA_RATES. */
 bool settings_nmea_rate_ok(unsigned rate_hz);

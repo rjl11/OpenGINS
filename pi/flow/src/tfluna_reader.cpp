@@ -24,6 +24,17 @@ int64_t Reader::now_ns()
     return static_cast<int64_t>(t.tv_sec) * 1000000000 + t.tv_nsec;
 }
 
+void Reader::check_stop() const
+{
+    if (stop_) throw std::runtime_error("TF-Luna: stopped");
+}
+
+void Reader::set_version(const uint8_t v[3])
+{
+    std::lock_guard<std::mutex> l(mu_);
+    version_ = std::to_string(v[2]) + "." + std::to_string(v[1]) + "." + std::to_string(v[0]);
+}
+
 // Sends a command and waits for its reply (same ID); 3 tries of 300 ms.
 // Data frames read meanwhile are dropped.
 std::vector<uint8_t> Reader::transact(const std::vector<uint8_t>& cmd, uint8_t id)
@@ -35,6 +46,7 @@ std::vector<uint8_t> Reader::transact(const std::vector<uint8_t>& cmd, uint8_t i
         if (!ser_.write_all(cmd.data(), cmd.size())) throw std::runtime_error("TF-Luna: write failed");
         const int64_t until = now_ns() + 300000000;
         while (now_ns() < until) {
+            check_stop();
             const long n = ser_.read_some(b, sizeof b, 50);
             if (n < 0) throw std::runtime_error("TF-Luna: the port went away");
             if (n == 0) continue;
@@ -62,9 +74,18 @@ void Reader::start(const ReaderParams& p)
         if (!log_) throw std::runtime_error("can't write " + p.log_path);
         std::fprintf(log_, "t_mono_s,range_m,amp,temp_c,status\n");
     }
+    p_ = p;
+    stop_ = false;
+    gone_ = false;
+    i2c_mode_ = !p.i2c_dev.empty();
+    where_ = p.port;
+    if (i2c_mode_) {
+        char a[48];
+        std::snprintf(a, sizeof a, " address 0x%02x", p.i2c_addr);
+        where_ = p.i2c_dev + a;
+    }
     try {
-        if (p.i2c_dev.empty()) configure(p);
-        else configure_i2c(p);
+        connect();
     } catch (...) {
         if (log_) {
             std::fclose(log_);
@@ -72,18 +93,40 @@ void Reader::start(const ReaderParams& p)
         }
         throw;
     }
-    stop_ = false;
-    gone_ = false;
-    thread_ = std::thread([this] {
+    thread_ = std::thread([this] { run(); });
+}
+
+void Reader::connect()
+{
+    if (i2c_mode_) configure_i2c(p_);
+    else configure(p_);
+}
+
+void Reader::run()
+{
+    while (!stop_) {
         if (i2c_mode_) loop_i2c();
         else loop();
-    });
+        if (stop_) return;
+        gone_ = true;
+        ser_.close();  // at once, so the device can come back under the same name
+        // A reconnect sets it up again but never writes its flash again.
+        p_.save_settings = false;
+        while (!stop_ && gone_) {
+            for (int i = 0; i < 10 && !stop_; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (stop_) return;
+            try {
+                connect();
+                gone_ = false;
+            } catch (const std::runtime_error&) {
+                ser_.close();  // not back yet
+            }
+        }
+    }
 }
 
 void Reader::configure(const ReaderParams& p)
 {
-    i2c_mode_ = false;
-    where_ = p.port;
     ser_.open(p.port, p.baud);
     byte_ns_ = static_cast<int64_t>(10e9 / p.baud);  // 8N1: 10 bits a byte
 
@@ -96,6 +139,7 @@ void Reader::configure(const ReaderParams& p)
         uint8_t       b[256];
         const int64_t until = now_ns() + 1000000000;
         while (now_ns() < until) {
+            check_stop();
             const long n = ser_.read_some(b, sizeof b, 60);
             if (n < 0) throw std::runtime_error("TF-Luna: " + p.port + " went away");
             if (n == 0) break;
@@ -118,15 +162,15 @@ void Reader::configure_quiet(const ReaderParams& p)
     parser_.accept_replies(true);
     try {
         const auto v = transact(cmd_get_version(), ID_GET_VERSION);
-        if (v.size() >= 3) version_ = std::to_string(v[2]) + "." + std::to_string(v[1]) + "." + std::to_string(v[0]);
+        if (v.size() >= 3) set_version(v.data());
     } catch (const std::runtime_error&) {
         throw std::runtime_error("no answer from a TF-Luna on " + p.port + " at " + std::to_string(p.baud) +
                                  " baud (pin 5 open for UART? TX/RX crossed? 5 V?)");
     }
     {
         const auto r = transact(cmd_sample_freq(static_cast<uint16_t>(p.rate_hz)), ID_SAMPLE_FREQ);
-        rate_hz_ = r.size() >= 2 ? static_cast<unsigned>(r[0] | (r[1] << 8)) : p.rate_hz;
-        if (rate_hz_ == 0) rate_hz_ = p.rate_hz;
+        const unsigned hz = r.size() >= 2 ? static_cast<unsigned>(r[0] | (r[1] << 8)) : 0;
+        rate_hz_ = hz ? hz : p.rate_hz;
     }
     {
         const uint8_t fmt = p.mm ? FMT_9B_MM : FMT_9B_CM;
@@ -164,14 +208,13 @@ void Reader::loop()
     std::vector<Sample> samples;
     std::vector<Reply>  replies;
     uint8_t             b[256];
+    const int64_t       silent_ns = std::max<int64_t>(1000000000, static_cast<int64_t>(3e9 / rate_hz_));
+    int64_t             t_sample = now_ns();
     while (!stop_) {
         const long n = ser_.read_some(b, sizeof b, 200);
-        if (n < 0) {
-            std::lock_guard<std::mutex> l(mu_);
-            stats_.gone = true;
-            gone_ = true;
-            return;
-        }
+        if (n < 0) return;
+        // Silent: on a UART an unplugged sensor gives no error.
+        if (now_ns() - t_sample > silent_ns) return;
         if (n == 0) continue;
         // Taken right after the read returns, as the last byte's arrival
         // (late by the wake-up, and on a USB adapter by its latency).
@@ -179,6 +222,7 @@ void Reader::loop()
         samples.clear();
         replies.clear();
         parser_.feed(b, static_cast<size_t>(n), t, byte_ns_, samples, replies);
+        if (!samples.empty()) t_sample = t;
         {
             // Also with no sample: a stream of bad sums must still show.
             std::lock_guard<std::mutex> l(mu_);
@@ -216,10 +260,6 @@ void Reader::publish(const std::vector<Sample>& samples)
 
 void Reader::configure_i2c(const ReaderParams& p)
 {
-    i2c_mode_ = true;
-    char a[48];
-    std::snprintf(a, sizeof a, " address 0x%02x", p.i2c_addr);
-    where_ = p.i2c_dev + a;
     std::string chip;
     unsigned    line = 0;
     if (p.drdy.empty() || !parse_gpio_spec(p.drdy, chip, line))
@@ -234,10 +274,10 @@ void Reader::configure_i2c(const ReaderParams& p)
     if (std::memcmp(sig, "LUNA", 4) != 0) throw std::runtime_error("the device on " + where_ + " is not a TF-Luna");
     uint8_t v[3];
     if (!i2c_.read(REG_VERSION, v, sizeof v)) throw std::runtime_error("TF-Luna: can't read its version");
-    version_ = std::to_string(v[2]) + "." + std::to_string(v[1]) + "." + std::to_string(v[0]);
+    set_version(v);
     // The manual's change log: I2C needs firmware 1.0.7 or later.
     if (v[2] * 10000 + v[1] * 100 + v[0] < 10007)
-        throw std::runtime_error("TF-Luna firmware " + version_ + " is too old for I2C (1.0.7 or later)");
+        throw std::runtime_error("TF-Luna firmware " + version() + " is too old for I2C (1.0.7 or later)");
 
     // Continuous ranging, on, at the rate; not saved.
     const uint8_t mode = 0, on = 1;
@@ -274,15 +314,10 @@ void Reader::loop_i2c()
         std::lock_guard<std::mutex> l(mu_);
         stats_.*field += 1;
     };
-    auto went_away = [this] {
-        std::lock_guard<std::mutex> l(mu_);
-        stats_.gone = true;
-        gone_ = true;
-    };
     while (!stop_) {
         int64_t   t_edge = 0;
         const int k = drdy_.wait(timeout_ms, t_edge);
-        if (k < 0) return went_away();
+        if (k < 0) return;
         uint8_t r[I2C_DATA_LEN];
         if (k == 0) {
             // No result for 3 intervals: the pin may be stuck high after a
@@ -290,14 +325,14 @@ void Reader::loop_i2c()
             count(&Stats::n_no_drdy);
             if (i2c_.read(REG_DIST, r, sizeof r)) last_ok = now_ns();
             else count(&Stats::n_bus_err);
-            if (now_ns() - last_ok > 1000000000) return went_away();
+            if (now_ns() - last_ok > 1000000000) return;
             continue;
         }
         if (last_edge && t_edge - last_edge > interval_ns * 3 / 2) count(&Stats::n_late);
         last_edge = t_edge;
         if (!i2c_.read(REG_DIST, r, sizeof r)) {
             count(&Stats::n_bus_err);
-            if (now_ns() - last_ok > 1000000000) return went_away();
+            if (now_ns() - last_ok > 1000000000) return;
             continue;
         }
         last_ok = now_ns();
@@ -325,7 +360,7 @@ Stats Reader::take_stats()
     Stats s = stats_;
     // The counts since start carry over.
     stats_ = Stats{};
-    stats_.gone = s.gone;
+    s.gone = gone_;
     stats_.n_bad_sum = s.n_bad_sum;
     stats_.n_bus_err = s.n_bus_err;
     stats_.n_late = s.n_late;

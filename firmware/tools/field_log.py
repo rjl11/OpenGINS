@@ -169,7 +169,7 @@ class Parser:
         return out
 
 
-LOG_NAME = re.compile(r"^LOG(\d{5})\.BIN$", re.IGNORECASE)
+LOG_NAME = re.compile(r"^(?:LOG|SUM)(\d{5})\.BIN$", re.IGNORECASE)
 
 
 def file_records(path, stats):

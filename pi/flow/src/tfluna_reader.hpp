@@ -15,6 +15,9 @@
 // it, and the sample time is the edge's kernel timestamp less half an
 // output interval.
 //
+// A sensor that goes away, or sends nothing for a second (three output
+// intervals at slow rates), is set up again, tried once a second.
+//
 // Sample times are CLOCK_MONOTONIC, the clock the flow's frame times are on
 // (V4L2's CLOCK_BOOTTIME is the same on a board that never suspends).
 // Design: plans/front-camera-unit.md, "Rangefinder: TF-Luna".
@@ -58,7 +61,7 @@ struct Stats {
     // 1.5 intervals apart (results missed), waits of 3 intervals with no
     // edge, and reads whose tick hadn't changed (dropped).
     uint64_t n_bus_err = 0, n_late = 0, n_no_drdy = 0, n_same_tick = 0;
-    bool     gone = false;                        // the port went away
+    bool     gone = false;                        // lost at the moment
     double   mean_m() const { return n_ok ? sum_m / static_cast<double>(n_ok) : 0; }
     double   sd_m() const;
     double   mean_amp() const { return n_ok ? sum_amp / static_cast<double>(n_ok) : 0; }
@@ -77,14 +80,17 @@ public:
     // was switched off.
     void start(const ReaderParams& p);
     void stop();
-    // start() succeeded (until stop()). The thread may have ended since:
-    // see gone().
+    // start() succeeded (until stop()).
     bool running() const { return thread_.joinable(); }
-    // The port went away and the thread ended; no new samples will come.
+    // Lost at the moment; the thread is trying to get it back.
     bool gone() const { return gone_; }
 
     // "major.minor.revision" as the sensor reported it.
-    const std::string& version() const { return version_; }
+    std::string version() const
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        return version_;
+    }
     bool               i2c() const { return i2c_mode_; }
     // The port or bus and address, for messages.
     const std::string& where() const { return where_; }
@@ -106,11 +112,16 @@ private:
     void                 configure_quiet(const ReaderParams& p);  // the part with output off
     std::vector<uint8_t> transact(const std::vector<uint8_t>& cmd, uint8_t id);
     void                 configure_i2c(const ReaderParams& p);
-    void                 loop();
+    void                 connect();   // configure() or configure_i2c(); throws
+    void                 check_stop() const;  // throws when stop() was called
+    void                 set_version(const uint8_t v[3]);
+    void                 loop();      // these two return when the sensor is lost or on stop()
     void                 loop_i2c();
+    void                 run();       // the loop and reconnecting, until stop()
     void                 publish(const std::vector<Sample>& samples);  // buffer, stats, log, callback
 
-    bool              i2c_mode_ = false;
+    ReaderParams      p_;
+    bool              i2c_mode_ = false;  // this and where_: set by start() only
     std::string       where_;
     SerialPort        ser_;
     I2cDevice         i2c_;
@@ -118,8 +129,8 @@ private:
     int64_t           i2c_delay_ns_ = 0;  // edge to the middle of the averaged ranges
     Parser            parser_;
     int64_t           byte_ns_ = 0;
-    std::string       version_;
-    unsigned          rate_hz_ = 0;
+    std::string       version_;  // under mu_
+    std::atomic<unsigned> rate_hz_{0};
     std::FILE*        log_ = nullptr;
     std::thread       thread_;
     std::atomic<bool> stop_{false};

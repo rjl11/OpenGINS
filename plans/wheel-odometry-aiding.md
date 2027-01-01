@@ -80,7 +80,7 @@ It belongs to autosteer: AgOpenGPS reads a wheel-angle sensor (WAS) for its stee
 Tractor signals are 12 V pulse outputs (ISO 11786 is open collector or push-pull into a 12 V system, check per tractor). Each channel: series resistor, reverse-polarity diode and TVS into an optocoupler, its output with a pull-up to 3.3 V on the GPIO. Hall pickups on own tooth rings: 5–12 V supply, open-collector output into the same stage. Never wire a tractor signal straight to a Pico pin.
 
 ## Pins
-Free after the flow plan (GP8, GP10, GP11): **GP12** = input A (Hall pickup, ISO 11786 radar or wheel signal, or encoder channel A), **GP13** = input B (encoder channel B; unused with a single pulse signal). Both have the internal pull-up on (open-collector outputs). GP16–21 stay reserved for the W5500, GP22 is the web switch. Like every pin, they go in `firmware/app/board_pins.h` and the table in [rp2350-feasibility.md](rp2350-feasibility.md).
+Chosen while the flow plan held GP8, GP10 and GP11 (all three are free again since 2026-12-25): **GP12** = input A (Hall pickup, ISO 11786 radar or wheel signal, or encoder channel A), **GP13** = input B (encoder channel B; unused with a single pulse signal). Both have the internal pull-up on (open-collector outputs). GP16–21 stay reserved for the W5500, GP22 is the web switch. Like every pin, they go in `firmware/app/board_pins.h` and the table in [rp2350-feasibility.md](rp2350-feasibility.md).
 
 ## Timing and the core 0 module
 - **Built (2026-11-15):** `firmware/drivers/pulse_in` timestamps every edge, rising and falling, on both inputs with `time_us_64()` in a GPIO interrupt in SRAM, with the level of both inputs after the edge, into a 512-edge ring (0.1 s at 5 kHz). GPIO edge interrupts suffice at a few kHz; a PIO counter is the fallback if a fine encoder needs more.
@@ -108,6 +108,19 @@ Both lines are linear in their unknowns, so they are plain least squares: accumu
 - **ψ** separates from d because its regressor is the speed, not the turn rate. Only learn it when the heading is from the UM982's dual antenna or after long straight runs; a filter heading error looks the same. Otherwise leave the mounting yaw to [imu-auto-calibration.md](imu-auto-calibration.md).
 
 With all four learned, core 0 has the full horizontal velocity at the IMU from the pulses and the gyro, `[k f + c ω_z,  d ω_z + ψ u]`, without any axle position. INSLIB step 1 fuses its magnitude in `m.speed`; step 2 fuses the vector through the body-velocity input with a zero lever arm, since the correction to the IMU point is already done.
+
+### Optional: side slip under lateral load (`K`)
+Added 2026-12-26, no code; to be tested on tractor logs before anything is built into the firmware. The `w` line above assumes the rear axle never slides sideways. Tyres do, a little, whenever they carry a side force: outwards in a turn, downhill on a side slope. [Eagleye](https://github.com/MapIV/eagleye) (MapIV, BSD-3-Clause, `slip_coefficient.cpp`) models the slip angle on road cars as a coefficient times the lateral acceleration (speed × yaw rate) and fits it in curves from GNSS course against heading. The same idea as one more linear term:
+
+    w = d · ω_z + ψ · u − K · u · f_y        f_y: lateral specific force (right positive), K ≥ 0: slip angle per m/s²
+
+- **Specific force, not speed × yaw rate** (our change). The accelerometer's `f_y`, in the vehicle frame and averaged over the same window, holds both the turn (`u · ω_z`) and the side slope (`−g · sin(roll)`), and the tyres react to the sum. Sign check: in a right turn `f_y > 0` and the axle slides left (`w < 0`); with the right side downhill `f_y < 0` and it slides right (`w > 0`). A constant accelerometer bias only shifts ψ.
+- **Size.** Unknown for a tractor. With an illustrative K of 0.005 rad per m/s² at 2 m/s, a 10° side slope (1.7 m/s²) gives 17 mm/s, about 1 m in 60 s; a headland turn (0.66 m/s²) gives 7 mm/s, no more than a 2 cm error in `d`. So the gain, if any, is on side slopes, not in headland turns.
+- **What separates it.** On level ground at one speed `K · u · f_y` looks the same as `d · ω_z`: it takes turns at clearly different speeds, or driving along a side slope. Straight runs both ways along the same slope separate it from ψ, since `f_y` changes sign and ψ doesn't. Without such data K stays at its prior of 0.
+- **Heading source.** Only the UM982's dual-antenna heading will do. A heading from GNSS course follows the direction of travel, so the slip is hidden in it.
+- **Not a constant.** K changes with soil, tyre pressure and load, so it decays like `k`, not like `d`. A pulling implement adds a side force of its own that `f_y` doesn't show; that part stays in the residual.
+- **Use.** The lateral velocity for the body-velocity input becomes `d ω_z + ψ u − K u f_y`. For INSLIB's lateral constraint, see [nhc-zupt-aiding.md](nhc-zupt-aiding.md), step 8.
+- **Keep it only if it earns its place:** fit on some drives, test on others. K must come out positive and similar between drives on the same ground, and lower the `w` residual on slopes and the cross-track error in GNSS-cut replays. Otherwise drop the term and let the lateral sigma cover the slip.
 
 ### Gates (which epochs are used)
 - RTK fixed, GNSS velocity sigma under about 3 cm/s, no recent jump in the solution.
@@ -157,12 +170,12 @@ Develop on the tractor live, and log the raw data of every drive at the same tim
 | BARO | 100 Hz | BMP581 pressure and temperature |
 | NAV | 10 Hz | INSLIB output: attitude, position, velocity, biases, mode |
 | SPEED_EDGES | batches of up to 48 edges, at most 50 ms old | every edge on inputs A and B with both levels |
-| FLOW_EVENT | 100 Hz trigger + strobe edges | camera trigger pulses (and the left-out one), strobe edges |
+| FLOW_EVENT | none since 2026-12-25 (was 100 Hz trigger + strobe edges) | camera trigger pulses (and the left-out one), strobe edges |
 | FLOW_FRAME | camera rate | each Pi flow message with a good CRC, raw, with its arrival time |
 | TIME | 1 Hz | the PPS second on both clocks (Pico time, GPS week and time of week) and the leap seconds |
 | TEXT, START, DROPPED | | status text; log start; bytes lost when the ring was full |
 
-The flow part needs no camera: the trigger runs from boot (100 Hz, `APP_FLOW_TRIGGER_HZ`), and whatever the Pi sends on GP8 is logged. So optical flow is recorded alongside the wheel speed whenever the camera rig is on the tractor. The Pi-side flow program and the frame format are [optical-flow-aiding.md](optical-flow-aiding.md) and `common/flow_link.h`.
+Whatever flow frames the camera unit sends (over the network) are logged. So optical flow is recorded alongside the wheel speed whenever the camera rig is on the tractor. The Pi-side flow program and the frame format are [optical-flow-aiding.md](optical-flow-aiding.md) and `common/flow_link.h`.
 
 `firmware/tools/field_log.py record PORT` turns the log on, saves the raw stream to a file and shows the status text with a rate summary; `summary FILE` and `decode FILE` (one CSV per record type) work on the saved file.
 
@@ -170,7 +183,7 @@ The flow part needs no camera: the trigger runs from boot (100 Hz, `APP_FLOW_TRI
 
 Bench result (2026-11-15, dietpi, no tractor): 54 kB/s, 0 bytes dropped in 60 s (ring peak 7.5 KB of 32 KB), also while `/status.json` was polled 5 times a second; 0 CRC errors; every IMU sample there (no gap over 1.25 ms); trigger pulses 10.000 ms apart with the left-out pulse every 256; inputs A/B driven from SWD (800 edges) all logged, quadrature forward and reverse read correctly; 50 strobe pulses gave 100 edges. Core 0 load 15–19 % with the log off, 26–27 % with it on.
 
-**Driving program for the first drive** (RTK on): straight runs both ways; headland turns left and right; full circles both ways at two speeds; a few standstills of a minute (clean ZUPT data); reversing, if the encoder gives direction; then the same with the camera rig if it is fitted. Note surface and tyre pressures.
+**Driving program for the first drive** (RTK on): straight runs both ways; headland turns left and right; full circles both ways at two speeds; a few standstills of a minute (clean ZUPT data); straight runs both ways along a side slope, at two speeds, if there is one (for the side slip term, with the dual-antenna heading); reversing, if the encoder gives direction; then the same with the camera rig if it is fitted. Note surface and tyre pressures.
 
 ## Steps
 1. Sensor: **decided 2026-11-16**, a coarse Hall pickup on the right rear wheel on input A (see "First sensor"). Count the targets and measure the rear tyre's circumference by rolling, for an expected pulses per metre; measure the rear track and the IMU's position against the right rear wheel with a tape, for the learning check later. The raw pulses-per-metre figure is edge-timed (built 2026-11-16, "First sensor").
@@ -180,6 +193,7 @@ Bench result (2026-11-15, dietpi, no tractor): 54 kB/s, 0 bytes dropped in 60 s 
 5. INSLIB step 1: the learned speed through `m.speed` (no library change). Replay with GNSS cut for 10 s, 30 s and 60 s (`external/INSLIB/tools/replay.c`): lateral constraint only, wheel speed, flow, wheel and flow.
 6. The flash record and the `calib.html` section (pulses per metre).
 7. INSLIB step 2: the body-velocity input with a lever arm, shared with flow.
+8. Optional, host only at first: fit the side slip term `K` on the logs ("Optional: side slip under lateral load") and decide whether to keep it. Needs dual-antenna logs with a side slope, or turns at different speeds.
 
 ## Verification
 - Bench: measured speed within 0.1 % of the generator frequency, from 1 Hz up; edge timestamp jitter under 10 µs. Hall pickup: one rising edge per target.

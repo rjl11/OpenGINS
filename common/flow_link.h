@@ -10,10 +10,10 @@
  * FLOW_LINK_EXAMPLE_UNIT_CFG_HEX and FLOW_LINK_EXAMPLE_IMU_BATCH_HEX below). Design: plans/optical-flow-aiding.md,
  * plans/front-camera-unit.md.
  *
- * Direction: Pi -> Pico on a PIO UART or the Pico's USB port. On the PIO
- * UART the Pico never talks back: it triggers the camera and timestamps the
- * strobe on GPIOs instead. On USB it sends only the "flowcfg <hex>" lines
- * below. Over UDP (the front camera unit on the Pico's W5500 or its Wi-Fi,
+ * Direction: Pi -> Pico over UDP, or on the Pico's USB port for bench tests
+ * (the Pico has no serial flow input and no trigger or strobe pins since
+ * 2026-12-25, so the camera runs free). On USB the Pico sends only the
+ * "flowcfg <hex>" lines below. Over UDP (the front camera unit on the Pico's W5500 or its Wi-Fi,
  * one frame per datagram) the Pico also sends FLOW_MSG_TIME_REQ, and the
  * unit answers each with FLOW_MSG_TIME_RESP: the clock sync that replaces
  * the trigger and strobe wires. Once a second the Pico also sends
@@ -38,7 +38,8 @@
  * A receiver that sees a wrong CRC or an unknown version resynchronises on
  * the next sync pair. An unknown type with a good CRC is skipped.
  *
- * Matching frames to the Pico's exposures: the Pi has no access to the
+ * Matching frames to the Pico's exposures (triggered mode only, which the
+ * Pico's hardware no longer drives): the Pi has no access to the
  * Pico's clock or trigger count. The Pico leaves out one trigger pulse every
  * FLOW_LINK_GAP_PERIOD pulses. The Pi sees the doubled interval in its sensor
  * timestamps and sets FLOW_F_AFTER_GAP on the first frame after it; the Pico
@@ -60,7 +61,7 @@
 #define FLOW_LINK_HEADER_LEN  5u /* sync0, sync1, version, type, len */
 #define FLOW_LINK_CRC_LEN     2u
 #define FLOW_LINK_MAX_PAYLOAD 128u /* FLOW_MSG_IMU_BATCH is the longest, 120 */
-#define FLOW_LINK_BAUD        115200u
+#define FLOW_LINK_BAUD        115200u /* the Pi program's serial default */
 
 /* One trigger left out every this many pulses (see above). */
 #define FLOW_LINK_GAP_PERIOD 256u
@@ -171,7 +172,8 @@ typedef struct {
 /* FLOW_MSG_FLOW payload, byte offsets */
 #define FLOW_MSG_FLOW_LEN 28u
 /* 0  u32 frame_seq     Pi's count of frames received, for the newer frame
- * 4  u32 pi_time_us    Pi sensor timestamp of the newer frame, low 32 bits [us]
+ * 4  u32 pi_time_us    exposure middle of the newer frame on the Pi's clock,
+ *                      low 32 bits [us] (pi/flow/python: its sensor timestamp)
  *                      (times the frame when FLOW_F_TRIGGERED is clear:
  *                      free-running or clock-synced; diagnostics in
  *                      triggered mode, where the Pico uses its strobe times)
@@ -211,7 +213,7 @@ typedef struct {
  * own clock, and scales by its height; the Pico then only moves the velocity
  * to the IMU point, gates and averages it.
  * 0  u32 frame_seq     as in FLOW_MSG_FLOW
- * 4  u32 pi_time_us    unit's timestamp of the newer frame, low 32 bits [us],
+ * 4  u32 pi_time_us    exposure middle of the newer frame, low 32 bits [us],
  *                      the clock of FLOW_MSG_TIME_RESP (timed as FLOW_MSG_FLOW)
  * 8  u32 pi_dt_us      interval between the two frames [us]
  * 12 f32 vel_x_mps     mean velocity of the camera over the ground across the

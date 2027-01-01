@@ -35,7 +35,8 @@
 // build with FLOW_PREVIEW_DEFAULT=OFF only with --preview.
 //
 // Protocol: common/flow_link.h. Design: plans/optical-flow-aiding.md.
-// Same behaviour as python/main.py, which stays as the reference.
+// Began as a port of python/main.py, which stays as the simple reference (no
+// front-unit sensors, no de-rotation, fixed exposure).
 
 #include <algorithm>
 #include <atomic>
@@ -54,14 +55,18 @@
 #include <thread>
 #include <vector>
 
+#include <unistd.h>
+
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
+#include "auto_exposure.hpp"
 #include "flow_link.h"
 #include "flow_lk.hpp"
 #include "interval_watch.hpp"
 #include "frame_source.hpp"
 #include "preview_http.hpp"
+#include "preview_metrics.hpp"
 #include "serial.hpp"
 #include "tfluna_reader.hpp"
 #include "tm171_reader.hpp"
@@ -146,8 +151,10 @@ struct Args {
     int         threads = 1;       // OpenCV worker threads (more only adds overhead here)
     int         width = 320, height = 200;
     double      fps = 100.0;
-    int         exposure_us = 1000;
-    float       gain = 4.0f;
+    int         exposure_us = 1000;     // with auto_exposure the longest, and the first
+    float       gain = 4.0f;            // with auto_exposure the first
+    bool        auto_exposure = true;
+    float       max_gain = 15.9f;
     int         camera = 0;
     bool        triggered = false;
 #ifdef FLOW_WITH_LIBCAMERA
@@ -181,7 +188,8 @@ void usage()
     std::fprintf(stderr,
                  "usage: flow [--port DEV] [--baud N] [--usb] [--udp HOST[:PORT]] [--dry-run] [--frames DIR]\n"
                  "            [--size WxH]\n"
-                 "            [--fps F] [--exposure-us N] [--gain G] [--camera N] [--triggered]\n"
+                 "            [--fps F] [--exposure-us N] [--gain G] [--max-gain G] [--fixed-exposure]\n"
+                 "            [--camera N] [--triggered]\n"
                  "            [--calib FILE.json] [--corners N] [--loop] [--realtime] [--threads N]\n"
                  "            [--v4l2] [--video DEV] [--subdev DEV] [--no-phase] [--phase-min R]\n"
                  "            [--preview | --no-preview] [--preview-port N]\n"
@@ -203,6 +211,10 @@ void usage()
                  "         frames by their sensor timestamps; not with --frames\n"
                  "  --size is the processing size (default 320x200; the sensor runs 640x400)\n"
                  "  --fps is the free-running rate (default 100; ignored when triggered)\n"
+                 "  --exposure-us N: the longest exposure (default 1000), which limits the motion\n"
+                 "         blur. Exposure and then gain (up to --max-gain, default 15.9) follow\n"
+                 "         the brightness, starting from --exposure-us and --gain;\n"
+                 "         --fixed-exposure keeps those two values\n"
                  "  --triggered: camera is in external-trigger mode (set by ov9281_trigger)\n"
                  "  --v4l2: capture through V4L2, not libcamera (ROCK 4SE; run rock4se/setup.sh\n"
                  "          pipeline first); --video / --subdev name the capture node and the\n"
@@ -270,6 +282,8 @@ Args parse(int argc, char** argv)
             } else if (k == "--fps") a.fps = std::stod(val());
             else if (k == "--exposure-us") a.exposure_us = std::stoi(val());
             else if (k == "--gain") a.gain = std::stof(val());
+            else if (k == "--max-gain") a.max_gain = std::stof(val());
+            else if (k == "--fixed-exposure") a.auto_exposure = false;
             else if (k == "--camera") a.camera = std::stoi(val());
             else if (k == "--triggered") a.triggered = true;
             else if (k == "--v4l2") a.v4l2 = true;
@@ -545,8 +559,8 @@ int main(int argc, char** argv)
         const int64_t     k_lidar_half_window_ns =
             lidar.running() ? static_cast<int64_t>(2.5e9 / lidar.rate_hz()) : 0;
         constexpr int64_t k_lidar_hold_ns = 500000000;
-        // The port going away doesn't stop the flow (the range isn't sent
-        // to the Pico yet): said once here, then "PORT GONE" on each 5 s line.
+        // The port going away doesn't stop the flow, and its reader tries to
+        // get it back: said when it changes, and "PORT GONE" on each 5 s line.
         bool lidar_gone_told = false;
 
         // The TM171 (front camera unit): asked for, so not finding it is an
@@ -624,6 +638,14 @@ int main(int argc, char** argv)
                          imu.setup().c_str());
         }
         bool imu_gone_told = false;
+        // A frame the TM171's gyro doesn't cover goes to the Pico as raw
+        // flow, and the Pico takes the rotation out with the roof gyro: wrong
+        // by the cab's rocking on its suspension (about 0.1 rad/s, estimate,
+        // plans/front-camera-unit.md). That goes into its 1-sigma. The error
+        // is much the same in all frames of the Pico's 0.1 s window, which
+        // averages them as independent, hence the root of their number.
+        constexpr double k_cab_rate_sd = 0.1;
+        constexpr double k_pico_window_s = 0.1;
         // TF-Luna 1-sigma for the message (estimate from the manual's
         // +-6 cm accuracy, not measured here).
         constexpr float k_range_sd_m = 0.03f;
@@ -658,6 +680,15 @@ int main(int argc, char** argv)
             }
             cam->start();
         }
+        flow::AutoExposureParams ep;
+        ep.max_us = a.exposure_us;
+        ep.min_us = std::min(ep.min_us, ep.max_us);
+        ep.max_gain = std::clamp(a.max_gain, 1.0f, 15.9f);
+        flow::AutoExposure auto_exp(ep);
+        // A free-running camera that stops delivering frames: give up, so
+        // that systemd starts the program (and the camera) again.
+        constexpr double k_stall_s = 3.0;
+        auto             t_frame = std::chrono::steady_clock::now();
 
         flow::IntervalWatch watch;
         flow::Frame         f, prev;
@@ -677,6 +708,7 @@ int main(int argc, char** argv)
             if (n_phase)
                 std::fprintf(stderr, ", %.0f %% phase corr",
                              100.0 * static_cast<double>(n_phase) / static_cast<double>(n_sent));
+            if (cam) std::fprintf(stderr, ", exposure %d us gain %.1f", f.exposure_us, static_cast<double>(f.gain));
             if (cam) std::fprintf(stderr, ", %llu dropped", static_cast<unsigned long long>(cam->n_dropped()));
             n_write_err = n_send_err.load();
             if (n_write_err) std::fprintf(stderr, ", %llu write errors", static_cast<unsigned long long>(n_write_err));
@@ -738,7 +770,18 @@ int main(int argc, char** argv)
                 if (!ok) break;
             } else {
                 ok = cam->read(f, 1000);
-                if (!ok) continue;  // triggered and no pulse, or a stall
+                const auto now = std::chrono::steady_clock::now();
+                if (!ok) {
+                    const double s = std::chrono::duration<double>(now - t_frame).count();
+                    if (!a.triggered && !g_stop && s > k_stall_s) {
+                        // Stopping a stuck camera may hang: then SIGALRM ends
+                        // the program.
+                        ::alarm(5);
+                        throw std::runtime_error("no frame from the camera for " + std::to_string(s) + " s");
+                    }
+                    continue;  // triggered and no pulse, a bad frame, or a stall
+                }
+                t_frame = now;
             }
             seq++;
             const auto t0 = std::chrono::steady_clock::now();
@@ -768,24 +811,35 @@ int main(int argc, char** argv)
                 }
             }
             // The range at the frame's mid-exposure (not sensor_ns: libcamera
-            // stamps the exposure start, V4L2 the frame end). Recorded frames
+            // stamps the readout's start, V4L2 its end). Recorded frames
             // have made-up times, so they take the newest samples instead.
             flow::tfluna::Range rng;
             if (lidar.running()) {
-                if (lidar.gone() && !lidar_gone_told) {
-                    std::fprintf(stderr, "TF-Luna: %s went away, no more ranges\n", lidar.where().c_str());
-                    lidar_gone_told = true;
+                if (lidar.gone() != lidar_gone_told) {
+                    lidar_gone_told = !lidar_gone_told;
+                    std::fprintf(stderr, "TF-Luna: %s %s\n", lidar.where().c_str(),
+                                 lidar_gone_told ? "went away, no ranges until it is back" : "is back");
                 }
                 const int64_t t = folder ? flow::tfluna::Reader::now_ns() : f.mid_ns;
                 rng = lidar.at(t, k_lidar_half_window_ns, k_lidar_hold_ns);
             }
+            // The camera's rotation between the exposure middles, from the
+            // TM171's gyro: TM171 axes -> body -> camera.
+            const int64_t dmid_ns = have_prev ? f.mid_ns - prev.mid_ns : 0;
+            const auto    rotation = [&](double dth_c[3]) {
+                float dth_m[3], dth[3];
+                if (dmid_ns <= 0 || !imu.rotation(prev.mid_ns, f.mid_ns, dth_m)) return false;
+                flow::tm171::mul3(r_bm, dth_m, dth);
+                flow::tm171::body_to_cam(r_cb, dth, dth_c);
+                return true;
+            };
             flow::FlowResult r;
-            if (est.update(f.grey, r) && have_prev) {
-                const int64_t   dt_ns = f.sensor_ns - prev.sensor_ns;
+            if (est.update(f.grey, r, imu.running() ? flow::RotationFn(rotation) : nullptr) && have_prev) {
+                const int64_t   dt_ns = f.sensor_ns - prev.sensor_ns;  // the trigger's rhythm
                 flow_msg_flow_t m{};
                 m.frame_seq = seq;
-                m.pi_time_us = static_cast<uint32_t>(f.sensor_ns / 1000);
-                m.pi_dt_us = static_cast<uint32_t>(std::max<int64_t>(0, dt_ns / 1000));
+                m.pi_time_us = static_cast<uint32_t>(f.mid_ns / 1000);
+                m.pi_dt_us = static_cast<uint32_t>(std::max<int64_t>(0, dmid_ns / 1000));
                 m.disp_x_rad = static_cast<float>(r.disp_x);
                 m.disp_y_rad = static_cast<float>(r.disp_y);
                 m.stddev_rad = static_cast<float>(r.stddev);
@@ -798,19 +852,17 @@ int main(int argc, char** argv)
                 if (r.phase) m.flags |= FLOW_F_PHASE;
                 if (a.triggered) m.flags |= FLOW_F_TRIGGERED;
 
-                // The front camera unit's own conversion: rotation over the
-                // exposure middles, then the height.
+                // The front camera unit's own conversion: the rotation is out
+                // of the displacement already, then the height.
                 flow_msg_cam_vel_t cv{};
                 bool               use_cv = false;
                 if (imu.running()) {
-                    if (imu.gone() && !imu_gone_told) {
-                        std::fprintf(stderr, "TM171: %s went away, raw flow from now on\n", a.tm171.c_str());
-                        imu_gone_told = true;
+                    if (imu.gone() != imu_gone_told) {
+                        imu_gone_told = !imu_gone_told;
+                        std::fprintf(stderr, "TM171: %s %s\n", a.tm171.c_str(),
+                                     imu_gone_told ? "went away, raw flow until it is back" : "is back");
                     }
-                    float dth_m[3], dth[3];
-                    const int64_t dmid_ns = f.mid_ns - prev.mid_ns;
-                    if (dmid_ns > 0 && imu.rotation(prev.mid_ns, f.mid_ns, dth_m)) {
-                        flow::tm171::mul3(r_bm, dth_m, dth);  // TM171 axes -> body
+                    if (r.derotated) {
                         // The chassis tilt: the TM171's own less its mounting
                         // (small angles).
                         float roll = 0, pitch = 0;
@@ -828,7 +880,7 @@ int main(int argc, char** argv)
                         const float z = ranged ? rng.range_m : height_m / c;
                         const float dt = static_cast<float>(dmid_ns) * 1e-9f;
                         float       v[2];
-                        flow::tm171::derotate(r_cb, m.disp_x_rad, m.disp_y_rad, dth, z, dt, v);
+                        flow::tm171::cam_velocity(m.disp_x_rad, m.disp_y_rad, z, dt, v);
                         cv.frame_seq = m.frame_seq;
                         cv.pi_time_us = m.pi_time_us;
                         cv.pi_dt_us = m.pi_dt_us;
@@ -845,6 +897,9 @@ int main(int argc, char** argv)
                         if (ranged) n_ranged++;
                     } else {
                         n_no_gyro++;
+                        const double dt = std::max(1e-3, static_cast<double>(dmid_ns) * 1e-9);
+                        m.stddev_rad = static_cast<float>(std::hypot(
+                            r.stddev, k_cab_rate_sd * dt * std::sqrt(std::max(1.0, k_pico_window_s / dt))));
                     }
                 }
 
@@ -891,7 +946,7 @@ int main(int argc, char** argv)
                     pv.valid = r.valid;
                     pv.phase = r.phase;
                     pv.exposure_us = f.exposure_us;
-                    pv.gain = a.gain;
+                    pv.gain = cam ? f.gain : a.gain;
                     pv.dropped = cam ? cam->n_dropped() : 0;
                     pv.range_valid = rng.valid;
                     pv.range_held = rng.held;
@@ -899,6 +954,13 @@ int main(int argc, char** argv)
                     pv.range_amp = rng.amp;
                     preview.offer(full ? f.full : f.grey, est.points(), pv);
                 }
+            }
+            if (cam && a.auto_exposure && auto_exp.due(f.sensor_ns)) {
+                const flow::ExposureStats s = flow::exposure_stats(f.grey, flow::AutoExposure::kWhite);
+                int                       us = 0;
+                float                     gain = 0;
+                if (auto_exp.update(f.sensor_ns, s.mean, s.pct_white, f.exposure_us, f.gain, &us, &gain))
+                    cam->set_exposure(us, gain);
             }
             proc_sum_ms += ms;
             proc_max_ms = std::max(proc_max_ms, ms);

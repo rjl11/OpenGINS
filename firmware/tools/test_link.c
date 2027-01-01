@@ -399,6 +399,33 @@ static void test_restart(void)
 }
 
 /* Documents of about 7 KB in pieces while the soak runs, on a noisy wire. */
+/* The peer holds CTS: the block out never finishes and the other half of the
+ * TX buffer fills, so a resend can't be encoded. The timeout must count once
+ * per resend, not on every poll. */
+static void test_stall(void)
+{
+    printf("transmitter held for 2 s\n");
+    uint64_t now = 0;
+    setup(LINK_PROTO_VERSION);
+    run(&now, 1.0);
+    for (int i = 0; i < 1000 && !s_a.block_out; i++) run(&now, 50e-6);
+    CHECK(s_a.block_out);
+    uint32_t rto = s_a.l.st.tx_rto;
+    s_a.release_ns = UINT64_MAX;
+    run(&now, 2.0);
+    rto = s_a.l.st.tx_rto - rto;
+    printf("  %u timeouts\n", rto);
+    CHECK(rto >= 1 && rto <= 10);
+    s_a.release_ns = now;
+    uint32_t mid = s_b.rx.r.rel_bytes;
+    run(&now, 1.0);
+    report("main", &s_a);
+    report("co  ", &s_b);
+    CHECK(s_b.rx.r.rel_bad == 0 && s_a.rx.r.rel_bad == 0);
+    CHECK(s_b.rx.r.rel_bytes > mid + 150000u);
+    CHECK(s_a.l.rto_us == LINK_RTO_US);
+}
+
 static void test_blob(void)
 {
     printf("documents in pieces (link_blob), noisy wire\n");
@@ -572,6 +599,7 @@ int main(void)
     test_clean();
     test_noisy();
     test_restart();
+    test_stall();
     test_blob();
     test_rtcm();
     test_mismatch();

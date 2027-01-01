@@ -37,11 +37,10 @@ The per-module notes (what each module does, its host test, its quirks) are in [
 - `pulse_in`: edge timestamps from the two speed inputs.
 - `sd_card`: a microSD card on SPI1 (`sd_spi.c`: a step-per-call probe, blocking sector access for FatFs, and a non-blocking CMD25 block stream by DMA whose data response and busy are polled) with ChaN's FatFs from `external/fatfs` (vendored, R0.15a; our `ffconf.h` here: exFAT, long names, `f_expand`) through `diskio.c`. No interrupt.
 - `link_pio`: the main unit's UART to the network coprocessor: PIO TX that waits on CTS before each byte, PIO RX into a DMA ring, DMA TX, RTS from the ring's level. No interrupt.
-- `flow_io`: camera trigger PWM, strobe timestamps, receive-only PIO UART for the flow link.
 - `w5500`: register-level WIZnet W5500 driver, UDP sockets, a TCP client socket (the NTRIP client's on a Pico 2 W) and the PHY link, non-blocking send; or socket 0 in MACRAW (raw frames for lwIP). `INTn` serves one UDP socket as an arrival stamp (the NTP server's): a falling-edge GPIO interrupt in SRAM, `w5500_int_irq`. The MACRAW frame layout comes from WIZnet's ioLibrary (`external/ioLibrary_Driver`, reference only).
 - `ap_servers`: the AP's vendored DHCP/DNS servers.
 
-The GPIO raw handlers each take an SDK shared-IRQ slot, so the app raises `PICO_MAX_SHARED_IRQ_HANDLERS` (a hard assert at boot otherwise). The PWM interrupt is exclusive to `flow_io`.
+The GPIO raw handlers each take an SDK shared-IRQ slot, so the app raises `PICO_MAX_SHARED_IRQ_HANDLERS` (a hard assert at boot otherwise).
 
 Each driver in `firmware/drivers/<name>/` (not the three in `core/drivers/`) is a Pico SDK static library with its own `CMakeLists.txt`. The firmware project pulls it in after `pico_sdk_init()` with `add_subdirectory(drivers/<name>)` and `target_link_libraries(app PRIVATE <name>)`. Vendor code is a git submodule in `external/` (FatFs, with no official repository, is a vendored copy: `external/README.md`), compiled into the driver library from its path relative to the driver.
 

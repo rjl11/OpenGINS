@@ -245,7 +245,25 @@ static const float_field_t k_ipv4[] = {
     FF("eth_mask", eth_mask),
     FF("eth_gw", eth_gw),
     FF("eth_dns", eth_dns),
+#if APP_WIFI_STATIC
+    FF("wifi_ip", wifi_ip),
+    FF("wifi_mask", wifi_mask),
+    FF("wifi_gw", wifi_gw),
+    FF("wifi_dns", wifi_dns),
+#endif
 };
+
+/* Where an address comes from: only those this unit has a choice in. */
+#if APP_ETH_DHCP || APP_WIFI_STATIC
+static const float_field_t k_addr[] = {
+#if APP_ETH_DHCP
+    FF("eth_addr", eth_addr),
+#endif
+#if APP_WIFI_STATIC
+    FF("wifi_addr", wifi_addr),
+#endif
+};
+#endif
 
 static bool parse_ipv4(const char *v, uint8_t out[4])
 {
@@ -267,6 +285,89 @@ static bool parse_ipv4(const char *v, uint8_t out[4])
 }
 
 /* Applies one form field to s. NULL, or an error message in err. */
+#if APP_UPLOAD
+/* The log upload's fields, upl_*. */
+static const char *apply_upload(settings_t *s, const char *key, const char *val, char *err, size_t cap)
+{
+    const char *k = key + 4;
+    static const struct { const char *key; uint16_t offset; const char *v[3]; } k_choice[] = {
+        { "on", (uint16_t)offsetof(settings_t, upl_on), { "off", "on", NULL } },
+        { "logs", (uint16_t)offsetof(settings_t, upl_logs), { "asked", "all", NULL } },
+        { "net", (uint16_t)offsetof(settings_t, upl_net), { "auto", "wifi", "ethernet" } },
+        { "tls", (uint16_t)offsetof(settings_t, upl_tls), { "off", "on", NULL } },
+    };
+    for (size_t i = 0; i < sizeof k_choice / sizeof k_choice[0]; i++) {
+        if (strcmp(k, k_choice[i].key) != 0) continue;
+        for (uint8_t v = 0; v < 3 && k_choice[i].v[v] != NULL; v++) {
+            if (strcmp(val, k_choice[i].v[v]) == 0) {
+                *((uint8_t *)s + k_choice[i].offset) = v;
+                return NULL;
+            }
+        }
+        snprintf(err, cap, "%s: not one of its choices", key);
+        return err;
+    }
+    static const struct { const char *key; uint16_t offset, lo, hi; } k_num[] = {
+        { "port", (uint16_t)offsetof(settings_t, upl_port), 1, 65535 },
+        { "rate_kbs", (uint16_t)offsetof(settings_t, upl_rate_kbs), 0, 65535 },
+        { "status_s", (uint16_t)offsetof(settings_t, upl_status_s), 0, 3600 },
+    };
+    for (size_t i = 0; i < sizeof k_num / sizeof k_num[0]; i++) {
+        if (strcmp(k, k_num[i].key) != 0) continue;
+        char *end = (char *)val;
+        const unsigned long x = (*val >= '0' && *val <= '9') ? strtoul(val, &end, 10) : 100000ul;
+        if (*end != '\0' || x < k_num[i].lo || x > k_num[i].hi) {
+            snprintf(err, cap, "%s: %u .. %u", key, k_num[i].lo, k_num[i].hi);
+            return err;
+        }
+        const uint16_t v = (uint16_t)x;
+        memcpy((uint8_t *)s + k_num[i].offset, &v, sizeof v);
+        return NULL;
+    }
+    if (strcmp(k, "host") == 0) {
+        /* It goes into the request's header as it is. */
+        const size_t n = strlen(val);
+        bool ok = n <= SETTINGS_UPL_HOST_MAX;
+        for (size_t i = 0; ok && i < n; i++) {
+            const char c = val[i];
+            ok = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_';
+        }
+        if (!ok) {
+            snprintf(err, cap, "log server: a name or an IPv4 address, without http:// and port");
+            return err;
+        }
+        memset(s->upl_host, 0, sizeof s->upl_host);
+        memcpy(s->upl_host, val, n);
+        return NULL;
+    }
+    if (strcmp(k, "key") == 0) {
+        uint8_t b[SETTINGS_UPL_KEY_LEN] = { 0 };
+        const size_t n = strlen(val);
+        bool ok = n == 0 || n == 2u * sizeof b;
+        for (size_t i = 0; ok && i < n; i++) {
+            const int d = hexval(val[i]);
+            if (d < 0) ok = false;
+            else b[i / 2] = (uint8_t)(b[i / 2] << 4 | d);
+        }
+        if (!ok) {
+            snprintf(err, cap, "log server key: the 64 hex digits admin unit-add printed");
+            return err;
+        }
+        memcpy(s->upl_key, b, sizeof b);
+        return NULL;
+    }
+    snprintf(err, cap, "unknown field %s", key);
+    return err;
+}
+
+static bool upload_changed(const settings_t *a, const settings_t *b)
+{
+    return a->upl_on != b->upl_on || a->upl_logs != b->upl_logs || a->upl_net != b->upl_net ||
+           a->upl_tls != b->upl_tls || a->upl_port != b->upl_port || a->upl_rate_kbs != b->upl_rate_kbs || a->upl_status_s != b->upl_status_s ||
+           strcmp(a->upl_host, b->upl_host) != 0 || memcmp(a->upl_key, b->upl_key, sizeof a->upl_key) != 0;
+}
+#endif
+
 static const char *apply_field(settings_t *s, const char *key, const char *val, char *err,
                                size_t cap)
 {
@@ -289,6 +390,17 @@ static const char *apply_field(settings_t *s, const char *key, const char *val, 
             return NULL;
         }
     }
+#if APP_ETH_DHCP || APP_WIFI_STATIC
+    for (size_t i = 0; i < sizeof k_addr / sizeof k_addr[0]; i++) {
+        if (strcmp(key, k_addr[i].key) == 0) {
+            uint8_t *dst = (uint8_t *)s + k_addr[i].offset;
+            if (strcmp(val, "dhcp") == 0) *dst = SETTINGS_ADDR_DHCP;
+            else if (strcmp(val, "static") == 0) *dst = SETTINGS_ADDR_STATIC;
+            else { snprintf(err, cap, "%s: dhcp or static", key); return err; }
+            return NULL;
+        }
+    }
+#endif
     for (size_t i = 0; i < sizeof k_ipv4 / sizeof k_ipv4[0]; i++) {
         if (strcmp(key, k_ipv4[i].key) == 0) {
             if (!parse_ipv4(val, (uint8_t *)s + k_ipv4[i].offset)) {
@@ -359,6 +471,9 @@ static const char *apply_field(settings_t *s, const char *key, const char *val, 
             return NULL;
         }
     }
+#if APP_UPLOAD
+    if (strncmp(key, "upl_", 4) == 0) return apply_upload(s, key, val, err, cap);
+#endif
     if (strcmp(key, "gnss_raw_obs_hz") == 0) {
         unsigned long x = strcmp(val, "off") == 0 ? 0 : strtoul(val, NULL, 10);
         if (x != 0 && x != 1 && x != 2 && x != 5 && x != 10) {
@@ -563,6 +678,13 @@ static void post_handler(const char *uri, const char *body, size_t len, char *ou
                 return;
             }
         }
+#if APP_UPLOAD
+        /* Anyone in range could send the logs to a server of their own. */
+        if (on_open_ap && upload_changed(&cmd.settings, &s_base)) {
+            *out_len = reply(out, cap, false, "log upload: not over the open access point, use the station network");
+            return;
+        }
+#endif
         const char *bad = settings_validate(&cmd.settings);
         if (bad != NULL) {
             *out_len = reply(out, cap, false, bad);
@@ -716,12 +838,17 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_str(w, "eth_fitted", s->eth_fitted ? "on" : "off");
     const char *rs = rtcm_src_mode_name(s->rtcm_src);
     jw_str(w, "rtcm_src", rs ? rs : "auto");
-    static const char *const k_ip_keys[] = { "eth_ip", "eth_mask", "eth_gw", "eth_dns" };
-    const uint8_t *const ips[] = { s->eth_ip, s->eth_mask, s->eth_gw, s->eth_dns };
-    for (int i = 0; i < 4; i++) {
-        snprintf(t, sizeof t, "%u.%u.%u.%u", ips[i][0], ips[i][1], ips[i][2], ips[i][3]);
-        jw_str(w, k_ip_keys[i], t);
+    for (size_t i = 0; i < sizeof k_ipv4 / sizeof k_ipv4[0]; i++) {
+        const uint8_t *a = (const uint8_t *)s + k_ipv4[i].offset;
+        snprintf(t, sizeof t, "%u.%u.%u.%u", a[0], a[1], a[2], a[3]);
+        jw_str(w, k_ipv4[i].key, t);
     }
+#if APP_ETH_DHCP || APP_WIFI_STATIC
+    for (size_t i = 0; i < sizeof k_addr / sizeof k_addr[0]; i++) {
+        const uint8_t a = *((const uint8_t *)s + k_addr[i].offset);
+        jw_str(w, k_addr[i].key, a == SETTINGS_ADDR_DHCP ? "dhcp" : "static");
+    }
+#endif
     const char *hs = settings_height_src_name(s->height_src);
     jw_str(w, "height_src", hs ? hs : "auto");
     jw_str(w, "antenna", s->antenna_dual ? "dual" : "single");
@@ -741,6 +868,17 @@ static void settings_obj(jw_t *w, const char *key, const settings_t *s)
     jw_str(w, "ntrip_user", s->ntrip_user);
     jw_bool(w, "ntrip_pass_set", s->ntrip_pass[0] != '\0');
     jw_int(w, "ntrip_gga_s", s->ntrip_gga_s);
+#if APP_UPLOAD
+    jw_str(w, "upl_on", s->upl_on ? "on" : "off");
+    jw_str(w, "upl_logs", s->upl_logs == SETTINGS_UPL_ALL ? "all" : "asked");
+    jw_str(w, "upl_net", s->upl_net == 1 ? "wifi" : s->upl_net == 2 ? "ethernet" : "auto");
+    jw_str(w, "upl_host", s->upl_host);
+    jw_str(w, "upl_tls", s->upl_tls ? "on" : "off");
+    jw_int(w, "upl_port", s->upl_port);
+    jw_bool(w, "upl_key_set", settings_upl_key_set(s));
+    jw_int(w, "upl_rate_kbs", s->upl_rate_kbs);
+    jw_int(w, "upl_status_s", s->upl_status_s);
+#endif
     jw_end(w, '}');
 }
 

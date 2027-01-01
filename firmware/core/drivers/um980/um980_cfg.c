@@ -1,6 +1,6 @@
 /*
  * UM980 / UM982 boot state machine: detect, identify (and pick the antenna
- * mode), check, provision. Follows plans/gnss-um98x-config.md. CONFIG RXTYPE
+ * mode), find which receiver port we are on, check, provision. Follows plans/gnss-um98x-config.md. CONFIG RXTYPE
  * is never sent.
  *
  * Reply formats that are not yet confirmed on a UM980 (the plan's open bench
@@ -24,6 +24,10 @@
 #define PROBE_PERIOD_US         1000000u
 #define PROVE_WINDOW_US         2000000u
 #define RUN_SILENCE_US          5000000u
+/* Per port asked in PORT. The reply took up to 196 ms at 115200 (bench). */
+#define PORT_WAIT_US            1000000u
+#define PORT_PASSES             2u
+#define N_PORTS                 3u
 #define MAX_PROVISION_ATTEMPTS  2u
 
 static const unsigned k_bauds[] = {
@@ -144,6 +148,9 @@ enum {
     WHEN_DUAL,      /* UM982 in dual-antenna mode                              */
     WHEN_UM982,     /* UM982 in either mode                                    */
     WHEN_E6HAS,     /* a build that supports CONFIG PPP ENABLE E6-HAS          */
+    WHEN_NOT_COM1,  /* our UART is not on the receiver's COM1; COM2, COM3 follow */
+    WHEN_NOT_COM2,
+    WHEN_NOT_COM3,
 };
 
 /* Provisioning script. */
@@ -157,7 +164,8 @@ typedef enum {
     OP_END
 } op_t;
 
-/* A NULL text on an OP_CMD_OPT step means the mode's signal-group command. */
+/* A NULL text on an OP_CMD_OPT step means the mode's signal-group command.
+ * "COM#" in a text is the receiver port our UART is on (own_port). */
 typedef struct {
     op_t        op;
     const char *text;
@@ -195,19 +203,20 @@ static const script_step_t k_script[] = {
     { OP_CMD,      "CONFIG PPS ENABLE GPS POSITIVE 100000 1000 0 0",   5000, WHEN_ALL  },
     { OP_CMD,      "CONFIG HEADING VARIABLELENGTH",                    5000, WHEN_DUAL },
     /* 4. Baud rates, our own port last. Its reply may come at either rate. */
-    { OP_CMD,      "CONFIG COM2 460800",                               5000, WHEN_ALL  },
-    { OP_CMD,      "CONFIG COM3 460800",                               5000, WHEN_ALL  },
-    { OP_CMD_OPT,  "CONFIG COM1 460800",                               1000, WHEN_ALL  },
+    { OP_CMD,      "CONFIG COM1 460800",                               5000, WHEN_NOT_COM1 },
+    { OP_CMD,      "CONFIG COM2 460800",                               5000, WHEN_NOT_COM2 },
+    { OP_CMD,      "CONFIG COM3 460800",                               5000, WHEN_NOT_COM3 },
+    { OP_CMD_OPT,  "CONFIG COM# 460800",                               1000, WHEN_ALL  },
     { OP_BAUD,     NULL,                                             460800, WHEN_ALL  },
     { OP_WAIT,     NULL,                                                100, WHEN_ALL  },
     { OP_PROBE,    NULL,                                              10000, WHEN_ALL  },
     /* 5. Logs, then save. */
-    { OP_CMD,      "BESTNAVB COM1 0.05",                               5000, WHEN_ALL  },
-    { OP_CMD,      "STADOPB COM1 1",                                   5000, WHEN_ALL  },
-    { OP_CMD,      "UNIHEADINGB COM1 0.05",                            5000, WHEN_DUAL },
-    { OP_CMD,      "GPGSA COM1 1",                                     5000, WHEN_ALL  },
-    { OP_CMD,      "GPGSV COM1 1",                                     5000, WHEN_ALL  },
-    { OP_CMD,      "HWSTATUSB COM1 1",                                 5000, WHEN_ALL  },
+    { OP_CMD,      "BESTNAVB COM# 0.05",                               5000, WHEN_ALL  },
+    { OP_CMD,      "STADOPB COM# 1",                                   5000, WHEN_ALL  },
+    { OP_CMD,      "UNIHEADINGB COM# 0.05",                            5000, WHEN_DUAL },
+    { OP_CMD,      "GPGSA COM# 1",                                     5000, WHEN_ALL  },
+    { OP_CMD,      "GPGSV COM# 1",                                     5000, WHEN_ALL  },
+    { OP_CMD,      "HWSTATUSB COM# 1",                                 5000, WHEN_ALL  },
     { OP_CMD,      "SAVECONFIG",                                      10000, WHEN_ALL  },
     /* 6. Prove that it was saved: restart, then detect and check again. */
     { OP_CMD_OPT,  "RESET",                                            1000, WHEN_ALL  },
@@ -228,6 +237,9 @@ static bool step_applies(const um980_t *g, uint8_t when)
     case WHEN_DUAL:  return g->dual;
     case WHEN_UM982: return g->model == UM980_PRODUCT_UM982;
     case WHEN_E6HAS: return has_e6has(g);
+    case WHEN_NOT_COM1: return g->own_port != 1u;
+    case WHEN_NOT_COM2: return g->own_port != 2u;
+    case WHEN_NOT_COM3: return g->own_port != 3u;
     default:         return true;
     }
 }
@@ -297,6 +309,16 @@ static bool select_mode(um980_t *g)
 }
 
 #define LOG(g, ...) do { if ((g)->cfg.verbose) { printf("[um980] " __VA_ARGS__); printf("\n"); } } while (0)
+
+/* Copies a command text with "COM#" replaced by the port our UART is on. */
+static void own_port_cmd(const um980_t *g, const char *text, char *out, size_t size)
+{
+    snprintf(out, size, "%s", text);
+    char *p = strstr(out, "COM#");
+    if (p != NULL) {
+        p[3] = (char)('0' + g->own_port);
+    }
+}
 
 /* ---- Reply parsing ----------------------------------------------------- */
 
@@ -375,6 +397,12 @@ static bool is_obs_log(const char *name)
     return false;
 }
 
+/* A port name in a log list: the receiver port our UART is on? */
+static bool is_own_port(const um980_t *g, const char *name)
+{
+    return strncmp(name, "COM", 3) == 0 && name[3] == (char)('0' + g->own_port) && name[4] == '\0';
+}
+
 /* UNILOGLIST: "<3" then "< BESTNAVB COM1 0.05" per log. The period is the
  * last token, so a trigger word in between does not matter. */
 static void on_loglist_line(um980_t *g, const char *line)
@@ -407,28 +435,29 @@ static void on_loglist_line(um980_t *g, const char *line)
         g->log_bad = true;
         return;
     }
-    if (strcmp(tok[1], "COM1") == 0 && is_obs_log(tok[0])) {
+    bool own = is_own_port(g, tok[1]);
+    if (own && is_obs_log(tok[0])) {
         g->log_extra++; /* the SD log's, in RAM: not part of the target */
         return;
     }
     float period = strtof(tok[n - 1], NULL);
-    if (strcmp(tok[0], "BESTNAVB") == 0 && strcmp(tok[1], "COM1") == 0 &&
+    if (own && strcmp(tok[0], "BESTNAVB") == 0 &&
         period > 0.049f && period < 0.051f) {
         g->log_seen |= LOG_BIT_BESTNAV;
-    } else if (strcmp(tok[0], "STADOPB") == 0 && strcmp(tok[1], "COM1") == 0 &&
+    } else if (own && strcmp(tok[0], "STADOPB") == 0 &&
                period > 0.99f && period < 1.01f) {
         g->log_seen |= LOG_BIT_STADOP;
-    } else if (g->dual && strcmp(tok[0], "UNIHEADINGB") == 0 && strcmp(tok[1], "COM1") == 0 &&
+    } else if (own && g->dual && strcmp(tok[0], "UNIHEADINGB") == 0 &&
                period > 0.049f && period < 0.051f) {
         g->log_seen |= LOG_BIT_UNIHEADING;
-    } else if (strcmp(tok[0], "GPGSA") == 0 && strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
+    } else if (own && strcmp(tok[0], "GPGSA") == 0 && period > 0.99f && period < 1.01f) {
         g->log_seen |= LOG_BIT_GPGSA;
-    } else if ((strcmp(tok[0], "GPGSV") == 0 || strcmp(tok[0], "GNGSV") == 0) &&
-               strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
+    } else if (own && (strcmp(tok[0], "GPGSV") == 0 || strcmp(tok[0], "GNGSV") == 0) &&
+               period > 0.99f && period < 1.01f) {
         /* With NMEAVERSION V410 the receiver lists "GPGSV COM1 1" as GNGSV
          * (UM982 Build18975, 2026-12-06), so either name counts. */
         g->log_seen |= LOG_BIT_GPGSV;
-    } else if (strcmp(tok[0], "HWSTATUSB") == 0 && strcmp(tok[1], "COM1") == 0 && period > 0.99f && period < 1.01f) {
+    } else if (own && strcmp(tok[0], "HWSTATUSB") == 0 && period > 0.99f && period < 1.01f) {
         g->log_seen |= LOG_BIT_HWSTATUS;
     } else {
         g->log_bad = true;
@@ -451,6 +480,8 @@ void um980_cfg_on_line(um980_t *g, const char *line, uint64_t now)
         on_config_line(g, line);
     } else if (starts_with(line, "#MODE,")) {
         g->mode_ok = strstr(line, "MODE ROVER SURVEY") != NULL;
+    } else if (starts_with(line, "#VERSIONA,")) {
+        g->port_answer = true; /* only the port named in the request gets it */
     } else if (line[0] == '<') {
         on_loglist_line(g, line);
     }
@@ -497,16 +528,16 @@ void um980_set_obs(um980_t *g, unsigned hz)
 /* One command of the observation sequence per call, in RUN. */
 static void obs_step(um980_t *g)
 {
-    if (g->obs_hz_sent == g->obs_hz_want) return;
+    if (g->obs_hz_sent == g->obs_hz_want || g->own_port == 0u) return;
     char line[40];
     const char *log = k_obs_logs[g->obs_pc];
     if (g->obs_hz_want == 0) {
-        snprintf(line, sizeof line, "UNLOG COM1 %s", log);
+        snprintf(line, sizeof line, "UNLOG COM%u %s", (unsigned)g->own_port, log);
     } else if (g->obs_pc == 0) {
         static const char *const k_period[] = { "", "1", "0.5", "", "", "0.2", "", "", "", "", "0.1" };
-        snprintf(line, sizeof line, "%s COM1 %s", log, k_period[g->obs_hz_want]);
+        snprintf(line, sizeof line, "%s COM%u %s", log, (unsigned)g->own_port, k_period[g->obs_hz_want]);
     } else {
-        snprintf(line, sizeof line, "%s COM1 ONCHANGED", log);
+        snprintf(line, sizeof line, "%s COM%u ONCHANGED", log, (unsigned)g->own_port);
     }
     if (!um980_send_line(g, line)) return; /* TX ring full: next call */
     if (++g->obs_pc >= N_OBS_LOGS) {
@@ -519,6 +550,9 @@ static void obs_step(um980_t *g)
 static void enter_detect(um980_t *g, uint64_t now, uint32_t delay_us)
 {
     enter(g, UM980_ST_DETECT);
+    if (!g->proving) {
+        g->own_port = 0; /* the module or its plug may have been changed */
+    }
     g->baud_idx = 0;
     g->deadline_us = now + delay_us;
 }
@@ -542,13 +576,17 @@ static void enter_run(um980_t *g, uint64_t now)
                 um980_send_line(g, line);
             }
         }
+        char line[32];
         if (!g->nmea_listed) {
             /* Provisioned before they joined the target (RAM only). */
-            um980_send_line(g, "GPGSA COM1 1");
-            um980_send_line(g, "GPGSV COM1 1");
+            own_port_cmd(g, "GPGSA COM# 1", line, sizeof line);
+            um980_send_line(g, line);
+            own_port_cmd(g, "GPGSV COM# 1", line, sizeof line);
+            um980_send_line(g, line);
         }
         if (!g->hwstatus_listed) {
-            um980_send_line(g, "HWSTATUSB COM1 1");
+            own_port_cmd(g, "HWSTATUSB COM# 1", line, sizeof line);
+            um980_send_line(g, line);
         }
     }
 }
@@ -699,6 +737,7 @@ static void next_script_step(um980_t *g)
 static void provision_step(um980_t *g, uint64_t now)
 {
     const script_step_t *s = &k_script[g->script_pc];
+    char cmd[64];
     int r;
 
     if (!step_applies(g, s->when)) {
@@ -708,17 +747,19 @@ static void provision_step(um980_t *g, uint64_t now)
 
     switch (s->op) {
     case OP_CMD:
-        r = cmd_step(g, now, s->text, s->ms, CMD_RETRIES);
+        own_port_cmd(g, s->text, cmd, sizeof cmd);
+        r = cmd_step(g, now, cmd, s->ms, CMD_RETRIES);
         if (r > 0) {
             next_script_step(g);
         } else if (r < 0) {
-            LOG(g, "command failed: %s", s->text);
+            LOG(g, "command failed: %s", cmd);
             provision_failed(g, now, UM980_E_COMMAND);
         }
         break;
 
     case OP_CMD_OPT:
-        if (cmd_step(g, now, s->text != NULL ? s->text : g->sg_cmd, s->ms, 1) != 0) {
+        own_port_cmd(g, s->text != NULL ? s->text : g->sg_cmd, cmd, sizeof cmd);
+        if (cmd_step(g, now, cmd, s->ms, 1) != 0) {
             next_script_step(g);
         }
         break;
@@ -773,6 +814,61 @@ static void provision_step(um980_t *g, uint64_t now)
     }
 }
 
+/* The receiver is known, and so is our port on it: check the configuration,
+ * or write it when the baud rate alone shows that it differs. */
+static void enter_check(um980_t *g, uint64_t now)
+{
+    if (g->baud == UM980_TARGET_BAUD) {
+        enter(g, UM980_ST_CHECK);
+    } else if (g->proving) {
+        provision_failed(g, now, UM980_E_NOT_SAVED);
+    } else {
+        enter_provision(g, now);
+    }
+}
+
+/* Which of the receiver's ports our UART is on: modules bring out different
+ * ones. "VERSIONA COMn" is answered on COMn only (seen on both UM982 modules),
+ * so each port is asked for in turn. That writes no setting. A port counts
+ * once it has answered twice in a row, so a late reply to the previous
+ * question can't name the wrong one. script_pc is the port asked for less 1,
+ * retries the passes over all ports. */
+static void port_step(um980_t *g, uint64_t now)
+{
+    unsigned port = g->script_pc + 1u;
+
+    if (g->step == 0) {
+        char line[24];
+        snprintf(line, sizeof line, "VERSIONA COM%u", port);
+        g->port_answer = false;
+        LOG(g, "> %s", line);
+        um980_send_line(g, line);
+        g->step_deadline_us = now + PORT_WAIT_US;
+        g->step = 1;
+    } else if (g->port_answer) {
+        g->step = 0;
+        if (!g->port_seen) {
+            g->port_seen = true;
+            return;
+        }
+        g->own_port = (uint8_t)port;
+        LOG(g, "connected to the receiver's COM%u", port);
+        enter_check(g, now);
+    } else if (now >= g->step_deadline_us) {
+        g->step = 0;
+        g->port_seen = false;
+        if (++g->script_pc >= N_PORTS) {
+            g->script_pc = 0;
+            if (++g->retries >= PORT_PASSES) {
+                /* Nothing is written without knowing the port. */
+                g->last_error = UM980_E_PORT;
+                LOG(g, "error: %s, retrying", um980_strerror(UM980_E_PORT));
+                enter_detect(g, now, DETECT_RETRY_US);
+            }
+        }
+    }
+}
+
 void um980_cfg_step(um980_t *g, uint64_t now)
 {
     int r;
@@ -813,12 +909,11 @@ void um980_cfg_step(um980_t *g, uint64_t now)
                     um980_strerror(UM980_E_UNSUPPORTED));
                 g->degraded = true;
                 enter_run(g, now);
-            } else if (g->baud == UM980_TARGET_BAUD) {
-                enter(g, UM980_ST_CHECK);
-            } else if (g->proving) {
-                provision_failed(g, now, UM980_E_NOT_SAVED);
+            } else if (g->own_port != 0u) {
+                enter_check(g, now); /* proving: still on the same port */
             } else {
-                enter_provision(g, now);
+                enter(g, UM980_ST_PORT);
+                g->port_seen = false;
             }
         } else if (now >= g->step_deadline_us) {
             if (++g->baud_idx >= N_BAUDS) {
@@ -833,6 +928,10 @@ void um980_cfg_step(um980_t *g, uint64_t now)
                 g->step = 1;
             }
         }
+        break;
+
+    case UM980_ST_PORT:
+        port_step(g, now);
         break;
 
     case UM980_ST_CHECK: {
@@ -916,8 +1015,8 @@ void um980_reconfigure(um980_t *g)
 {
     g->provision_attempts = 0;
     g->degraded = false;
-    if (g->sg_cmd == NULL) {
-        /* Not identified yet: the target table is unknown. Detection
+    if (g->sg_cmd == NULL || g->own_port == 0u) {
+        /* Not identified yet: the target or our port is unknown. Detection
          * provisions the receiver if its settings differ. */
         enter_detect(g, port_time_us(), 0);
         return;

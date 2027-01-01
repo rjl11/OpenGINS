@@ -1,6 +1,6 @@
 // TM171 IMU (SYD Dynamics TransducerM, EasyProfile protocol): the packet
 // codec, its Setting object, the clock mapping, the gyro history and the
-// flow de-rotation. No OS calls here, so the host tests use it as is; the
+// camera axes. No OS calls here, so the host tests use it as is; the
 // serial reader is tm171_reader.hpp.
 //
 // The protocol facts (packet layout, Setting fields, switch bits, the layout
@@ -141,6 +141,12 @@ public:
     // Returns the host time [ns] of the sample, or 0 for the first sample
     // after a start or a jump (no offset yet).
     int64_t map(uint32_t ts_us, int64_t arrival_ns);
+    // Starts over at the next sample (the port was reopened).
+    void restart()
+    {
+        if (have_) jumps_++;
+        have_ = false;
+    }
     uint64_t jumps() const { return jumps_; }
 
 private:
@@ -176,7 +182,7 @@ private:
     size_t                  n_ = 0;  // written
 };
 
-// ---- the de-rotation (same model as firmware/core/flow_nav.c) -------------
+// ---- camera and body axes (same model as firmware/core/flow_nav.c) --------
 
 // Camera -> TM171 body (FRD), row-major: image x (right) = body y, image y
 // (down in the image) = body -x (image top looks forward), optical axis =
@@ -190,11 +196,13 @@ void mount_to_body(const float rpy_rad[3], float r_bm[9]);
 // out = R v (row-major 3x3).
 void mul3(const float r[9], const float v[3], float out[3]);
 
-// Camera velocity [m/s, camera x / y] from one frame pair: the displacement
-// [rad, the FLOW_MSG_FLOW sign], the body rotation over the interval, the
-// distance to the ground along the optical axis and the interval.
-//     vx = -z (dx + dth_c,y) / dt        vy = -z (dy - dth_c,x) / dt
-void derotate(const float r_cb[9], float disp_x, float disp_y, const float dth_b[3], float z_m, float dt_s,
-              float v_cam[2]);
+// A body rotation vector in camera axes: dth_c = R_cb^T dth_b. The flow takes
+// it out of every feature (flow_lk.hpp, RotationFn); at the image centre that
+// is the Pico's (dx + dth_c,y, dy - dth_c,x).
+void body_to_cam(const float r_cb[9], const float dth_b[3], double dth_c[3]);
+// Camera velocity [m/s, camera x / y] from the de-rotated displacement [rad,
+// the FLOW_MSG_FLOW sign], the distance to the ground along the optical axis
+// and the interval: v = -z disp / dt.
+void cam_velocity(float disp_x, float disp_y, float z_m, float dt_s, float v_cam[2]);
 
 }  // namespace flow::tm171

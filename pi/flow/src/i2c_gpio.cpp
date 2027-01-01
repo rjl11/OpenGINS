@@ -22,6 +22,7 @@ I2cDevice::~I2cDevice()
 
 void I2cDevice::open(const std::string& path, uint8_t addr)
 {
+    if (fd_ >= 0) ::close(fd_);
     fd_ = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
     if (fd_ < 0) throw std::runtime_error("can't open " + path + ": " + std::strerror(errno));
     addr_ = addr;
@@ -63,6 +64,9 @@ GpioEdge::~GpioEdge()
 
 void GpioEdge::open(const std::string& chip_path, unsigned line, const char* consumer)
 {
+    // The line can be requested once only, so a reopen lets go of it first.
+    if (fd_ >= 0) ::close(fd_);
+    fd_ = -1;
     const int chip = ::open(chip_path.c_str(), O_RDWR | O_CLOEXEC);
     if (chip < 0) throw std::runtime_error("can't open " + chip_path + ": " + std::strerror(errno));
     gpio_v2_line_request req{};

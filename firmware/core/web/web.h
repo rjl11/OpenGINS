@@ -55,6 +55,15 @@ typedef struct {
     uint32_t http_busy;   /* /status.json requests refused, no free buffer */
 } web_info_t;
 
+/* The Wi-Fi station's address: by DHCP, or these (gw and dns 0.0.0.0 = none).
+ * Only on a unit with APP_WIFI_STATIC (app_config.h): before web_init() and
+ * again after every save; a change is applied to a running station. */
+typedef struct {
+    bool dhcp;
+    uint8_t ip[4], mask[4], gw[4], dns[4];
+} web_addr_t;
+void web_set_address(const web_addr_t *a);
+
 /* Brings up the CYW43439 (loads its firmware, a few hundred ms, blocking),
  * starts station mode, httpd and mDNS. Call before the sensor UARTs start, so
  * the blocking part costs no samples. Returns false if the chip didn't start;

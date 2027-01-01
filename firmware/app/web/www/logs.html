@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OpenGINS logs</title>
+<link rel="stylesheet" href="/common.css">
+<style>
+main{max-width:640px}
+section+section{margin-top:12px}
+.bad{color:var(--bad);font-weight:600}
+#files td{padding:6px 8px 6px 0;vertical-align:middle;width:auto}
+#files td:first-child{color:var(--fg);font-weight:600}
+#files td:last-child{padding-right:0;text-align:right;white-space:nowrap;width:1%}
+#files small{display:block;color:var(--dim);font-weight:400}
+a.dl{display:inline-block;padding:6px 12px;border-radius:6px;background:var(--acc);color:var(--card);text-decoration:none}
+a.dl.off{pointer-events:none;opacity:.45}
+progress{width:100%;height:10px;accent-color:var(--acc)}
+</style>
+</head>
+<body>
+<header><h1>OpenGINS</h1><span id="age" class="note">connecting…</span></header>
+<nav class="tabs"><a href="/">Status</a><a href="/status.html">Details</a><a href="/config.html">Config</a><a href="/calib.html">Calibration</a><a href="/logs.html" aria-current="page">Logs</a></nav>
+<main>
+<section><h2>SD card</h2><div id="card" class="num">reading the card…</div><div id="err" class="bad"></div>
+<div id="now" hidden><progress id="bar" max="1"></progress><div id="nowt" class="note num"></div></div>
+<p class="bar"><button type="button" id="again">Read again</button></p></section>
+<section><h2>Log files</h2><table id="files"></table>
+<p class="note">One download at a time; logging goes on meanwhile. The file being written can be downloaded once it is closed: turn "SD log" off on the Config page. A file cut off by a power loss is listed at the size reserved for it; the download holds what was logged. Dates are UTC. Read the files with firmware/tools/field_log.py.</p></section>
+</main>
+<script src="/common.js"></script>
+<script>
+"use strict";
+/* /logs.json: {scanning, seq, problem, free_mib, total, download:null|{n,sent,size},
+ * files:[{n,b,t,open}]}, newest first; "?scan" has the unit read the card
+ * again. Only on units with APP_SD_FILES. */
+const $=id=>document.getElementById(id);
+let ask=true,list="",rate=null;
+const name=n=>"LOG"+String(n).padStart(5,"0")+".BIN";
+const size=b=>b>=1048576?(b/1048576).toFixed(b<10485760?1:0)+" MB":(b/1024).toFixed(0)+" kB";
+function progress(d){
+  $("now").hidden=!d;
+  if(!d){rate=null;return;}
+  const t=Date.now();
+  if(!rate||rate.n!==d.n||d.sent<rate.b)rate={n:d.n,b:d.sent,t};
+  const s=(t-rate.t)/1000,v=s>1?(d.sent-rate.b)/s:0;
+  $("bar").value=d.size?d.sent/d.size:0;
+  $("nowt").textContent=name(d.n)+": "+(d.size?size(d.sent)+" of "+size(d.size):"starting")+
+    (v>0?", "+(v/1048576).toFixed(1)+" MB/s, "+Math.ceil((d.size-d.sent)/v)+" s left":"");
+}
+function show(d){
+  $("err").textContent=d.problem||"";
+  const n=d.files.length;
+  if(!d.scanning)$("card").textContent=d.problem?"":(d.total?d.total+" log file"+(d.total>1?"s":"")+(d.total>n?" (the newest "+n+" shown)":""):"no log files")+", "+size(d.free_mib*1048576)+" free";
+  progress(d.download);
+  const h=d.files.map(f=>"<tr><td>"+name(f.n)+"<small>"+(f.t||"no date")+"</small></td><td>"+size(f.b)+"</td><td>"+
+    (f.open?"in use":'<a class="dl'+(d.download?" off":"")+'" download="'+name(f.n)+'" href="/logs/'+name(f.n)+'">Download</a>')+"</td></tr>").join("");
+  if(h!==list){list=h;$("files").innerHTML=h;}
+}
+const p=OG.poll(async()=>{
+  const scan=ask;
+  try{
+    const d=await OG.getJson("/logs.json"+(scan?"?scan":""));
+    if(scan)ask=false;
+    show(d);$("age").textContent="";
+    $("again").disabled=d.scanning;
+  }catch(e){$("age").textContent="no answer";throw e;}
+},700);
+$("again").onclick=()=>{ask=true;$("card").textContent="reading the card…";p.now();};
+/* The list's own state follows at the next poll; until then no second click. */
+$("files").onclick=e=>{if(e.target.classList.contains("dl"))setTimeout(()=>{document.querySelectorAll("a.dl").forEach(a=>a.classList.add("off"));list="";},0);};
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 /*
  * The field-test inputs on core 0: the wheel / ground-speed pulses
- * (pulse_in, plans/wheel-odometry-aiding.md) and the optical-flow link
- * (flow_io, plans/optical-flow-aiding.md). Everything goes to the USB log
+ * (pulse_in, plans/wheel-odometry-aiding.md) and the optical-flow frames
+ * (over the network or USB, plans/optical-flow-aiding.md). Everything goes to the USB log
  * (usb_log.h); the status report and /status.json show live rates, the
  * quadrature direction and the raw pulses per metre against the GNSS speed.
  * The flow messages also become a ground speed (flow_nav.h) that goes to
@@ -35,19 +35,17 @@ void field_io_apply_settings(const settings_t *s);
  * flow's rotation correction. */
 void field_io_imu(const nav_imu_t *n);
 
-/* Takes every new edge, event and flow frame (to the log and the
- * counters). Returns true if it did work. */
+/* Takes every new wheel edge (to the log and the counters). Returns true if it did work. */
 bool field_io_poll(uint64_t now);
 
 /* A whole flow-link frame (common/flow_link.h: sync to CRC) that came on the
- * USB port (usb_log.h, command "flow <hex>") instead of the PIO UART.
+ * USB port (usb_log.h, command "flow <hex>"), for bench tests.
  * Checked with flow_link_check(), counted in the USB counters
  * (usb_frames, usb_bad), then handled as field_io_link_frame(). False if it
  * is malformed or its CRC is wrong. */
 bool field_io_usb_flow(const uint8_t *frame, size_t n, uint64_t t_arrival_us);
 
-/* One already checked flow-link message (type and payload), handled the
- * same way as a frame from the PIO UART: from the front camera unit over
+/* One already checked flow-link message (type and payload): from the front camera unit over
  * UDP (eth.h, socket 2, which keeps its own counters) and from
  * field_io_usb_flow(). The camera is free-running on both, so it is timed
  * by its arrival (or by the clock sync, below). False if the payload is

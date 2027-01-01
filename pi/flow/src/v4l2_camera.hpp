@@ -15,6 +15,7 @@
 #pragma once
 
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -34,6 +35,7 @@ public:
     void start() override;
     void stop() override;
     bool read(Frame& f, int timeout_ms) override;
+    void set_exposure(int exposure_us, float gain) override;
     uint64_t n_dropped() const override { return n_dropped_; }
     bool     request_full() override
     {
@@ -62,7 +64,15 @@ private:
     bool             running_ = false;
 
     double  line_s_ = 0;  // sensor line period
-    int     exp_lines_ = 0;
+    int     exp_lines_ = 0;  // of the frames read now
+    float   gain_ = 0;
+    // Set by set_exposure(), from the frame with this sequence number on.
+    struct Pending {
+        uint32_t seq;
+        int      lines;
+        float    gain;
+    };
+    std::deque<Pending> pending_;
     bool    timing_checked_ = false;
     int64_t t_first_ns_ = 0;
     uint32_t seq_first_ = 0;

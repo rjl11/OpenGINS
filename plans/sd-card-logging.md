@@ -25,7 +25,7 @@ Every rate, size and time below is an estimate, not yet measured, unless it cite
 |---|---|---|
 | SCK | GP14 | SPI1 SCK |
 | MOSI (card DI) | GP15 | SPI1 TX |
-| MISO (card DO) | GP28 | SPI1 RX (the only free SPI1 RX pin: GP8 is the flow link, GP12 speed A, GP24 the CYW43) |
+| MISO (card DO) | GP28 | SPI1 RX (the only free SPI1 RX pin: GP8 was the flow link until 2026-12-25, GP12 speed A, GP24 the CYW43) |
 | CS | GP9 | GPIO out (driven by software) |
 
 This keeps GP26 and GP27 free as ADC inputs (the wheel-angle sensor idea in [wheel-odometry-aiding.md](wheel-odometry-aiding.md)); GP28 (ADC2) is the one ADC pin given up. No card-detect pin: the card is found by its answer to CMD0 / CMD8, retried every 5 s while absent. The pins go in `firmware/app/board_pins.h` (`PIN_SD_SPI`, `PIN_SD_SCK`, `PIN_SD_MOSI`, `PIN_SD_MISO`, `PIN_SD_CS`, `SD_SPI_HZ`) and `docs/wiring.svg` (`firmware/tools/wiring_svg.py`), and the pin table in [rp2350-feasibility.md](rp2350-feasibility.md).
@@ -39,7 +39,7 @@ Everything the USB log carries today (IMU as fed to INSLIB, GNSS BESTNAV, HEADIN
 
 | Record | Content | Rate (estimate) | Use |
 |---|---|---|---|
-| CONFIG | at each START and after a settings save: firmware version and build options, `settings_t` as saved, receiver type and firmware, TM210 setting values, the IMU calibration and pole-mount records in use | once | a replay knows what the firmware ran with |
+| CONFIG | at each START and after a settings save: firmware version and build options, `settings_t` without its passwords and keys (until 2026-12-25 with them), receiver type and firmware, TM210 setting values, the IMU calibration and pole-mount records in use | once | a replay knows what the firmware ran with |
 | RAW_IMU | TM210 bytes as read from UART0, in chunks, with the Pico time of the chunk | 56 kB/s | the uncorrected TM210 stream (its own counter, Status packets); `tm210_to_imu_csv.py` and `tm210_ep.py` read it after `decode` |
 | RAW_GNSS | every byte from the receiver's COM1 (UART1 RX), in chunks | 2–20 kB/s | re-parse after a parser change; with observation logs on, PPK |
 | RTCM_IN | each RTCM frame forwarded to the receiver, with its source (USB, BT, Ethernet, NTRIP) | 1–3 kB/s | the base's data for PPK and for "did the corrections arrive" questions |

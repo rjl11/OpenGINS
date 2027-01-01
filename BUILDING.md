@@ -93,6 +93,8 @@ ninja -j1 -C firmware/build
 
 ## Flash
 
+**Coprocessor on a wired pair: disconnect the wire from main GP20 to the coprocessor's `RUN` before flashing it over BOOTSEL or SWD**, and connect it again afterwards. In BOOTSEL, or halted by a debugger, the coprocessor sends nothing on the link. After 5 s of silence the main unit resets it, and again every 10 s, which can interrupt the write. Holding the main unit in BOOTSEL instead is not a safe substitute: GP20's default pull-down then works against the weak pull-up on `RUN`. Updates over the network don't need this.
+
 ### UF2 over USB
 
 Hold BOOTSEL while plugging in the Pico 2 W, then copy `firmware/build/app.uf2` to the drive that appears. Or, with picotool:
@@ -268,7 +270,7 @@ ninja -C pi/flow/build
 pi/flow/build/test_flow
 ```
 
-The Pi needs no submodules, so a plain `git clone` is enough there. See [pi/flow/README.md](pi/flow/README.md) for the camera, the trigger wiring and running it.
+The Pi needs no submodules, so a plain `git clone` is enough there. See [pi/flow/README.md](pi/flow/README.md) for the camera and running it.
 
 ## u-blox configuration dumps
 

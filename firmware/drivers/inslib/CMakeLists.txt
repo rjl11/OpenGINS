@@ -15,18 +15,17 @@ add_library(inslib STATIC
     ${INSLIB_DIR}/src/geodetic_toolbox.c
     ${INSLIB_DIR}/src/magnetic_model.c
     ${INSLIB_DIR}/src/log.c
-    ${INSLIB_DIR}/KFCore/c/linalg.c
-    ${INSLIB_DIR}/KFCore/c/kalman_udu.c
-    ${INSLIB_DIR}/KFCore/c/miniblas.c
+    ${INSLIB_DIR}/src/linalg.c
+    ${INSLIB_DIR}/src/kalman_udu.c
+    ${INSLIB_DIR}/src/miniblas.c
 )
 
 target_include_directories(inslib PUBLIC
     ${INSLIB_DIR}/src
-    ${INSLIB_DIR}/KFCore/c
 )
 
 # Same limits as INSLIB's own Makefile: the 18-state filter with 24 noise
-# columns. KFCore sizes its stack scratch matrices from them.
+# columns. kalman_udu.c sizes its stack scratch matrices from them.
 target_compile_definitions(inslib PUBLIC
     KALMAN_MAX_STATE_SIZE=18
     KALMAN_MAX_NOISE_SIZE=24

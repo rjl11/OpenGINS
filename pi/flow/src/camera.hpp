@@ -44,7 +44,11 @@ class Stream;
 
 namespace flow {
 
-// sensor_ns is libcamera's SensorTimestamp: start of exposure, Pi monotonic clock.
+// sensor_ns is libcamera's SensorTimestamp on the Pi's monotonic clock. Its
+// documentation calls it the start of exposure, but on a Raspberry Pi it is
+// the time the kernel took in the CSI receiver's frame-start interrupt
+// (cfe_sof_isr_handler() in rp1_cfe/cfe.c, passed on unchanged by pisp.cpp):
+// the start of the readout, which on a global shutter is the exposure's end.
 class Camera : public FrameSource {
 public:
     Camera();
@@ -57,6 +61,7 @@ public:
     void start() override;
     void stop() override;
     bool read(Frame& f, int timeout_ms) override;
+    void set_exposure(int exposure_us, float gain) override;
     uint64_t n_dropped() const override { return n_dropped_; }
 
 private:
@@ -82,7 +87,7 @@ private:
 
     // Timing correction (above), all under mu_.
     bool                             timing_checked_ = false;
-    bool                             fix_pending_ = false;
+    bool                             ctrl_pending_ = false;  // timing or exposure to send with the next request
     double                           timing_scale_ = 1.0;  // real / driver's line time
     int64_t                          t_last_ns_ = 0;
     std::vector<int64_t>             dts_;

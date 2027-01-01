@@ -346,6 +346,7 @@ netlabel(MX1 + 26, y26, "CO RUN", C["ctl"], side="r")
 y30 = co.y(30)
 wire([(co.rx, y30), (CX1 + 30, y30)], C["ctl"], 2.2)
 netlabel(CX1 + 30, y30, "CO RUN ← main GP20", C["ctl"], side="r")
+text(CX1 + 38, y30 + 24, "10 kΩ from RUN to co 3V3(OUT)", 9.5, fill=C["ctl"], weight="bold")
 
 # ---------------- W5500 on the coprocessor (SPI1, GP10-15) ----------------
 # SPI1, so that SPI0's pins GP0-3 stay the link's (an SPI link needs them).
@@ -394,9 +395,10 @@ notes = [
     "Each 3V3(OUT) feeds only its own modules: the main Pico's the microSD, the Pico 2 W's the W5500 (about 130 mA, peaks higher).",
     "Grounds: every module and both boards share one ground; the link carries its own ground wire (main pin 23 to co pin 3).",
     "UM982: only COM1 goes to the Pico, PPS to GP6. Check that its COM1 TX and PPS swing 3.3 V, not 5 V, before wiring them.",
-    "Main GP20 resets the Pico 2 W through its RUN pin: drive it low or leave it as an input (RUN has its own pull-up), never drive it high.",
-    "BMP581, optical flow and wheel speed keep the main unit's pins of docs/wiring.svg (GP2/3/7, GP8/10/11, GP12/13); "
-    "they are left out here.",
+    "Main GP20 resets the Pico 2 W through its RUN pin: it only pulls low or lets go, never drives high. Fit 10 kΩ from RUN "
+    "to the Pico 2 W's 3V3(OUT).",
+    "BMP581 and wheel speed keep the main unit's pins of docs/wiring.svg (GP2/3/7, GP12/13); they are left out here. "
+    "The front camera unit (optical flow) is on the network only, no wires.",
     "The W5500 is on the Pico 2 W's SPI1 (GP10 SCK, GP11 MOSI, GP12 MISO, GP13 CS, GP14 RSTn, GP15 INTn), "
     "so the link's pins GP0-3 (SPI0) stay free for an SPI link.",
     "UM982 PPS goes to both boards (main GP6, co GP5): one output into two inputs, short wires, no other load on it.",
@@ -408,7 +410,7 @@ if FULL:
         "TF-Luna: 5 V supply, 3.3 V logic; its pin 5 to GND before power-on selects I2C. Only on the rodless survey pole.",
         "Speed input: never wire a 12 V tractor signal straight to GP12/GP13; one Hall pickup or ISO 11786 signal on A, "
         "a quadrature encoder on A and B. Only on the tractor.",
-        "Optical flow (front unit or Pi camera) keeps GP8 / GP10 / GP11 of docs/wiring.svg; left out here.",
+        "Front camera unit (optical flow): over the network only (UDP on Wi-Fi or Ethernet), no trigger, strobe or serial wire.",
     ]
     notes[3] = ("Each 3V3(OUT) feeds only its own modules: the main Pico's the microSD, the BMP581 and the speed input stage, "
                 "the Pico 2 W's the W5500 (about 130 mA, peaks higher).")

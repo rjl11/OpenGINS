@@ -79,7 +79,7 @@ So up to about 160 kB/s main → co with the console streaming, and much less th
 ### SPI or UART between two Picos (evaluated 2026-12-13)
 **What the link must carry** ("Traffic" above, estimates): up to about 160 kB/s main → co with the console streaming RAW_IMU, about 30 kB/s the other way, OTA at the flash's pace (about 85 kB/s). 4 MBaud gives 400 kB/s each way, so the console at full rate is 40 % of it. Only a remote upload of the SD card (Phase 6) would want more, and it is a background job that takes what is left.
 
-**The UART can go faster first.** The Pico 2 W's hardware UART0 runs to `clk_peri` / 16 = 16.6 MBaud at 266 MHz, and the main unit's PIO UART (8 PIO cycles a bit) to 33 MBaud. 8 MBaud (divider 2 + 5/64 on the hardware UART, 0.003 % off) doubles the capacity by changing `LINK_BAUD` and `CO_LINK_BAUD`, nothing else. Its limits are the wiring (scope the edges on the bench wires) and the receive rings: 8 KB on the main unit is 20 ms at 4 MBaud, 10 ms at 8, the longest main-loop pass the ring rides out before RTS (set once per pass) can stop the peer.
+**The UART can go faster first.** The Pico 2 W's hardware UART0 runs to `clk_peri` / 16 = 16.6 MBaud at 266 MHz, and the main unit's PIO UART (8 PIO cycles a bit) to 33 MBaud. 8 MBaud (divider exactly 2 + 5/64 on the hardware UART) doubles the capacity by changing `LINK_BAUD` and `CO_LINK_BAUD`, nothing else. Its limits are the wiring (scope the edges on the bench wires) and the receive rings: 8 KB on the main unit is 20 ms at 4 MBaud, 10 ms at 8, the longest main-loop pass the ring rides out before RTS (set once per pass) can stop the peer.
 
 **SPI, main unit as master, the Pico 2 W as slave:**
 - *Throughput:* the PL022 as a slave takes SCK up to `clk_peri` / 12, 22 MHz at 266 MHz: 2.7 MB/s, about 7 times 4 MBaud. A PIO slave would go faster.
@@ -136,7 +136,7 @@ Wiring diagrams (from `firmware/tools/wiring_coproc_svg.py`): [docs/wiring-copro
 | GP4 | sync in ← main GP21 (edge interrupt stamp) |
 | GP5 | PPS in ← the UM982's PPS (also on main GP6; edge interrupt stamp) |
 | pin 3 (GND) | ground wire of the link ← main pin 23 |
-| `RUN` (pin 30) | ← main GP20, open drain |
+| `RUN` (pin 30) | ← main GP20, open drain; 10 kΩ to the Pico 2 W's 3V3(OUT): `RUN`'s own pull-up is only about 50 kΩ, and GP20's default pull-down (36–113 kΩ) is on until the main firmware turns it off, and in BOOTSEL |
 | GP10–15 | W5500 on SPI1: SCK, MOSI, MISO, CS, RSTn, INTn (2026-12-13; SPI1 so that SPI0's GP0-3 stay the link's for an SPI link). `app/eth.c` and `drivers/w5500` run on the coprocessor as on the one-board unit (`ETH_STACK=sockets`), with its traffic passed to the main unit over the link |
 | `VSYS` (pin 39) | ← main VBUS through a Schottky diode; its own USB still works for flashing |
 | 3V3(OUT) (pin 36) | → W5500 |

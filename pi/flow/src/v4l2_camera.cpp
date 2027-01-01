@@ -25,6 +25,10 @@ namespace {
 
 constexpr int kBuffers = 6;
 constexpr int kTimingFrames = 100;  // frames measured before the one timing correction
+// Frames from setting an exposure to the first one taken with it: one is
+// being exposed when the last one is read, and the sensor takes new values at
+// a frame start (estimate, not yet measured).
+constexpr uint32_t kExposureDelay = 2;
 constexpr int kExposureOffset = 25; // lines the OV9281 needs between exposure and frame length
 
 int xioctl(int fd, unsigned long req, void* arg)
@@ -120,6 +124,18 @@ void V4l2Camera::apply_timing()
     exp_lines_ = get_ctrl(V4L2_CID_EXPOSURE);
 }
 
+void V4l2Camera::set_exposure(int exposure_us, float gain)
+{
+    p_.exposure_us = exposure_us;
+    p_.gain = gain;
+    // One that fails (the sensor's I2C busy) is tried again by the next
+    // change; what the driver holds then is what counts.
+    set_ctrl(V4L2_CID_ANALOGUE_GAIN, static_cast<int>(std::lround(gain * 16.0f)));
+    set_ctrl(V4L2_CID_EXPOSURE, std::max(1, static_cast<int>(std::lround(exposure_us * 1e-6 / line_s_))));
+    pending_.push_back({last_seq_ + kExposureDelay, get_ctrl(V4L2_CID_EXPOSURE),
+                        static_cast<float>(get_ctrl(V4L2_CID_ANALOGUE_GAIN)) / 16.0f});
+}
+
 void V4l2Camera::open(const CameraParams& p)
 {
     p_ = p;
@@ -193,6 +209,7 @@ void V4l2Camera::open(const CameraParams& p)
     line_s_ = static_cast<double>(sf.format.width + static_cast<unsigned>(hblank)) / static_cast<double>(pixel_rate);
     // OV9282 driver: analogue_gain 16 is 1x (4 fractional bits).
     if (!set_ctrl(V4L2_CID_ANALOGUE_GAIN, static_cast<int>(std::lround(p.gain * 16.0f)))) fail("setting gain");
+    gain_ = static_cast<float>(get_ctrl(V4L2_CID_ANALOGUE_GAIN)) / 16.0f;
     apply_timing();
 }
 
@@ -250,6 +267,11 @@ bool V4l2Camera::read(Frame& f, int timeout_ms)
     if (have_seq_ && seq != last_seq_ + 1) n_dropped_ += seq - last_seq_ - 1;
     have_seq_ = true;
     last_seq_ = seq;
+    while (!pending_.empty() && static_cast<int32_t>(seq - pending_.front().seq) >= 0) {
+        exp_lines_ = pending_.front().lines;
+        gain_ = pending_.front().gain;
+        pending_.pop_front();
+    }
 
     const bool bad = (b.flags & V4L2_BUF_FLAG_ERROR) != 0;
     if (!bad) {
@@ -265,10 +287,9 @@ bool V4l2Camera::read(Frame& f, int timeout_ms)
         }
         f.sensor_ns = t_ns;
         f.exposure_us = static_cast<int>(std::lround(exp_lines_ * line_s_ * 1e6));
-        // Frame end is the last row's readout: the middle row's exposure
-        // ends half the readout (h_ rows) earlier, its middle half the
-        // exposure before that.
-        f.mid_ns = t_ns - static_cast<int64_t>((0.5 * h_ * line_s_ + 0.5 * exp_lines_ * line_s_) * 1e9);
+        f.gain = gain_;
+        // Frame end is the last row's readout, which started h_ rows before.
+        f.mid_ns = mid_exposure_ns(t_ns - static_cast<int64_t>(1e9 * h_ * line_s_), exp_lines_ * line_s_);
     }
     if (xioctl(vfd_, VIDIOC_QBUF, &b) < 0) fail("qbuf");
     if (bad) return false;

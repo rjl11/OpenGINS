@@ -23,6 +23,7 @@ void pole_aid_default_cfg(pole_aid_cfg_t *c)
     c->fit_max_rms_m = 0.02f;
     c->fit_max_scale_err = 0.1f;
     c->fit_min_sd_deg = 2.0f;
+    c->fit_corr = 10.0f;
     c->mag_norm_tol = POLE_MAG_NORM_TOL;
     c->mag_dip_tol_deg = POLE_MAG_DIP_TOL_DEG;
     c->mag_tilt_range_deg = POLE_MAG_TILT_RANGE_DEG;
@@ -265,11 +266,23 @@ static void fit_finish(pole_aid_t *p)
     float rms = (float)sqrt(rss / (2.0 * n));
     float scale = (float)sqrt(x[2] * x[2] + x[3] * x[3]);
     float dpsi = (float)atan2(x[3], x[2]);
-    double s2 = rss / (double)(2 * n - 4);
+    /* RTK errors are correlated from fix to fix: fewer independent ones. */
+    double s2 = rss / (double)(2 * n - 4) * c->fit_corr;
     float sd = scale > 0.0f ? (float)sqrt(s2 * (I[2][2] + I[3][3]) * 0.5) / scale : 1.0f;
     float sd_min = c->fit_min_sd_deg * D2R;
     if (sd < sd_min) sd = sd_min;
-    st->fit_dpsi_deg = dpsi * R2D;
+    /* dpsi corrects the gyro-only attitude; the INS yaw differs from that by
+     * the turn Rz(d) = Rg R_ins^T, as of the newest attitude pair. */
+    float Rg[9];
+    pole_quat_to_R(p->att_q[(p->att_i + POLE_ATT_N - 1) % POLE_ATT_N], Rg);
+    const float *Ri = p->ins_R;
+    float dc = 0.0f, ds = 0.0f;
+    for (int k = 0; k < 9; k += 3) {
+        dc += Rg[k] * Ri[k] + Rg[k + 1] * Ri[k + 1];
+        ds += Rg[k + 1] * Ri[k] - Rg[k] * Ri[k + 1];
+    }
+    float dpsi_ins = wrap_pi(dpsi + atan2f(ds, dc));
+    st->fit_dpsi_deg = dpsi_ins * R2D;
     st->fit_sd_deg = sd * R2D;
     st->fit_rms_m = rms;
     st->fit_scale = scale;
@@ -287,7 +300,7 @@ static void fit_finish(pole_aid_t *p)
         st->fit_ok = true;
         st->yaw_fits++;
         p->yaw_ready = true;
-        p->yaw_dpsi = dpsi;
+        p->yaw_dpsi = dpsi_ins;
         p->yaw_sd = sd;
     } else {
         st->yaw_rejects++;
@@ -437,7 +450,7 @@ void pole_aid_att(pole_aid_t *p, uint64_t t_us, const float R[9])
         p->qg_resync = false;
     }
     p->att_t[p->att_i] = t_us;
-    memcpy(p->att_R[p->att_i], R, sizeof p->att_R[0]);
+    memcpy(p->ins_R, R, sizeof p->ins_R);
     memcpy(p->att_q[p->att_i], p->qg, sizeof p->att_q[0]);
     p->att_i = (uint8_t)((p->att_i + 1) % POLE_ATT_N);
     if (p->att_n < POLE_ATT_N) p->att_n++;
@@ -457,9 +470,10 @@ void pole_aid_gnss(pole_aid_t *p, uint64_t t_valid_us, double lat_rad, double lo
         }
     }
     if (best < 0) return;
-    float l[3], a[3];
+    float l[3], a[3], Rg[9];
     for (int i = 0; i < 3; i++) l[i] = p->ant_b[i] - p->tip_b[i];
-    rot(p->att_R[best], l, a);
+    pole_quat_to_R(p->att_q[best], Rg);
+    rot(Rg, l, a);
 
     if (!p->fit_origin) {
         p->fit_origin = true;
@@ -470,8 +484,6 @@ void pole_aid_gnss(pole_aid_t *p, uint64_t t_valid_us, double lat_rad, double lo
     }
     double pN = (lat_rad - p->lat0) * p->k_n;
     double pE = (lon_rad - p->lon0) * p->k_e;
-    float Rg[9];
-    pole_quat_to_R(p->att_q[best], Rg);
     pole_episode_add(&p->ep, Rg, (float)pN, (float)pE);
     double aN = a[0], aE = a[1];
     /* Rows [1 0 aN -aE] (north) and [0 1 aE aN] (east), unknowns

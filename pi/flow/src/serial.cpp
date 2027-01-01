@@ -26,14 +26,18 @@ static speed_t to_speed(unsigned baud)
     }
 }
 
-SerialPort::~SerialPort()
+SerialPort::~SerialPort() { close(); }
+
+void SerialPort::close()
 {
     if (fd_ >= 0) ::close(fd_);
+    fd_ = -1;
 }
 
 void SerialPort::open(const std::string& path, unsigned baud)
 {
     const speed_t sp = to_speed(baud);
+    close();
     fd_ = ::open(path.c_str(), O_RDWR | O_NOCTTY | O_CLOEXEC);
     if (fd_ < 0) throw std::runtime_error("can't open " + path + ": " + std::strerror(errno));
     termios t{};

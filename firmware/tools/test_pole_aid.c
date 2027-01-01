@@ -190,19 +190,45 @@ static double noise(unsigned *s, double a)
     return ((double)((*s >> 8) & 0xFFFF) / 32768.0 - 1.0) * a;
 }
 
-/* Planted sway for dur s with the INS yaw off by err; GNSS at 20 Hz with
- * noise; returns whether a fit was offered, and dpsi / sd. */
-static bool run_fit(double err, double tip_drift, double dur, float *dpsi, float *sd, pole_aid_t *p)
+/* What run_fit_opt() simulates. */
+typedef struct {
+    double err;       /* INS yaw error at the start (true - INS) */
+    double err_rate;  /* its drift [rad/s]: the filter turning its yaw */
+    double tip_drift; /* [m/s] */
+    double dur;       /* [s] */
+    double sway;      /* scale of the 4 x 3 deg sway */
+    double corr_sd;   /* > 0: RTK noise with this 1-sigma, correlated over
+                         0.5 s, instead of the independent one [m] */
+    unsigned seed;
+    bool     no_floor; /* without the 1-sigma floor */
+} fit_opt_t;
+
+/* Unit normal (sum of 12 uniforms). */
+static double gauss(unsigned *s)
+{
+    double x = 0.0;
+    for (int i = 0; i < 12; i++) x += noise(s, 0.5);
+    return x;
+}
+
+/* Planted sway with the INS yaw off; GNSS at 20 Hz with noise; returns
+ * whether a fit was offered, and dpsi / sd. */
+static bool run_fit_opt(const fit_opt_t *o, float *dpsi, float *sd, pole_aid_t *p)
 {
     pole_aid_cfg_t cfg;
     pole_aid_default_cfg(&cfg);
+    if (o->no_floor) cfg.fit_min_sd_deg = 0.0f;
     pole_aid_reset(p, &cfg, true, k_tip_b, k_ant_b);
-    motion_t m = { .yaw0 = 1.0, .roll_amp = 4 * D2R, .pitch_amp = 3 * D2R, .f1 = 0.6, .f2 = 0.45 };
+    motion_t m = { .yaw0 = 1.0, .roll_amp = 4 * D2R * o->sway, .pitch_amp = 3 * D2R * o->sway,
+                   .f1 = 0.6, .f2 = 0.45 };
     const double lat0 = 58.09 * D2R, lon0 = 12.92 * D2R, Re = 6371000.0;
-    unsigned seed = 12345;
+    unsigned seed = o->seed;
     double next_gnss = 0.0;
-    double ce = cos(-err), se = sin(-err);
-    for (double t = 0.0; t < dur; t += DT) {
+    double nc[2] = { o->corr_sd * gauss(&seed), o->corr_sd * gauss(&seed) };
+    const double rho = exp(-0.05 / 0.5);
+    for (double t = 0.0; t < o->dur; t += DT) {
+        double err = o->err + o->err_rate * t;
+        double ce = cos(-err), se = sin(-err);
         float f[3], w[3], Rc[9], vt[3], Ri[9];
         double v[3];
         sample(&m, t, f, w, v, Rc);
@@ -226,8 +252,15 @@ static bool run_fit(double err, double tip_drift, double dur, float *dpsi, float
             next_gnss += 0.05;
             double a[3];
             point_pos(&m, t, k_ant_b, a);
-            a[0] += tip_drift * t + noise(&seed, 0.017);
-            a[1] += noise(&seed, 0.017);
+            a[0] += o->tip_drift * t;
+            for (int i = 0; i < 2; i++) {
+                if (o->corr_sd > 0.0) {
+                    nc[i] = rho * nc[i] + sqrt(1.0 - rho * rho) * o->corr_sd * gauss(&seed);
+                    a[i] += nc[i];
+                } else {
+                    a[i] += noise(&seed, 0.017);
+                }
+            }
             pole_aid_gnss(p, tu, lat0 + a[0] / Re, lon0 + a[1] / (Re * cos(lat0)), 0.015f);
         }
     }
@@ -235,6 +268,58 @@ static bool run_fit(double err, double tip_drift, double dur, float *dpsi, float
     float junk[3] = { 3.0f, 0.0f, -9.81f }, w0[3] = { 0, 0, 0 }, vt[3] = { 0, 0, 0 };
     for (int k = 0; k < 400; k++) pole_aid_imu(p, (float)DT, junk, w0, vt);
     return pole_aid_take_yaw(p, dpsi, sd);
+}
+
+static bool run_fit(double err, double tip_drift, double dur, float *dpsi, float *sd, pole_aid_t *p)
+{
+    fit_opt_t o = { .err = err, .tip_drift = tip_drift, .dur = dur, .sway = 1.0, .seed = 12345 };
+    return run_fit_opt(&o, dpsi, sd, p);
+}
+
+/* The filter turns its yaw while the tip is held: the fix must be the
+ * correction to the INS yaw as it is at the end of the episode. */
+static void test_fit_ins_moving(void)
+{
+    pole_aid_t p;
+    const double errs[] = { 0.0, 60.0, 175.0, -120.0 }, move = 15.0;
+    for (unsigned i = 0; i < sizeof errs / sizeof errs[0]; i++) {
+        float dpsi = 0.0f, sd = 0.0f;
+        fit_opt_t o = { .err = errs[i] * D2R, .err_rate = -move * D2R / 4.5, .dur = 4.5, .sway = 1.0, .seed = 12345 };
+        bool ok = run_fit_opt(&o, &dpsi, &sd, &p);
+        double e = remainder(dpsi / D2R - (errs[i] - move), 360.0);
+        CHECK(ok && fabs(e) < 3.0, "INS yaw error %.0f deg moving by %.0f deg: ok %d, fix off by %.2f deg (rms %.4f)",
+              errs[i], move, ok, e, (double)p.st.fit_rms_m);
+        printf("  fit, INS yaw error %4.0f deg moving by %.0f deg: fix off by %.2f deg\n", errs[i], move, e);
+    }
+}
+
+/* RTK errors correlated over 0.5 s: over many episodes the yaw errors must
+ * match the 1-sigma handed to INSLIB. The floor is taken out here, or it
+ * would hide a 1-sigma that is too small. */
+static void test_fit_sigma(void)
+{
+    pole_aid_t p;
+    const double sways[] = { 0.75, 1.0, 2.5 };
+    for (unsigned k = 0; k < sizeof sways / sizeof sways[0]; k++) {
+        double e2 = 0.0, z2 = 0.0;
+        int n = 0;
+        for (unsigned i = 0; i < 100; i++) {
+            float dpsi, sd;
+            fit_opt_t o = { .err = 40 * D2R, .dur = 4.5, .sway = sways[k], .corr_sd = 0.012, .seed = 1000 + 7919 * i,
+                            .no_floor = true };
+            run_fit_opt(&o, &dpsi, &sd, &p);
+            if (p.st.fit_skipped || !p.st.fit_ok) continue;
+            double e = remainder(dpsi / D2R - 40.0, 360.0), s = sd / D2R;
+            e2 += e * e;
+            z2 += e * e / (s * s);
+            n++;
+        }
+        double rms = n ? sqrt(e2 / n) : 0.0, z = n ? sqrt(z2 / n) : 0.0;
+        printf("  correlated RTK noise, sway x%.2f: %d fits, yaw error %.2f deg RMS, error / 1-sigma %.2f RMS\n",
+               sways[k], n, rms, z);
+        CHECK(n >= 50, "sway x%.2f: only %d fits", sways[k], n);
+        CHECK(z > 0.5 && z < 1.4, "sway x%.2f: error / 1-sigma %.2f", sways[k], z);
+    }
 }
 
 static void test_fit(void)
@@ -315,6 +400,8 @@ int main(void)
 {
     test_detector();
     test_fit();
+    test_fit_ins_moving();
+    test_fit_sigma();
     test_mag();
     printf(s_fail ? "%d FAILED\n" : "all passed\n", s_fail);
     return s_fail != 0;
